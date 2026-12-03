@@ -40,7 +40,7 @@ class Test3DPlatformAndCVATIntegration(unittest.TestCase):
         self.assertTrue(mgr.resolve_dependency_path("yolov8s_worldv2", "clip_vit_b32").is_file())
 
         html = (PROJECT_ROOT / "app" / "ui" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("CVAT 3D LiDAR Auto-Labeling Tool", html)
+        self.assertIn("<title>Auto Label 3D</title>", html)
         self.assertIn('href="static/styles.css"', html)
         self.assertIn('src="static/app.js"', html)
         self.assertNotIn('"/static/', html)

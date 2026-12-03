@@ -846,7 +846,7 @@ class PoseFrustum3DEngine:
                     ),
                     confidence=min(1.0, max(0.0, score)),
                     track_id=int(obj.track_id),
-                    occluded=(obj.lqs.flag_color != "GREEN"),
+                    occluded=False,  # visibility is set by annotators, not by QC flags
                     attributes={
                         "track_id": str(obj.track_id),
                         "lqs_flag": obj.lqs.flag_color,

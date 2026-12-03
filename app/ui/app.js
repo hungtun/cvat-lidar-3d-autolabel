@@ -1,16 +1,19 @@
 (() => {
   const state = {
     task: null,
-    capabilities: null,
-    selectedDomain: "exterior",
-    selectedBranch: "exterior_3d",
+    option: null,
     modelsById: {},
     activeJobId: null,
     pollTimer: null,
     dlTimer: null,
+    elapsedTimer: null,
+    runStartedAt: null,
   };
 
   const el = (id) => document.getElementById(id);
+  const show = (node, on = true) => {
+    if (node) node.classList.toggle("hidden", !on);
+  };
 
   const BASE_PATH = (() => {
     const p = window.location.pathname || "/";
@@ -36,14 +39,87 @@
     return data;
   }
 
-  function showAlert(targetEl, msg, kind = "info") {
-    targetEl.textContent = msg;
+  function setOverallStatus(kind, text) {
+    const pill = el("overallStatus");
+    const label = el("overallStatusText");
+    if (pill) pill.dataset.state = kind;
+    if (label) label.textContent = text;
+  }
+
+  function setStepState(sectionId, stepState, panelId = null, open = null) {
+    const sec = el(sectionId);
+    if (sec) sec.dataset.stepState = stepState;
+    if (panelId && open !== null) {
+      const panel = el(panelId);
+      if (panel) panel.dataset.open = open ? "true" : "false";
+    }
+  }
+
+  function setFoldOpen(btnId, panelId, open) {
+    const btn = el(btnId);
+    const panel = el(panelId);
+    if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (panel) panel.dataset.open = open ? "true" : "false";
+  }
+
+  function showAlert(targetEl, msg, kind = "info", actions = []) {
+    if (!targetEl) return;
+    targetEl.innerHTML = "";
     targetEl.className = `alert ${kind === "warn" ? "alert-warn" : kind === "err" ? "alert-err" : kind === "ok" ? "alert-ok" : ""}`;
+    targetEl.setAttribute("role", kind === "err" ? "alert" : "status");
+    targetEl.setAttribute("aria-live", kind === "err" ? "assertive" : "polite");
+    const span = document.createElement("span");
+    span.className = "alert-msg";
+    span.textContent = msg;
+    targetEl.appendChild(span);
+
+    if (actions.length) {
+      const wrap = document.createElement("div");
+      wrap.className = "alert-actions";
+      for (const a of actions) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn btn-sm btn-secondary";
+        b.textContent = a.label;
+        b.addEventListener("click", a.onClick);
+        wrap.appendChild(b);
+      }
+      targetEl.appendChild(wrap);
+    }
     targetEl.classList.remove("hidden");
   }
 
   function hideAlert(targetEl) {
+    if (!targetEl) return;
     targetEl.classList.add("hidden");
+    targetEl.innerHTML = "";
+  }
+
+  function openSettings() {
+    const dlg = el("settingsPanel");
+    const btn = el("toggleSettingsBtn");
+    if (!dlg) return;
+    if (typeof dlg.showModal === "function") {
+      if (!dlg.open) dlg.showModal();
+    } else {
+      dlg.setAttribute("open", "");
+    }
+    if (btn) btn.setAttribute("aria-expanded", "true");
+  }
+
+  function closeSettings() {
+    const dlg = el("settingsPanel");
+    const btn = el("toggleSettingsBtn");
+    if (!dlg) return;
+    if (typeof dlg.close === "function") {
+      if (dlg.open) dlg.close();
+    } else {
+      dlg.removeAttribute("open");
+    }
+    if (btn) {
+      btn.setAttribute("aria-expanded", "false");
+      btn.focus();
+    }
   }
 
   async function loadSettings() {
@@ -62,381 +138,143 @@
     for (const m of res.models || []) {
       state.modelsById[m.id] = m;
     }
-    el("tiDevice").textContent = res.storage?.selected_device || "auto";
   }
 
+  // ---------------------------------------------------------------- Task
   async function inspectTask() {
     const taskVal = el("inputTaskId").value.trim();
     const jobVal = el("inputJobId").value.trim();
     if (!taskVal && !jobVal) {
-      alert("Enter a CVAT Task ID or Job ID.");
+      showAlert(el("capabilityNotice"), "Enter a CVAT Task ID or Job ID to continue.", "warn");
       return;
     }
     const body = {};
     if (taskVal) body.task_id = parseInt(taskVal, 10);
     if (jobVal) body.job_id = parseInt(jobVal, 10);
 
+    const taskLine = el("taskLine");
+    taskLine.innerHTML = '<span class="task-skeleton" aria-label="Loading task"></span>';
+    taskLine.title = "Loading task…";
+    el("taskWarnings").innerHTML = "";
+    setOverallStatus("idle", "Loading…");
+
     try {
       await refreshModels();
-      const data = await api("/api/cvat/inspect", {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      const data = await api("/api/cvat/inspect", { method: "POST", body: JSON.stringify(body) });
       state.task = data.task;
-      state.capabilities = data.capabilities;
-      renderTaskInfo();
-      renderConfigSelectors();
+      state.option = pickOption(data.capabilities);
+      renderTask();
+      renderOption();
+      runPreflight();
     } catch (err) {
-      el("taskWarnings").innerHTML = `<div class="alert alert-err">Failed to load CVAT task: ${err.message}</div>`;
+      taskLine.textContent = "Could not load task";
+      taskLine.title = "Could not load task";
+      setOverallStatus("error", "Connection failed");
+      showAlert(
+        el("taskWarnings"),
+        `Could not load the CVAT task: ${err.message}.`,
+        "err",
+        [
+          { label: "Open Settings", onClick: openSettings },
+          { label: "Retry", onClick: inspectTask },
+        ],
+      );
+      show(el("taskPicker"));
     }
   }
 
-  function renderTaskInfo() {
+  function renderTask() {
     const t = state.task;
-    if (!t) return;
-    el("tiName").textContent = t.task_name;
-    el("tiIds").textContent = t.job_id ? `Task #${t.task_id} (Job #${t.job_id})` : `Task #${t.task_id}`;
-    el("tiFrames").textContent = `${t.active_frames.length} active / ${t.total_frames} total`;
-    el("tiDataTypes").textContent = t.available_data_types.join(", ");
-    const ex = t.existing_annotations;
-    el("tiExisting").textContent = `${ex.total_count} (${ex.manual_count} manual, ${ex.auto_count} auto)`;
-
-    const labelsEl = el("tiLabels");
-    if (!t.labels.length) {
-      labelsEl.innerHTML = `<span class="muted">No labels defined in task.</span>`;
-    } else {
-      labelsEl.innerHTML = t.labels
-        .map((l) => {
-          const sub = l.sublabels && l.sublabels.length ? ` [${l.sublabels.length} keypoints]` : "";
-          return `<span class="badge">${l.name} (${l.type || "any"})${sub}</span>`;
-        })
-        .join("");
-    }
+    const ids = t.job_id ? `Task #${t.task_id} · Job #${t.job_id}` : `Task #${t.task_id}`;
+    const fullText = `${ids} · ${t.task_name} · ${t.active_frames.length} frames`;
+    const taskLine = el("taskLine");
+    taskLine.textContent = fullText;
+    taskLine.title = fullText;
+    show(el("taskPicker"), false);
 
     const warnEl = el("taskWarnings");
-    warnEl.innerHTML = (t.warnings || [])
-      .map((w) => `<div class="alert alert-warn">${w}</div>`)
-      .join("");
+    warnEl.innerHTML = "";
+    for (const w of t.warnings || []) {
+      const div = document.createElement("div");
+      div.className = "alert alert-warn";
+      div.textContent = w;
+      warnEl.appendChild(div);
+    }
   }
 
-  function getTaxonomy() {
-    return (state.capabilities && state.capabilities.taxonomy) || [
-      {
-        id: "exterior",
-        label: "Ngoài xe (Exterior 3D)",
-        branches: [
-          { id: "exterior_3d", label: "3D (LiDAR / Point Cloud)", description: "Gán nhãn 3D Cuboid ngoài xe (Pose-Frustum-3D / LiDAR).", allowed_methods: ["detection_3d", "segmentation_3d"] },
-        ],
-      },
-    ];
+  function pickOption(capabilities) {
+    const opts = (capabilities && capabilities.options) || [];
+    const score = (o) =>
+      (o.enabled ? 4 : 0) + (o.method === "detection_3d" ? 2 : 0) + (o.backend === "local" ? 1 : 0);
+    return [...opts].sort((a, b) => score(b) - score(a))[0] || null;
   }
 
-  function findBranchInfo(domainId, branchId) {
-    const tax = getTaxonomy();
-    const dom = tax.find((d) => d.id === domainId) || tax[0];
-    const br = (dom.branches || []).find((b) => b.id === branchId) || (dom.branches || [])[0];
-    return { dom, br };
+  function selectedModel() {
+    const models = (state.option && state.option.models) || [];
+    return models.find((m) => m.installed) || models[0] || null;
   }
 
-  function renderTaxonomyTabs() {
-    const tax = getTaxonomy();
-    const domainWrap = el("domainTabs");
-    const branchWrap = el("branchTabs");
-    if (!domainWrap || !branchWrap) return;
-
-    const { dom, br } = findBranchInfo(state.selectedDomain, state.selectedBranch);
-    state.selectedDomain = dom.id;
-    state.selectedBranch = br.id;
-
-    domainWrap.innerHTML = tax
-      .map(
-        (d) =>
-          `<button type="button" class="tab-btn ${d.id === state.selectedDomain ? "active" : ""}" data-domain="${d.id}">${d.label}</button>`
-      )
-      .join("");
-
-    branchWrap.innerHTML = (dom.branches || [])
-      .map(
-        (b) =>
-          `<button type="button" class="tab-btn ${b.id === state.selectedBranch ? "active" : ""}" data-branch="${b.id}">${b.label}</button>`
-      )
-      .join("");
-
-    const descEl = el("branchDescription");
-    if (descEl) {
-      descEl.textContent = `${dom.label} → ${br.label}: ${br.description || ""}`;
+  function setStartDisabled(disabled, reason = "") {
+    const btn = el("startJobBtn");
+    const reasonEl = el("startDisabledReason");
+    if (btn) btn.disabled = disabled;
+    if (reasonEl) {
+      reasonEl.textContent = reason;
+      show(reasonEl, Boolean(disabled && reason));
     }
-
-    domainWrap.querySelectorAll("[data-domain]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const nextDomain = btn.getAttribute("data-domain");
-        const targetDom = tax.find((d) => d.id === nextDomain);
-        if (!targetDom) return;
-        state.selectedDomain = targetDom.id;
-        // Pick matching branch for current task data type when switching to Exterior
-        const effDt = state.capabilities?.effective_data_type;
-        if (targetDom.id === "exterior" && effDt === "3d_pointcloud") {
-          state.selectedBranch = "exterior_3d";
-        } else {
-          state.selectedBranch = targetDom.branches[0].id;
-        }
-        renderTaxonomyTabs();
-        updateMethodOptions();
-      });
-    });
-
-    branchWrap.querySelectorAll("[data-branch]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.selectedBranch = btn.getAttribute("data-branch");
-        renderTaxonomyTabs();
-        updateMethodOptions();
-      });
-    });
   }
 
-  function renderConfigSelectors() {
-    if (!state.task || !state.capabilities) return;
-    const dtSel = el("cfgDataType");
-    dtSel.innerHTML = state.task.available_data_types
-      .map((dt) => `<option value="${dt}">${dt}</option>`)
-      .join("");
-    dtSel.value = state.capabilities.effective_data_type;
-    if (state.capabilities.recommended_domain) {
-      state.selectedDomain = state.capabilities.recommended_domain;
-    }
-    if (state.capabilities.recommended_branch) {
-      state.selectedBranch = state.capabilities.recommended_branch;
-    }
-    renderTaxonomyTabs();
-    updateMethodOptions();
-  }
-
-  async function onDataTypeChange() {
-    if (!state.task) return;
-    const dt = el("cfgDataType").value;
-    state.capabilities = await api(`/api/capabilities?task_id=${state.task.task_id}&data_type=${encodeURIComponent(dt)}`);
-    if (state.capabilities.recommended_domain) {
-      state.selectedDomain = state.capabilities.recommended_domain;
-    }
-    if (state.capabilities.recommended_branch) {
-      state.selectedBranch = state.capabilities.recommended_branch;
-    }
-    renderTaxonomyTabs();
-    updateMethodOptions();
-  }
-
-  function getSelectedOption() {
-    if (!state.capabilities) return null;
-    const mVal = el("cfgMethod").value;
-    const bVal = el("cfgBackend").value;
-    return (state.capabilities.options || []).find(
-      (o) => o.method === mVal && o.backend === bVal
-    );
-  }
-
-  function updateMethodOptions() {
-    const allOpts = state.capabilities?.options || [];
-    const { br } = findBranchInfo(state.selectedDomain, state.selectedBranch);
-    const allowed = new Set(br?.allowed_methods || []);
-    const opts = allowed.size
-      ? allOpts.filter((o) => allowed.has(o.method))
-      : allOpts;
-    const seen = new Map();
-    for (const o of opts) {
-      if (!seen.has(o.method)) {
-        seen.set(o.method, { label: o.method_label, anyEnabled: o.enabled });
-      } else if (o.enabled) {
-        seen.get(o.method).anyEnabled = true;
-      }
-    }
-    const methodSel = el("cfgMethod");
-    const prev = methodSel.value;
-    methodSel.innerHTML = "";
-    for (const [m, info] of seen.entries()) {
-      const optEl = document.createElement("option");
-      optEl.value = m;
-      optEl.textContent = info.anyEnabled ? info.label : `${info.label} [Disabled]`;
-      methodSel.appendChild(optEl);
-    }
-    if (prev && seen.has(prev)) {
-      methodSel.value = prev;
-    } else {
-      const recMethods = br?.recommended_methods || [];
-      const firstRecEnabled = recMethods.find((m) => seen.has(m) && seen.get(m).anyEnabled);
-      if (firstRecEnabled) {
-        methodSel.value = firstRecEnabled;
-      } else {
-        const firstEnabled = [...seen.entries()].find(([, v]) => v.anyEnabled);
-        if (firstEnabled) methodSel.value = firstEnabled[0];
-      }
-    }
-    updateCapabilityView();
-  }
-
-  function updateCapabilityView() {
-    const opt = getSelectedOption();
+  function renderOption() {
+    const opt = state.option;
     const notice = el("capabilityNotice");
-    const startBtn = el("startJobBtn");
+    show(el("modelDownloadBox"), false);
 
     if (!opt) {
-      showAlert(notice, "No matching capability found for this combination.", "warn");
-      startBtn.disabled = true;
+      showAlert(notice, "This task has no 3D point cloud data that auto-labeling can run on.", "warn");
+      setStartDisabled(true, "Requires a 3D point cloud task.");
+      el("runStepBadge").textContent = "Unavailable";
+      setOverallStatus("idle", "Unavailable");
+      return;
+    }
+    if (!opt.enabled || opt.disabled_reason) {
+      const msg = opt.disabled_reason || "Auto-labeling is not available for this task.";
+      showAlert(notice, msg, "warn");
+      setStartDisabled(true, msg);
+      el("runStepBadge").textContent = "Unavailable";
+      setOverallStatus("idle", "Unavailable");
+      return;
+    }
+    hideAlert(notice);
+
+    const m = selectedModel();
+    const local = m && state.modelsById[m.id];
+    if (local && !local.installed && local.can_download) {
+      el("modelNotes").textContent = `Model weights missing (${local.name}, ~${local.size_mb} MB).`;
+      show(el("modelDownloadBox"));
+      setStartDisabled(true, "Download model weights first.");
+      el("runStepBadge").textContent = "Model needed";
+      setOverallStatus("idle", "Model needed");
       return;
     }
 
-    el("methodDescription").textContent = `${opt.description} — ${opt.when_to_use}`;
-
-    if (!opt.enabled) {
-      showAlert(notice, opt.disabled_reason || "This combination is disabled.", "warn");
-      startBtn.disabled = true;
-    } else if (opt.disabled_reason) {
-      showAlert(notice, opt.disabled_reason, "warn");
-      startBtn.disabled = true;
-    } else {
-      hideAlert(notice);
-      startBtn.disabled = false;
-    }
-
-    const modelSel = el("cfgModel");
-    modelSel.innerHTML = (opt.models || [])
-      .map((m) => {
-        const tag = m.installed ? " [Installed]" : " [Not Downloaded]";
-        return `<option value="${m.id}">${m.name || m.id}${tag}</option>`;
-      })
-      .join("");
-    renderModelMeta();
-    renderParameters(opt.parameters || []);
-  }
-
-  function renderModelMeta() {
-    const opt = getSelectedOption();
-    const modelId = el("cfgModel").value;
-    const dlBox = el("modelDownloadBox");
-    const metaBox = el("modelMetaBox");
-    const delBtn = el("deleteModelBtn");
-    const dlBtn = el("downloadModelBtn");
-    const startBtn = el("startJobBtn");
-
-    if (!opt || opt.backend !== "local" || !modelId || !state.modelsById[modelId]) {
-      metaBox.textContent = "";
-      dlBox.classList.add("hidden");
-      el("modelNotes").textContent = "";
-      return;
-    }
-
-    const m = state.modelsById[modelId];
-    el("modelNotes").textContent = m.notes || "";
-    metaBox.textContent = `Size: ${m.size_mb} MB | Est. VRAM: ${m.min_vram_gb} GB | License: ${m.license} | Status: ${m.installed ? "Installed" : "Missing on disk"}`;
-
-    if (!m.installed && m.can_download) {
-      dlBox.classList.remove("hidden");
-      dlBtn.classList.remove("hidden");
-      delBtn.classList.add("hidden");
-      startBtn.disabled = true;
-    } else if (m.deletable) {
-      dlBox.classList.remove("hidden");
-      dlBtn.classList.add("hidden");
-      delBtn.classList.remove("hidden");
-      if (opt.enabled) startBtn.disabled = false;
-    } else {
-      dlBox.classList.add("hidden");
-      if (opt.enabled) startBtn.disabled = false;
-    }
-  }
-
-  function renderParameters(params) {
-    const container = el("paramsContainer");
-    if (!params.length) {
-      container.innerHTML = `<p class="muted">No additional parameters required.</p>`;
-      return;
-    }
-    container.innerHTML = params
-      .map((p) => {
-        const id = `param_${p.name}`;
-        let inputHtml = "";
-        if (p.type === "select") {
-          inputHtml = `<select id="${id}" data-param="${p.name}" data-ptype="${p.type}">${(p.options || [])
-            .map((v) => `<option value="${v}" ${v === p.default ? "selected" : ""}>${v}</option>`)
-            .join("")}</select>`;
-        } else if (p.type === "bool") {
-          inputHtml = `<input id="${id}" data-param="${p.name}" data-ptype="${p.type}" type="checkbox" ${p.default ? "checked" : ""} />`;
-        } else if (p.type === "int" || p.type === "float") {
-          inputHtml = `<input id="${id}" data-param="${p.name}" data-ptype="${p.type}" type="number" value="${p.default}" ${p.min != null ? `min="${p.min}"` : ""} ${p.max != null ? `max="${p.max}"` : ""} ${p.step != null ? `step="${p.step}"` : ""} />`;
-        } else {
-          inputHtml = `<input id="${id}" data-param="${p.name}" data-ptype="${p.type}" type="text" value="${p.default || ""}" />`;
-        }
-        return `
-          <label class="field">
-            <span>${p.label}</span>
-            ${inputHtml}
-            <small class="help-text">${p.description} <em>When to use: ${p.when_to_use}</em></small>
-          </label>
-        `;
-      })
-      .join("");
+    setStartDisabled(false);
+    el("runStepBadge").textContent = "Ready";
+    setOverallStatus("idle", "Not run");
   }
 
   function collectParams() {
     const out = {};
-    const modelId = el("cfgModel").value;
-    if (modelId) out.model_id = modelId;
-    document.querySelectorAll("[data-param]").forEach((node) => {
-      const name = node.getAttribute("data-param");
-      const ptype = node.getAttribute("data-ptype");
-      if (ptype === "bool") out[name] = node.checked;
-      else if (ptype === "int") out[name] = parseInt(node.value, 10);
-      else if (ptype === "float") out[name] = parseFloat(node.value);
-      else out[name] = node.value;
-    });
+    for (const p of (state.option && state.option.parameters) || []) {
+      out[p.name] = p.default;
+    }
+    const m = selectedModel();
+    if (m) out.model_id = m.id;
     return out;
   }
 
-  function parseFrameSubset(raw) {
-    if (!raw.trim()) return null;
-    const out = [];
-    for (const part of raw.split(",")) {
-      const p = part.trim();
-      if (!p) continue;
-      if (p.includes("-")) {
-        const [a, b] = p.split("-").map((x) => parseInt(x.trim(), 10));
-        if (!isNaN(a) && !isNaN(b) && b >= a) {
-          for (let i = a; i <= b; i++) out.push(i);
-        }
-      } else {
-        const v = parseInt(p, 10);
-        if (!isNaN(v)) out.push(v);
-      }
-    }
-    return out.length ? out : null;
-  }
-
-  async function downloadSelectedModel() {
-    const modelId = el("cfgModel").value;
-    const m = state.modelsById[modelId];
-    if (!m) return;
-    const ok = window.confirm(`Confirm downloading ${m.name} (~${m.size_mb} MB) to local weights/ folder?`);
-    if (!ok) return;
-
-    await api(`/api/models/${encodeURIComponent(modelId)}/download`, {
-      method: "POST",
-      body: JSON.stringify({ confirmed: true, async_download: true }),
-    });
-    if (state.dlTimer) clearInterval(state.dlTimer);
-    state.dlTimer = setInterval(async () => {
-      const prog = await api(`/api/models/${encodeURIComponent(modelId)}/download`);
-      el("downloadProgressText").textContent = `${prog.status}: ${prog.percent}% ${prog.error || ""}`;
-      if (prog.status === "completed" || prog.status === "failed") {
-        clearInterval(state.dlTimer);
-        await refreshModels();
-        updateCapabilityView();
-      }
-    }, 1000);
-  }
-
   async function runPreflight() {
-    if (!state.task) return;
-    const opt = getSelectedOption();
-    if (!opt) return;
+    const opt = state.option;
+    if (!state.task || !opt || !opt.enabled) return;
     try {
       const rep = await api("/api/jobs/preflight", {
         method: "POST",
@@ -447,18 +285,107 @@
           params: collectParams(),
         }),
       });
-      const msg = `${rep.summary} Matched: [${rep.matched_labels.join(", ")}]${rep.warnings.length ? " | Warnings: " + rep.warnings.join(" ; ") : ""}`;
-      showAlert(el("preflightResult"), msg, rep.compatible ? "ok" : "warn");
+      const labels = rep.matched_labels || [];
+      const summary = labels.length ? `Labels: ${labels.join(", ")}` : "";
+      const ls = el("labelSummary");
+      ls.textContent = summary;
+      ls.title = summary;
+      if (!rep.compatible) {
+        showAlert(el("capabilityNotice"), [rep.summary, ...(rep.warnings || [])].join(" "), "warn");
+      }
+    } catch (_) {
+      // Preflight is informational; the run itself reports real errors.
+    }
+  }
+
+  async function downloadSelectedModel() {
+    const m = selectedModel();
+    if (!m) return;
+    const btn = el("downloadModelBtn");
+    const progWrap = el("modelDownloadProgressWrap");
+    const fill = el("modelDownloadFill");
+    const txt = el("downloadProgressText");
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Downloading…";
+    show(progWrap);
+    txt.textContent = "0%";
+    if (fill) fill.style.setProperty("--progress", "0");
+
+    try {
+      await api(`/api/models/${encodeURIComponent(m.id)}/download`, {
+        method: "POST",
+        body: JSON.stringify({ confirmed: true, async_download: true }),
+      });
+      if (state.dlTimer) clearInterval(state.dlTimer);
+      state.dlTimer = setInterval(async () => {
+        try {
+          const prog = await api(`/api/models/${encodeURIComponent(m.id)}/download`);
+          const pct = Math.max(0, Math.min(100, Number(prog.percent) || 0));
+          if (fill) fill.style.setProperty("--progress", String(pct / 100));
+          txt.textContent = `${pct}%${prog.error ? ` · ${prog.error}` : ""}`;
+          if (prog.status === "completed") {
+            clearInterval(state.dlTimer);
+            btn.disabled = false;
+            btn.removeAttribute("aria-busy");
+            btn.textContent = "Download";
+            await inspectTask();
+          } else if (prog.status === "failed") {
+            clearInterval(state.dlTimer);
+            btn.disabled = false;
+            btn.removeAttribute("aria-busy");
+            btn.textContent = "Retry download";
+            setOverallStatus("error", "Download failed");
+          }
+        } catch (pollErr) {
+          clearInterval(state.dlTimer);
+          btn.disabled = false;
+          btn.removeAttribute("aria-busy");
+          btn.textContent = "Retry download";
+          txt.textContent = pollErr.message;
+        }
+      }, 1000);
     } catch (err) {
-      showAlert(el("preflightResult"), err.message, "err");
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.textContent = "Retry download";
+      txt.textContent = err.message;
+      setOverallStatus("error", "Download failed");
+    }
+  }
+
+  // ---------------------------------------------------------------- Run
+  function formatElapsed(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
+  function stopElapsedTimer() {
+    if (state.elapsedTimer) {
+      clearInterval(state.elapsedTimer);
+      state.elapsedTimer = null;
     }
   }
 
   async function startJob() {
-    if (!state.task) return;
-    const opt = getSelectedOption();
-    if (!opt) return;
+    const opt = state.option;
+    if (!state.task || !opt) return;
     hideAlert(el("uploadFeedback"));
+    hideAlert(el("validationBox"));
+    setStepState("stepReview", "locked", "stepReviewBody", false);
+    setStepState("resultCard", "locked", "stepUploadBody", false);
+    el("resSummaryBadge").textContent = "Waiting for run";
+    el("uploadStepBadge").textContent = "Waiting for run";
+
+    state.runStartedAt = Date.now();
+    stopElapsedTimer();
+    el("procElapsed").textContent = "00:00 elapsed";
+    state.elapsedTimer = setInterval(() => {
+      el("procElapsed").textContent = `${formatElapsed(Date.now() - state.runStartedAt)} elapsed`;
+    }, 1000);
+
     try {
       const res = await api("/api/jobs", {
         method: "POST",
@@ -467,29 +394,50 @@
           module_id: opt.module_id,
           backend_type: opt.backend,
           params: collectParams(),
-          frame_subset: parseFrameSubset(el("cfgFrameSubset").value),
+          frame_subset: null,
         }),
       });
       state.activeJobId = res.job_id;
-      el("stopJobBtn").disabled = false;
-      el("startJobBtn").disabled = true;
+      setStartDisabled(true);
+      show(el("stopJobBtn"));
+      show(el("progressBox"));
+      setOverallStatus("running", "Running");
+      el("runStepBadge").textContent = "Running";
       renderJobStatus(res);
       if (state.pollTimer) clearInterval(state.pollTimer);
       state.pollTimer = setInterval(pollJob, 800);
     } catch (err) {
-      showAlert(el("validationBox"), err.message, "err");
+      stopElapsedTimer();
+      setOverallStatus("error", "Start failed");
+      showAlert(el("capabilityNotice"), `Could not start: ${err.message}`, "err", [
+        { label: "Try again", onClick: startJob },
+      ]);
     }
   }
 
   async function pollJob() {
     if (!state.activeJobId) return;
-    const st = await api(`/api/jobs/${encodeURIComponent(state.activeJobId)}`);
-    renderJobStatus(st);
-    if (["completed", "cancelled", "failed"].includes(st.state)) {
+    try {
+      const st = await api(`/api/jobs/${encodeURIComponent(state.activeJobId)}`);
+      renderJobStatus(st);
+      if (["completed", "cancelled", "failed"].includes(st.state)) {
+        clearInterval(state.pollTimer);
+        state.pollTimer = null;
+        stopElapsedTimer();
+        show(el("stopJobBtn"), false);
+        setStartDisabled(false);
+        el("startJobBtn").textContent = "Run again";
+      }
+    } catch (err) {
       clearInterval(state.pollTimer);
       state.pollTimer = null;
-      el("stopJobBtn").disabled = true;
-      el("startJobBtn").disabled = false;
+      stopElapsedTimer();
+      show(el("stopJobBtn"), false);
+      setStartDisabled(false);
+      setOverallStatus("error", "Lost status");
+      showAlert(el("capabilityNotice"), `Could not read run status: ${err.message}`, "err", [
+        { label: "Retry", onClick: pollJob },
+      ]);
     }
   }
 
@@ -499,54 +447,82 @@
     renderJobStatus(st);
   }
 
-  function renderJobStatus(st) {
-    el("procJobId").textContent = st.job_id;
-    el("procState").textContent = st.state;
-    el("procCurrent").textContent = st.current_frame != null ? String(st.current_frame) : "—";
-    el("procSuccess").textContent = String(st.succeeded_frames);
-    el("procFailed").textContent = String(st.failed_frames);
-    el("procGenerated").textContent = String(st.generated_count);
+  const STATE_TEXT = {
+    queued: "Waiting to start…",
+    running: "Labeling frames",
+    completed: "Done",
+    uploaded: "Uploaded",
+    cancelled: "Stopped",
+    failed: "Failed",
+  };
 
+  function renderJobStatus(st) {
     const pct = st.total_frames > 0 ? Math.round((st.processed_frames / st.total_frames) * 100) : 0;
     el("jobProgressBar").value = pct;
+    const fill = el("jobProgressFill");
+    if (fill) fill.style.setProperty("--progress", String(Math.max(0, Math.min(1, pct / 100))));
     el("jobProgressPct").textContent = `${pct}%`;
 
-    if (st.error || (st.frame_errors && st.frame_errors.length)) {
-      el("procErrorDetails").classList.remove("hidden");
-      el("procErrorLog").textContent = JSON.stringify(
-        { error: st.error, frame_errors: st.frame_errors },
-        null,
-        2
-      );
-    } else {
-      el("procErrorDetails").classList.add("hidden");
+    const what = STATE_TEXT[st.state] || st.state;
+    const failed = st.failed_frames ? ` · ${st.failed_frames} frames failed` : "";
+    el("procLine").textContent = `${what} · frame ${st.processed_frames}/${st.total_frames}${failed}`;
+
+    if (st.state === "failed") {
+      setOverallStatus("error", "Run failed");
+      el("runStepBadge").textContent = "Failed";
+      showAlert(el("capabilityNotice"), st.error || "Auto-labeling failed.", "err", [
+        { label: "Try again", onClick: startJob },
+      ]);
+    } else if (st.state === "cancelled") {
+      setOverallStatus("idle", "Stopped");
+      el("runStepBadge").textContent = "Stopped";
     }
 
-    if (st.validation_report) {
+    if (st.error || (st.frame_errors && st.frame_errors.length)) {
+      show(el("procErrorDetails"));
+      el("procErrorLog").textContent = JSON.stringify({ error: st.error, frame_errors: st.frame_errors }, null, 2);
+    } else {
+      show(el("procErrorDetails"), false);
+    }
+
+    const finished = st.state === "completed" || st.state === "uploaded";
+    if (st.validation_report && finished) {
       const vr = st.validation_report;
-      el("resSummaryBadge").textContent = `${vr.total_shapes} shapes, ${vr.total_tracks} tracks, ${vr.total_tags} tags`;
-      const warnCount = vr.warnings.length;
-      const errCount = vr.errors.length;
+      setStepState("stepRun", "done");
+      el("runStepBadge").textContent = "Done";
+      const summaryText = [
+        vr.total_tracks ? `${vr.total_tracks} objects` : "",
+        vr.total_shapes ? `${vr.total_shapes} boxes` : "",
+      ].filter(Boolean).join(" · ") || "Nothing found";
+      el("resSummaryBadge").textContent = summaryText;
+      el("resSummaryBadge").className = "badge badge-ok";
+      setStepState("stepReview", "active", "stepReviewBody", true);
+
       if (!vr.valid) {
-        showAlert(el("validationBox"), `Validation failed (${errCount} errors): ${vr.errors.map((e) => e.message).join("; ")}`, "err");
+        showAlert(el("validationBox"), `Cannot upload: ${vr.errors.map((e) => e.message).join("; ")}`, "err");
         el("uploadBtn").disabled = true;
-      } else if (warnCount > 0) {
-        showAlert(el("validationBox"), `Validation passed with ${warnCount} warnings: ${vr.warnings.slice(0, 5).map((w) => w.message).join("; ")}`, "warn");
-        el("uploadBtn").disabled = st.state !== "completed" && st.state !== "uploaded";
+        show(el("uploadDisabledReason"));
+        el("uploadDisabledReason").textContent = "Fix validation errors before uploading.";
+        el("uploadStepBadge").textContent = "Blocked";
+        setStepState("resultCard", "active", "stepUploadBody", true);
+        setOverallStatus("error", "Validation blocked");
       } else {
-        showAlert(el("validationBox"), `Validated cleanly (${vr.total_shapes + vr.total_tracks + vr.total_tags} predictions ready).`, "ok");
-        el("uploadBtn").disabled = st.state !== "completed" && st.state !== "uploaded";
+        hideAlert(el("validationBox"));
+        el("uploadBtn").disabled = false;
+        show(el("uploadDisabledReason"), false);
+        el("uploadStepBadge").textContent = st.state === "uploaded" ? "Uploaded" : "Ready";
+        setStepState("resultCard", st.state === "uploaded" ? "done" : "active", "stepUploadBody", true);
+        setOverallStatus(st.state === "uploaded" ? "uploaded" : "ready", st.state === "uploaded" ? "Uploaded" : "Results ready");
       }
     }
 
-    if (st.preview_frames && st.preview_frames.length) {
+    if (st.preview_frames && st.preview_frames.length && finished) {
       const sel = el("previewFrameSelect");
       const current = sel.value;
-      sel.innerHTML = st.preview_frames.map((f) => `<option value="${f}">Frame #${f}</option>`).join("");
-      if (current && st.preview_frames.includes(Number(current))) {
-        sel.value = current;
-      }
-      loadPreviewFrame();
+      sel.innerHTML = st.preview_frames.map((f) => `<option value="${f}">Frame ${f}</option>`).join("");
+      if (current && st.preview_frames.includes(Number(current))) sel.value = current;
+      show(el("previewDetails"));
+      if (el("previewDetails").open) loadPreviewFrame();
     }
 
     if (st.upload_receipt && !st.upload_receipt.rolled_back) {
@@ -559,27 +535,51 @@
     const f = el("previewFrameSelect").value;
     if (f === "") return;
     el("previewImage").src = apiUrl(`/api/jobs/${encodeURIComponent(state.activeJobId)}/preview/${f}?t=${Date.now()}`);
-    el("previewImageWrap").classList.remove("hidden");
+    show(el("previewImageWrap"));
   }
 
+  // ---------------------------------------------------------------- Upload
   async function uploadResults() {
     if (!state.activeJobId) return;
-    const mergeMode = el("cfgMergeMode").value;
-    if (mergeMode === "replace_auto_only") {
-      const ok = window.confirm('Replace Auto-Only will delete previous source="auto" annotations in processed frames before uploading. Human annotations are preserved. Continue?');
-      if (!ok) return;
-    }
+    const mergeMode = el("cfgReplaceAuto").checked ? "replace_auto_only" : "safe_append";
+    const btn = el("uploadBtn");
+    const prevWidth = btn.getBoundingClientRect().width;
+    if (prevWidth > 0) btn.style.minWidth = `${Math.ceil(prevWidth)}px`;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Uploading…";
+
     try {
       const res = await api(`/api/jobs/${encodeURIComponent(state.activeJobId)}/upload`, {
         method: "POST",
         body: JSON.stringify({ merge_mode: mergeMode }),
       });
       const rc = res.receipt;
-      showAlert(
-        el("uploadFeedback"),
-        `Uploaded cleanly to ORIGINAL Task #${rc.task_id} (${rc.created_shape_ids.length} shapes, ${rc.created_track_ids.length} tracks, ${rc.created_tag_ids.length} tags created; ${res.validation_report.duplicate_skipped} duplicates skipped). Reload the CVAT tab to inspect!`,
-        "ok"
-      );
+      const replaced = res.validation_report.auto_replaced_ids || {};
+      const nReplaced = (replaced.tracks || []).length + (replaced.shapes || []).length;
+      const msg =
+        `Uploaded ${rc.created_track_ids.length} objects` +
+        (rc.created_shape_ids.length ? ` and ${rc.created_shape_ids.length} boxes` : "") +
+        (nReplaced ? `, replaced ${nReplaced} earlier auto-labels` : "") +
+        ".";
+
+      const actions = [];
+      if (window.parent && window.parent !== window) {
+        actions.push({
+          label: "Reload CVAT",
+          onClick: () => {
+            try {
+              window.parent.postMessage({ type: "sual:reload_cvat" }, window.location.origin);
+            } catch (_) {}
+          },
+        });
+      }
+      showAlert(el("uploadFeedback"), `${msg} Reload CVAT to inspect the new boxes.`, "ok", actions);
+      setStepState("stepReview", "done");
+      setStepState("resultCard", "done");
+      el("uploadStepBadge").textContent = "Uploaded";
+      setOverallStatus("uploaded", "Uploaded");
+
       if (window.parent && window.parent !== window) {
         try {
           window.parent.postMessage(
@@ -590,39 +590,72 @@
               createdTracks: rc.created_track_ids.length,
               createdTags: rc.created_tag_ids.length,
             },
-            window.location.origin
+            window.location.origin,
           );
         } catch (_) {}
       }
       el("rollbackBtn").disabled = false;
-      await inspectTask();
     } catch (err) {
-      showAlert(el("uploadFeedback"), `Upload failed: ${err.message}`, "err");
+      el("uploadBtn").disabled = false;
+      setOverallStatus("error", "Upload failed");
+      showAlert(el("uploadFeedback"), `Upload failed: ${err.message}`, "err", [
+        { label: "Retry upload", onClick: uploadResults },
+      ]);
+    } finally {
+      btn.removeAttribute("aria-busy");
+      btn.textContent = "Upload";
+      btn.style.removeProperty("min-width");
     }
   }
 
-  async function rollbackResults() {
+  function openRollbackDialog() {
     if (!state.activeJobId) return;
-    if (!window.confirm("Remove all annotations created by this auto-label upload? Existing human annotations will not be touched.")) {
-      return;
-    }
-    try {
-      const res = await api(`/api/jobs/${encodeURIComponent(state.activeJobId)}/rollback`, { method: "POST" });
-      showAlert(
-        el("uploadFeedback"),
-        `Surgical Undo complete for Receipt ${res.receipt.receipt_id}. Only auto-created IDs were deleted.`,
-        "warn"
-      );
-      el("rollbackBtn").disabled = true;
-      await inspectTask();
-    } catch (err) {
-      showAlert(el("uploadFeedback"), `Rollback failed: ${err.message}`, "err");
+    const dlg = el("rollbackConfirmDialog");
+    if (dlg && typeof dlg.showModal === "function") {
+      if (!dlg.open) dlg.showModal();
+    } else if (window.confirm("Remove everything this upload created? Boxes drawn by hand are not touched.")) {
+      performRollback();
     }
   }
 
-  // Event bindings
-  el("toggleSettingsBtn").addEventListener("click", () => {
-    el("settingsPanel").classList.toggle("hidden");
+  function closeRollbackDialog() {
+    const dlg = el("rollbackConfirmDialog");
+    if (dlg && typeof dlg.close === "function" && dlg.open) {
+      dlg.close();
+    }
+    const trigger = el("rollbackBtn");
+    if (trigger) trigger.focus();
+  }
+
+  async function performRollback() {
+    if (!state.activeJobId) return;
+    const btn = el("rollbackBtn");
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Undoing…";
+    try {
+      await api(`/api/jobs/${encodeURIComponent(state.activeJobId)}/rollback`, { method: "POST" });
+      showAlert(el("uploadFeedback"), "Upload undone. Reload CVAT to see the change.", "warn");
+      el("uploadBtn").disabled = false;
+      el("uploadStepBadge").textContent = "Ready";
+      setStepState("resultCard", "active");
+      setOverallStatus("ready", "Results ready");
+    } catch (err) {
+      btn.disabled = false;
+      showAlert(el("uploadFeedback"), `Undo failed: ${err.message}`, "err", [
+        { label: "Retry", onClick: openRollbackDialog },
+      ]);
+    } finally {
+      btn.removeAttribute("aria-busy");
+      btn.textContent = "Undo upload";
+    }
+  }
+
+  // ---------------------------------------------------------------- Settings events
+  el("toggleSettingsBtn").addEventListener("click", openSettings);
+  el("closeSettingsBtn").addEventListener("click", closeSettings);
+  el("settingsPanel").addEventListener("cancel", () => {
+    el("toggleSettingsBtn").setAttribute("aria-expanded", "false");
   });
 
   el("saveSettingsBtn").addEventListener("click", async () => {
@@ -636,11 +669,11 @@
     if (el("cfgCvatToken").value) body.cvat_token = el("cfgCvatToken").value;
     try {
       await api("/api/settings", { method: "POST", body: JSON.stringify(body) });
-      el("settingsFeedback").textContent = "Saved to .env cleanly.";
+      el("settingsFeedback").textContent = "Settings saved.";
       el("cfgCvatPass").value = "";
       el("cfgCvatToken").value = "";
       await loadSettings();
-      if (state.task) await onDataTypeChange();
+      if (el("inputTaskId").value || el("inputJobId").value) await inspectTask();
     } catch (err) {
       el("settingsFeedback").textContent = `Save error: ${err.message}`;
     }
@@ -676,7 +709,7 @@
           serverId: issue.shape_id ?? null,
           trackId: issue.track_id ?? null,
         },
-        window.location.origin
+        window.location.origin,
       );
     } catch (_) {}
   }
@@ -694,30 +727,37 @@
     badge.className = `badge ${report.flags.POOR ? "badge-err" : n ? "badge-warn" : "badge-ok"}`;
 
     const list = el("qcIssueList");
+    const emptyEl = el("qcEmptyState");
     list.innerHTML = "";
-    for (const issue of report.issues) {
-      const li = document.createElement("li");
-      li.className = `qc-issue qc-${issue.severity.toLowerCase()}`;
-      li.tabIndex = 0;
-      li.setAttribute("role", "button");
-      const sev = document.createElement("span");
-      sev.className = "qc-sev";
-      sev.textContent = issue.severity;
-      const where = document.createElement("span");
-      where.className = "qc-where";
-      where.textContent = `Frame ${issue.frame} · ${issue.label}${issue.track_id != null ? ` · track #${issue.track_id}` : issue.shape_id != null ? ` · #${issue.shape_id}` : ""}`;
-      const what = document.createElement("span");
-      what.className = "qc-what";
-      what.textContent = `${QC_RULE_NAMES[issue.rule] || issue.rule}: ${issue.message}`;
-      li.append(sev, where, what);
-      li.addEventListener("click", () => jumpToIssue(issue));
-      li.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          jumpToIssue(issue);
-        }
-      });
-      list.appendChild(li);
+    if (!n) {
+      emptyEl.textContent = `No issues found — all ${report.box_count} boxes passed Auto QC.`;
+      show(emptyEl);
+    } else {
+      show(emptyEl, false);
+      for (const issue of report.issues) {
+        const li = document.createElement("li");
+        li.className = `qc-issue qc-${issue.severity.toLowerCase()}`;
+        li.tabIndex = 0;
+        li.setAttribute("role", "button");
+        const sev = document.createElement("span");
+        sev.className = "qc-sev";
+        sev.textContent = issue.severity.charAt(0) + issue.severity.slice(1).toLowerCase();
+        const where = document.createElement("span");
+        where.className = "qc-where";
+        where.textContent = `Frame ${issue.frame} · ${issue.label}${issue.track_id != null ? ` · track #${issue.track_id}` : issue.shape_id != null ? ` · #${issue.shape_id}` : ""}`;
+        const what = document.createElement("span");
+        what.className = "qc-what";
+        what.textContent = `${QC_RULE_NAMES[issue.rule] || issue.rule}: ${issue.message}`;
+        li.append(sev, where, what);
+        li.addEventListener("click", () => jumpToIssue(issue));
+        li.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            jumpToIssue(issue);
+          }
+        });
+        list.appendChild(li);
+      }
     }
 
     const ground = report.ground_checked
@@ -727,27 +767,41 @@
   }
 
   async function runQc() {
+    setFoldOpen("qcFoldBtn", "qcFoldPanel", true);
     const jobId = qcJobId();
     if (jobId == null) {
-      showAlert(el("qcFeedback"), "Enter a CVAT Job ID in section 1 first.", "warn");
+      showAlert(el("qcFeedback"), "Open this panel from a CVAT job (or enter a Job ID) first.", "warn");
       return;
     }
     const btn = el("runQcBtn");
+    const prevW = btn.getBoundingClientRect().width;
+    if (prevW > 0) btn.style.minWidth = `${Math.ceil(prevW)}px`;
     btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Running QC…";
     showAlert(el("qcFeedback"), `Running Auto QC on Job #${jobId}…`, "info");
     try {
       const report = await api("/api/qc/run", {
         method: "POST",
-        body: JSON.stringify({ job_id: jobId, check_ground: el("qcCheckGround").checked }),
+        body: JSON.stringify({ job_id: jobId, check_ground: true }),
       });
       renderQcReport(report);
     } catch (err) {
-      showAlert(el("qcFeedback"), `Auto QC failed: ${err.message}`, "err");
+      showAlert(el("qcFeedback"), `Auto QC failed: ${err.message}`, "err", [
+        { label: "Run again", onClick: runQc },
+      ]);
     } finally {
       btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.textContent = "Run Auto QC";
+      btn.style.removeProperty("min-width");
     }
   }
 
+  el("qcFoldBtn").addEventListener("click", () => {
+    const expanded = el("qcFoldBtn").getAttribute("aria-expanded") === "true";
+    setFoldOpen("qcFoldBtn", "qcFoldPanel", !expanded);
+  });
   el("runQcBtn").addEventListener("click", runQc);
 
   // ---------------------------------------------------------------- Review timing
@@ -774,64 +828,110 @@
   }
 
   async function refreshTiming() {
+    setFoldOpen("timingFoldBtn", "timingFoldPanel", true);
     const jobId = qcJobId();
     if (jobId == null) {
-      showAlert(el("timingFeedback"), "Enter a CVAT Job ID in section 1 first.", "warn");
+      showAlert(el("timingFeedback"), "Open this panel from a CVAT job (or enter a Job ID) first.", "warn");
       return;
     }
     el("timingCsvLink").href = apiUrl(`/api/review-log/${jobId}.csv`);
+    const btn = el("refreshTimingBtn");
+    const prevW = btn.getBoundingClientRect().width;
+    if (prevW > 0) btn.style.minWidth = `${Math.ceil(prevW)}px`;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Refreshing…";
     try {
       const s = await api(`/api/review-log/${jobId}/summary`);
       const table = el("timingTable");
+      const emptyEl = el("timingEmptyState");
       const body = table.querySelector("tbody");
       body.innerHTML = "";
       if (!s.boxes) {
         table.classList.add("hidden");
-        showAlert(el("timingFeedback"), `No review activity recorded for Job #${jobId} yet.`, "info");
+        hideAlert(el("timingFeedback"));
+        emptyEl.textContent = `No review activity recorded for Job #${jobId} yet. Inspect boxes in CVAT, save, then refresh.`;
+        show(emptyEl);
+        el("timingSummaryBadge").textContent = "No data";
         return;
       }
+      show(emptyEl, false);
       body.appendChild(timingRow("All boxes", s));
       for (const [k, g] of Object.entries(s.by_source)) body.appendChild(timingRow(`Source: ${k}`, g));
       for (const [k, g] of Object.entries(s.by_label)) body.appendChild(timingRow(`Label: ${k}`, g));
       for (const [k, g] of Object.entries(s.by_user)) body.appendChild(timingRow(`User: ${k}`, g));
       table.classList.remove("hidden");
+      el("timingSummaryBadge").textContent = `${s.boxes} boxes`;
       showAlert(
         el("timingFeedback"),
-        `${s.boxes} boxes reviewed, ${fmt(s.total_s, 0)} s in total (${s.visits} visits; ${s.glanced_boxes} boxes only glanced at, under ${s.min_reviewed_s} s, are left out).`,
-        "ok"
+        `${s.boxes} boxes reviewed, ${fmt(s.total_s, 0)} s total (${s.visits} visits; ${s.glanced_boxes} glanced under ${s.min_reviewed_s} s excluded).`,
+        "ok",
       );
     } catch (err) {
-      showAlert(el("timingFeedback"), `Could not load timing: ${err.message}`, "err");
+      showAlert(el("timingFeedback"), `Could not load timing: ${err.message}`, "err", [
+        { label: "Refresh", onClick: refreshTiming },
+      ]);
+    } finally {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.textContent = "Refresh";
+      btn.style.removeProperty("min-width");
     }
   }
 
+  el("timingFoldBtn").addEventListener("click", () => {
+    const expanded = el("timingFoldBtn").getAttribute("aria-expanded") === "true";
+    setFoldOpen("timingFoldBtn", "timingFoldPanel", !expanded);
+  });
   el("refreshTimingBtn").addEventListener("click", refreshTiming);
 
   el("inspectTaskBtn").addEventListener("click", inspectTask);
-  el("cfgDataType").addEventListener("change", onDataTypeChange);
-  el("cfgMethod").addEventListener("change", updateCapabilityView);
-  el("cfgBackend").addEventListener("change", updateCapabilityView);
-  el("cfgModel").addEventListener("change", renderModelMeta);
+  for (const id of ["inputTaskId", "inputJobId"]) {
+    el(id).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        inspectTask();
+      }
+    });
+  }
   el("downloadModelBtn").addEventListener("click", downloadSelectedModel);
-  el("preflightBtn").addEventListener("click", runPreflight);
   el("startJobBtn").addEventListener("click", startJob);
   el("stopJobBtn").addEventListener("click", stopJob);
   el("previewFrameSelect").addEventListener("change", loadPreviewFrame);
+  el("previewDetails").addEventListener("toggle", () => {
+    if (el("previewDetails").open) loadPreviewFrame();
+  });
   el("uploadBtn").addEventListener("click", uploadResults);
-  el("rollbackBtn").addEventListener("click", rollbackResults);
+  el("rollbackBtn").addEventListener("click", openRollbackDialog);
+  el("cancelRollbackBtn").addEventListener("click", closeRollbackDialog);
+  el("confirmRollbackBtn").addEventListener("click", () => {
+    closeRollbackDialog();
+    performRollback();
+  });
 
-  // Boot sequence: load settings, render taxonomy tabs, auto-inspect URL ?task_id= / ?job_id=
+  // Boot: the CVAT button opens this page with ?task_id= (&job_id=); otherwise ask for a task.
   (async () => {
-    renderTaxonomyTabs();
-    await loadSettings();
-    await refreshModels();
+    try {
+      await loadSettings();
+    } catch (_) {}
     const qs = new URLSearchParams(window.location.search);
     const qTask = qs.get("task_id");
     const qJob = qs.get("job_id");
+    const view = document.documentElement.dataset.view;
+    if (view === "qc" || view === "timing") {
+      const name = view === "qc" ? "Auto QC" : "Review timing";
+      document.querySelector(".topbar h1").textContent = name;
+      document.title = name;
+    }
     if (qTask) el("inputTaskId").value = qTask;
     if (qJob) el("inputJobId").value = qJob;
     if (qTask || qJob) {
       await inspectTask();
+      // The Auto QC and Timing buttons in CVAT open straight onto their result.
+      if (view === "qc") await runQc();
+      else if (view === "timing") await refreshTiming();
+    } else {
+      show(el("taskPicker"));
     }
   })();
 })();

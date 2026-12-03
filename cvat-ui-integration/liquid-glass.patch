@@ -10,27 +10,39 @@ index ca19dd6..e901952 100644
  import appConfig from 'config';
  import EventRecorder from 'utils/event-recorder';
  import { authQuery } from 'utils/auth-query';
+diff --git a/cvat-ui/src/components/header/header.tsx b/cvat-ui/src/components/header/header.tsx
+index 69cf18c..08ba3f2 100644
+--- a/cvat-ui/src/components/header/header.tsx
++++ b/cvat-ui/src/components/header/header.tsx
+@@ -44,6 +44,7 @@ import GlobalHotKeys, { KeyMap } from 'utils/mousetrap-react';
+ import { ShortcutScope } from 'utils/enums';
+ import { subKeyMap } from 'utils/component-subkeymap';
+ import SettingsModal from './settings-modal/settings-modal';
++import ThemeToggle from 'liquid-glass/theme-toggle';
+ 
+ interface StateToProps {
+     user: any;
+@@ -491,6 +492,7 @@ function HeaderComponent(props: Props): JSX.Element {
+                 ) : null}
+             </div>
+             <div className='cvat-right-header'>
++                <ThemeToggle />
+                 <CVATTooltip overlay='Click to open repository'>
+                     <Button
+                         icon={<GithubOutlined />}
 diff --git a/cvat-ui/src/index.tsx b/cvat-ui/src/index.tsx
-index 2e2f8ad..e705266 100644
+index 2e2f8ad..7d42dce 100644
 --- a/cvat-ui/src/index.tsx
 +++ b/cvat-ui/src/index.tsx
-@@ -5,6 +5,7 @@
- 
- import React from 'react';
- import { createRoot } from 'react-dom/client';
-+import ConfigProvider from 'antd/lib/config-provider';
- import { connect, Provider } from 'react-redux';
- import { BrowserRouter } from 'react-router-dom';
- import dayjs from 'dayjs';
-@@ -24,6 +25,7 @@ import { getModelsAsync } from 'actions/models-actions';
+@@ -24,6 +24,7 @@ import { getModelsAsync } from 'actions/models-actions';
  import { getPluginsAsync } from 'actions/plugins-actions';
  import { getUserAgreementsAsync } from 'actions/useragreements-actions';
  import CVATApplication from 'components/cvat-app';
-+import { getAntdTheme } from 'liquid-glass/antd-theme';
++import ThemeProvider from 'liquid-glass/theme-provider';
  import PluginsEntrypoint from 'components/plugins-entrypoint';
  import LayoutGrid from 'components/layout-grid/layout-grid';
  import { logError } from 'cvat-logger';
-@@ -163,13 +165,15 @@ const ReduxAppWrapper = connect(mapStateToProps, mapDispatchToProps)(CVATApplica
+@@ -163,13 +164,15 @@ const ReduxAppWrapper = connect(mapStateToProps, mapDispatchToProps)(CVATApplica
  
  const root = createRoot(document.getElementById('root') as HTMLDivElement);
  root.render((
@@ -41,7 +53,7 @@ index 2e2f8ad..e705266 100644
 -        </BrowserRouter>
 -        <LayoutGrid />
 -    </Provider>
-+    <ConfigProvider theme={getAntdTheme()}>
++    <ThemeProvider>
 +        <Provider store={cvatStore}>
 +            <BrowserRouter>
 +                <PluginsEntrypoint />
@@ -49,7 +61,7 @@ index 2e2f8ad..e705266 100644
 +            </BrowserRouter>
 +            <LayoutGrid />
 +        </Provider>
-+    </ConfigProvider>
++    </ThemeProvider>
  ));
  
  window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {

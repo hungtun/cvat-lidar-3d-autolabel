@@ -673,7 +673,7 @@ class AnnotationMerger:
                 cand_pts = sh.get("points") or []
                 for ex_lbl, is_manual, ex_pts in existing_cuboids_by_frame.get(fr, []):
                     iou3d = _cuboid16_bev_iou(cand_pts, ex_pts)
-                    if ex_lbl == int(sh["label_id"]) and iou3d >= 0.50:
+                    if iou3d >= 0.50:  # two cuboids this close are one object, whatever their labels
                         dup_skipped += 1
                         skip = True
                         break
@@ -713,7 +713,7 @@ class AnnotationMerger:
                 if k_type == "cuboid":
                     for ex_lbl, is_manual, ex_pts in existing_cuboids_by_frame.get(fr, []):
                         iou3d = _cuboid16_bev_iou(k_pts, ex_pts)
-                        if ex_lbl == int(tr["label_id"]) and iou3d >= 0.50:
+                        if iou3d >= 0.50:  # two cuboids this close are one object, whatever their labels
                             dup_skipped += 1
                             matched_existing = True
                             break

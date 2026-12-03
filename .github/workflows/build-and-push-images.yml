@@ -1,4 +1,4 @@
-name: Build and Push Docker Images (GHCR)
+name: Build, Push (Docker Hub & GHCR) & Deploy (Azure VM)
 
 on:
   push:
@@ -14,6 +14,11 @@ on:
         type: boolean
         required: false
         default: false
+      deploy_azure:
+        description: 'Deploy CPU images to Azure VM via SSH after build'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -28,7 +33,7 @@ env:
 
 jobs:
   build-cvat-ui:
-    name: Build & Push cvat-ui
+    name: Build & Push cvat-ui (Docker Hub & GHCR)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -51,6 +56,12 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
@@ -66,7 +77,12 @@ jobs:
           push: true
           build-args: |
             REACT_APP_AUTOLABEL_DASHBOARD_URL=/autolabel
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-ui:${{ env.CVAT_VERSION }}-autolabel
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-ui:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-ui:sha-${{ steps.meta.outputs.short_sha }}
             ghcr.io/${{ steps.meta.outputs.owner }}/cvat-ui:${{ env.CVAT_VERSION }}-autolabel
             ghcr.io/${{ steps.meta.outputs.owner }}/cvat-ui:latest
             ghcr.io/${{ steps.meta.outputs.owner }}/cvat-ui:sha-${{ steps.meta.outputs.short_sha }}
@@ -74,7 +90,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=cvat-ui
 
   build-backend-cpu:
-    name: Build & Push cvat-lidar-3d-backend (CPU)
+    name: Build & Push cvat-lidar-3d-backend CPU (Docker Hub & GHCR)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -88,6 +104,12 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -104,7 +126,12 @@ jobs:
           push: true
           build-args: |
             TORCH_VARIANT=cpu
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-lidar-3d-backend:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-lidar-3d-backend:cpu
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-lidar-3d-backend:sha-${{ steps.meta.outputs.short_sha }}
             ghcr.io/${{ steps.meta.outputs.owner }}/cvat-lidar-3d-backend:latest
             ghcr.io/${{ steps.meta.outputs.owner }}/cvat-lidar-3d-backend:cpu
             ghcr.io/${{ steps.meta.outputs.owner }}/cvat-lidar-3d-backend:sha-${{ steps.meta.outputs.short_sha }}
@@ -112,7 +139,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=backend-cpu
 
   build-backend-gpu:
-    name: Build & Push cvat-lidar-3d-backend (CUDA cu124)
+    name: Build & Push cvat-lidar-3d-backend GPU (Docker Hub & GHCR)
     if: github.event_name == 'workflow_dispatch' && inputs.build_gpu
     runs-on: ubuntu-latest
     steps:
@@ -127,6 +154,12 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -143,8 +176,164 @@ jobs:
           push: true
           build-args: |
             TORCH_VARIANT=cu124
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-lidar-3d-backend:gpu
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-lidar-3d-backend:gpu-sha-${{ steps.meta.outputs.short_sha }}
             ghcr.io/${{ steps.meta.outputs.owner }}/cvat-lidar-3d-backend:gpu
             ghcr.io/${{ steps.meta.outputs.owner }}/cvat-lidar-3d-backend:gpu-sha-${{ steps.meta.outputs.short_sha }}
           cache-from: type=gha,scope=backend-gpu
           cache-to: type=gha,mode=max,scope=backend-gpu
+
+  deploy-azure:
+    name: Deploy to Azure VM (CPU)
+    needs: [build-cvat-ui, build-backend-cpu]
+    if: github.event_name == 'push' || inputs.deploy_azure
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Azure & Docker Hub secrets
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+          CVAT_HOST: ${{ secrets.CVAT_HOST }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          missing=()
+          [ -z "${AZURE_HOST}" ] && missing+=("AZURE_HOST")
+          [ -z "${AZURE_USER}" ] && missing+=("AZURE_USER")
+          [ -z "${AZURE_SSH_KEY}" ] && missing+=("AZURE_SSH_KEY")
+          [ -z "${CVAT_HOST}" ] && missing+=("CVAT_HOST")
+          [ -z "${DOCKERHUB_USERNAME}" ] && missing+=("DOCKERHUB_USERNAME")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "ERROR: Missing required GitHub Secrets: ${missing[*]}" >&2
+            exit 1
+          fi
+
+      - name: Prepare SSH key & known_hosts
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${AZURE_SSH_KEY}" > ~/.ssh/azure_deploy_key
+          chmod 600 ~/.ssh/azure_deploy_key
+          ssh-keyscan -p "${AZURE_SSH_PORT}" -H "${AZURE_HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Authenticate Docker Hub on Azure VM
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "${DOCKERHUB_TOKEN}" ]; then
+            echo "DOCKERHUB_TOKEN is empty; skipping docker login on Azure VM."
+            exit 0
+          fi
+          printf '%s\n' "${DOCKERHUB_TOKEN}" | ssh \
+            -i ~/.ssh/azure_deploy_key \
+            -p "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "${AZURE_USER}@${AZURE_HOST}" \
+            "docker login -u '${DOCKERHUB_USERNAME}' --password-stdin"
+
+      - name: Pull & deploy latest CPU images from Docker Hub on Azure VM
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          AZURE_DEPLOY_DIR: ${{ secrets.AZURE_DEPLOY_DIR }}
+          CVAT_HOST: ${{ secrets.CVAT_HOST }}
+          CVAT_VERSION: ${{ env.CVAT_VERSION }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          ssh \
+            -i ~/.ssh/azure_deploy_key \
+            -p "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "${AZURE_USER}@${AZURE_HOST}" \
+            bash -s -- "${CVAT_HOST}" "${DOCKERHUB_USERNAME}" "${CVAT_VERSION}" "${AZURE_DEPLOY_DIR}" <<'EOF'
+          set -euo pipefail
+
+          CVAT_HOST="$1"
+          DOCKERHUB_USERNAME="$2"
+          CVAT_VERSION="$3"
+          DEPLOY_DIR="${4:-$HOME/cvat-lidar-3d-autolabel}"
+
+          if [ ! -d "${DEPLOY_DIR}" ]; then
+            echo "ERROR: Deploy directory not found on Azure VM: ${DEPLOY_DIR}" >&2
+            echo "Run initial bootstrap on the server first." >&2
+            exit 1
+          fi
+
+          cd "${DEPLOY_DIR}"
+
+          echo "=== [1/5] Updating repository in ${DEPLOY_DIR} ==="
+          git pull --ff-only origin main
+
+          echo "=== [2/5] Ensuring model weights exist ==="
+          mkdir -p weights/clip
+          download_weight() {
+            local target="$1"
+            local url="$2"
+            if [ -s "${target}" ]; then
+              echo "  [skip] ${target} already exists ($(du -h "${target}" | cut -f1))"
+              return 0
+            fi
+            echo "  [download] ${target} ..."
+            curl -fSL --retry 3 --retry-delay 2 -o "${target}.tmp" "${url}"
+            mv "${target}.tmp" "${target}"
+          }
+          download_weight "weights/yolov8s-worldv2.pt" "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8s-worldv2.pt"
+          download_weight "weights/yolov8s-seg.pt" "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8s-seg.pt"
+          download_weight "weights/yolov8s-pose.pt" "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8s-pose.pt"
+          download_weight "weights/clip/ViT-B-32.pt" "https://openaipublic.azureedge.net/clip/models/40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af/ViT-B-32.pt"
+          chmod -R a+rX weights
+          sudo -n chown -R 1000:1000 weights 2>/dev/null || true
+
+          echo "=== [3/5] Checking core CVAT server container ==="
+          if ! docker ps --format '{{.Names}}' | grep -qx 'cvat_server'; then
+            echo "ERROR: Core CVAT container 'cvat_server' is not running." >&2
+            echo "Start core CVAT (v2.74.1) first before running CD." >&2
+            exit 1
+          fi
+
+          echo "=== [4/5] Pulling & deploying cvat_ui + cvat_autolabel (CPU) from Docker Hub ==="
+          export CVAT_HOST
+          export CVAT_VERSION
+          export DOCKERHUB_USERNAME
+          export CVAT_AUTOLABEL_UI_IMAGE="${DOCKERHUB_USERNAME}/cvat-ui:${CVAT_VERSION}-autolabel"
+          export CVAT_AUTOLABEL_BACKEND_IMAGE="${DOCKERHUB_USERNAME}/cvat-lidar-3d-backend:latest"
+          ./cvat-ui-integration/build-and-deploy.sh --pull
+
+          echo "=== [5/5] Verifying cvat_autolabel health ==="
+          healthy=0
+          for i in $(seq 1 15); do
+            if docker exec cvat_autolabel curl -fsS http://127.0.0.1:8766/api/health >/dev/null 2>&1; then
+              healthy=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "${healthy}" -ne 1 ]; then
+            echo "ERROR: cvat_autolabel failed health check!" >&2
+            docker logs --tail 50 cvat_autolabel >&2 || true
+            exit 1
+          fi
+
+          docker image prune -f >/dev/null 2>&1 || true
+          docker ps --filter "name=cvat_" --format "table {{.Names}}\t{{.Status}}"
+          echo "Deploy to Azure VM succeeded (CVAT_HOST=${CVAT_HOST})."
+          EOF
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/azure_deploy_key

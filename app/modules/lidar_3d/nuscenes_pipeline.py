@@ -2169,7 +2169,7 @@ class NuScenesFrustumPipeline:
                     ),
                     confidence=round(float(cand.fused_conf), 4),
                     track_id=tid,
-                    occluded=(flag_cvat != "OK"),
+                    occluded=False,  # visibility is set by annotators, not by QC flags
                     attributes={
                         "lqs_flag": flag_cvat,
                         "lqs_score": f"{float(cand.fused_conf):.2f}",

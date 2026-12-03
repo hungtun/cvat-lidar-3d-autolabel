@@ -3,291 +3,370 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CVAT 3D LiDAR Auto-Labeling Tool</title>
+  <title>Auto Label 3D</title>
   <script>if (window.location.pathname === "/autolabel") { window.location.replace("/autolabel/" + window.location.search + window.location.hash); }</script>
+  <script>
+    // Follow CVAT's Liquid Glass choice (same localStorage keys and ?mode= / ?tone= / ?glass= options
+    // as cvat-ui-integration/src/liquid-glass/index.ts), set before first paint.
+    (function () {
+      var root = document.documentElement;
+      var qs = new URLSearchParams(window.location.search);
+      function pick(param, key, allowed, fallback) {
+        try {
+          var fromUrl = qs.get(param);
+          if (fromUrl && allowed.indexOf(fromUrl) >= 0) window.localStorage.setItem(key, fromUrl);
+          var stored = window.localStorage.getItem(key);
+          return stored && allowed.indexOf(stored) >= 0 ? stored : fallback;
+        } catch (e) {
+          return fallback;
+        }
+      }
+      function apply() {
+        root.dataset.lgGlass = pick("glass", "cvat.liquidGlass", ["on", "off"], "on");
+        root.dataset.lgMode = root.dataset.lgGlass === "off"
+          ? "light"
+          : pick("mode", "cvat.liquidGlass.mode", ["dark", "light"], "dark");
+        root.dataset.lgTone = pick("tone", "cvat.liquidGlass.tone", ["aurora", "ocean", "sunset"], "aurora");
+      }
+      apply();
+      window.addEventListener("storage", function (event) {
+        if (event.key === null || String(event.key).indexOf("cvat.liquidGlass") === 0) apply();
+      });
+      if (window.parent !== window) root.dataset.lgEmbedded = "";
+      // CVAT opens one panel per button: ?view=label (run + upload), qc or timing.
+      // Without it (a plain /autolabel tab) every section shows.
+      var view = qs.get("view");
+      if (["label", "qc", "timing"].indexOf(view) >= 0) root.dataset.view = view;
+    })();
+  </script>
   <link rel="stylesheet" href="static/styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#mainContent">Skip to main content</a>
+
   <header class="topbar">
-    <div>
-      <h1>CVAT 3D LiDAR Auto-Labeling Tool</h1>
-      <p class="subtitle">3D Point Cloud Cuboid Auto-Labeling — Pose-Frustum-3D · nuScenes · 360° LiDAR-Only</p>
+    <div class="topbar-meta">
+      <div class="topbar-title-row">
+        <h1>Auto Label 3D</h1>
+        <span id="overallStatus" class="status-pill" data-state="idle" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="overallStatusText">Not run</span>
+        </span>
+      </div>
+      <p id="taskLine" class="subtitle" title="No task loaded">No task loaded</p>
     </div>
-    <div class="header-actions">
-      <button id="toggleSettingsBtn" class="btn btn-secondary" type="button">Connection &amp; API Settings</button>
+    <div class="topbar-actions">
+      <button
+        id="toggleSettingsBtn"
+        class="btn btn-ghost"
+        type="button"
+        aria-expanded="false"
+        aria-controls="settingsPanel"
+      >
+        Settings
+      </button>
     </div>
   </header>
 
-  <main class="container">
-    <!-- Collapsible Settings Panel -->
-    <section id="settingsPanel" class="card hidden">
-      <div class="card-header">
-        <h2>CVAT &amp; Compute Settings</h2>
-        <span class="hint">Stored locally in root <code>.env</code>; secrets are masked and never exposed to the browser or CVAT UI.</span>
+  <main id="mainContent" class="workspace" tabindex="-1">
+    <div class="container">
+      <!-- Task picker: shown when opened without ?task_id / ?job_id, or on load error -->
+      <section id="taskPicker" class="card hidden" aria-labelledby="taskPickerTitle">
+        <div class="card-header">
+          <h2 id="taskPickerTitle">Select CVAT task</h2>
+          <span class="hint">Enter a Task ID or Job ID to inspect labels and frames.</span>
+        </div>
+        <div class="inline-form">
+          <label class="inline-field">
+            <span>Task ID</span>
+            <input id="inputTaskId" name="task_id" type="number" min="1" inputmode="numeric" placeholder="e.g. 57" />
+          </label>
+          <label class="inline-field">
+            <span>Job ID (optional)</span>
+            <input id="inputJobId" name="job_id" type="number" min="1" inputmode="numeric" placeholder="e.g. 108" />
+          </label>
+          <button id="inspectTaskBtn" class="btn btn-primary" type="button">Load task</button>
+        </div>
+      </section>
+
+      <div id="taskWarnings" class="alert-list" aria-live="polite"></div>
+
+      <div class="workspace-grid">
+        <!-- Primary workflow column: 3-step Stepper (Run -> Review -> Upload) -->
+        <div class="flow-col" aria-label="Auto-labeling workflow">
+          <!-- Step 1: Run -->
+          <section id="stepRun" class="card step-card" data-step-state="active" aria-labelledby="stepRunTitle">
+            <div class="card-header">
+              <div class="step-heading">
+                <span class="step-num" aria-hidden="true">1</span>
+                <div>
+                  <h2 id="stepRunTitle">Run auto-labeling</h2>
+                  <p id="labelSummary" class="step-subline hint" title=""></p>
+                </div>
+              </div>
+              <span id="runStepBadge" class="badge">Ready</span>
+            </div>
+
+            <div class="step-body">
+              <div id="capabilityNotice" class="alert alert-warn hidden" role="status" aria-live="polite"></div>
+
+              <div id="modelDownloadBox" class="alert alert-warn hidden" role="status" aria-live="polite">
+                <div class="alert-msg">
+                  <span id="modelNotes">Model weights are not on this machine yet.</span>
+                  <div id="modelDownloadProgressWrap" class="progress-wrap download-progress hidden">
+                    <div class="progress-track" aria-hidden="true">
+                      <div id="modelDownloadFill" class="progress-fill"></div>
+                    </div>
+                    <span id="downloadProgressText" class="status-text mono">0%</span>
+                  </div>
+                </div>
+                <div class="inline-actions">
+                  <button id="downloadModelBtn" class="btn btn-sm btn-secondary" type="button">Download</button>
+                </div>
+              </div>
+
+              <div class="row-actions">
+                <button id="startJobBtn" class="btn btn-primary btn-lg" type="button" disabled>Start auto-labeling</button>
+                <button id="stopJobBtn" class="btn btn-danger-outline hidden" type="button">Stop</button>
+                <span id="startDisabledReason" class="inline-reason hidden"></span>
+              </div>
+
+              <div id="progressBox" class="progress-panel hidden">
+                <div class="progress-wrap">
+                  <div class="progress-track" aria-hidden="true">
+                    <div id="jobProgressFill" class="progress-fill"></div>
+                  </div>
+                  <progress id="jobProgressBar" class="sr-only" value="0" max="100" aria-label="Auto-labeling progress"></progress>
+                  <span id="jobProgressPct" class="mono">0%</span>
+                </div>
+                <div class="proc-meta">
+                  <p id="procLine" class="status-text mono" role="status" aria-live="polite"></p>
+                  <span id="procElapsed" class="status-text mono"></span>
+                </div>
+              </div>
+
+              <details id="procErrorDetails" class="sub-details hidden">
+                <summary>Error details</summary>
+                <pre id="procErrorLog"></pre>
+              </details>
+            </div>
+          </section>
+
+          <!-- Step 2: Review results (compact header until results exist) -->
+          <section id="stepReview" class="card step-card" data-step-state="locked" aria-labelledby="stepReviewTitle">
+            <div class="card-header">
+              <div class="step-heading">
+                <span class="step-num" aria-hidden="true">2</span>
+                <div>
+                  <h2 id="stepReviewTitle">Review results</h2>
+                  <p id="reviewStepHint" class="step-subline hint">Validation and frame preview appear after Run finishes.</p>
+                </div>
+              </div>
+              <span id="resSummaryBadge" class="badge muted">Waiting for run</span>
+            </div>
+
+            <div id="stepReviewBody" class="fold-panel" data-open="false">
+              <div class="fold-inner">
+                <div class="step-body">
+                  <div id="validationBox" class="alert hidden" role="status" aria-live="polite"></div>
+
+                  <details id="previewDetails" class="sub-details hidden">
+                    <summary>Frame preview</summary>
+                    <div class="preview-controls">
+                      <label class="inline-field">
+                        <span>Preview frame</span>
+                        <select id="previewFrameSelect"></select>
+                      </label>
+                    </div>
+                    <div id="previewImageWrap" class="preview-wrap hidden">
+                      <img id="previewImage" alt="3D cuboid annotation preview" />
+                    </div>
+                  </details>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Step 3: Upload to CVAT (compact header until results exist) -->
+          <section id="resultCard" class="card step-card" data-step-state="locked" aria-labelledby="stepUploadTitle">
+            <div class="card-header">
+              <div class="step-heading">
+                <span class="step-num" aria-hidden="true">3</span>
+                <div>
+                  <h2 id="stepUploadTitle">Upload to CVAT</h2>
+                  <p id="uploadStepHint" class="step-subline hint">Writes predicted boxes back to the CVAT task safely.</p>
+                </div>
+              </div>
+              <span id="uploadStepBadge" class="badge muted">Waiting for run</span>
+            </div>
+
+            <div id="stepUploadBody" class="fold-panel" data-open="false">
+              <div class="fold-inner">
+                <div class="step-body">
+                  <label class="check-line">
+                    <input id="cfgReplaceAuto" type="checkbox" checked />
+                    <span>Replace earlier auto-labels in these frames (boxes drawn by hand are always kept)</span>
+                  </label>
+
+                  <div class="row-actions">
+                    <button id="uploadBtn" class="btn btn-primary" type="button" disabled>Upload</button>
+                    <button id="rollbackBtn" class="btn btn-danger-outline" type="button" disabled>Undo upload</button>
+                    <span id="uploadDisabledReason" class="inline-reason">Run auto-labeling first.</span>
+                  </div>
+                  <div id="uploadFeedback" class="alert hidden" role="status" aria-live="polite"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Secondary tools column: Auto QC + Review timing -->
+        <aside class="tools-col" aria-label="Review tools">
+          <section id="qcCard" class="card fold-card" aria-labelledby="qcCardTitle">
+            <button
+              id="qcFoldBtn"
+              class="fold-trigger"
+              type="button"
+              aria-expanded="false"
+              aria-controls="qcFoldPanel"
+            >
+              <span class="fold-trigger-title">
+                <span class="fold-chevron" aria-hidden="true"></span>
+                <span id="qcCardTitle" class="card-title-text">Auto QC</span>
+              </span>
+              <span id="qcSummaryBadge" class="badge muted">Not run</span>
+            </button>
+
+            <div id="qcFoldPanel" class="fold-panel" data-open="false">
+              <div class="fold-inner">
+                <div class="fold-body">
+                  <p class="help-text">
+                    Checks the job's current boxes: abnormal size, floating / sunk boxes, duplicates, and 180&deg; flips in a track. Save edits in CVAT first.
+                  </p>
+                  <div class="row-actions">
+                    <button id="runQcBtn" class="btn btn-secondary" type="button">Run Auto QC</button>
+                  </div>
+                  <div id="qcFeedback" class="alert hidden" role="status" aria-live="polite"></div>
+                  <div id="qcStats" class="stats-grid hidden">
+                    <div class="stat"><span class="stat-label">Boxes</span><strong id="qcBoxes">0</strong></div>
+                    <div class="stat"><span class="stat-label">OK</span><strong id="qcOk" class="qc-ok">0</strong></div>
+                    <div class="stat"><span class="stat-label">Review</span><strong id="qcReview" class="qc-review">0</strong></div>
+                    <div class="stat"><span class="stat-label">Poor</span><strong id="qcPoor" class="qc-poor">0</strong></div>
+                  </div>
+                  <div id="qcEmptyState" class="empty-state hidden" role="status" aria-live="polite"></div>
+                  <ol id="qcIssueList" class="qc-issues"></ol>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section id="timingCard" class="card fold-card" aria-labelledby="timingCardTitle">
+            <button
+              id="timingFoldBtn"
+              class="fold-trigger"
+              type="button"
+              aria-expanded="false"
+              aria-controls="timingFoldPanel"
+            >
+              <span class="fold-trigger-title">
+                <span class="fold-chevron" aria-hidden="true"></span>
+                <span id="timingCardTitle" class="card-title-text">Review timing</span>
+              </span>
+              <span id="timingSummaryBadge" class="badge muted">On demand</span>
+            </button>
+
+            <div id="timingFoldPanel" class="fold-panel" data-open="false">
+              <div class="fold-inner">
+                <div class="fold-body">
+                  <p class="help-text">
+                    Time each cuboid stays selected in the CVAT job and whether it was edited ("auto" = prelabels, "manual" = hand-drawn).
+                  </p>
+                  <div class="row-actions">
+                    <button id="refreshTimingBtn" class="btn btn-secondary" type="button">Refresh</button>
+                    <a id="timingCsvLink" class="btn btn-secondary" href="#" download>Download CSV</a>
+                  </div>
+                  <div id="timingFeedback" class="alert hidden" role="status" aria-live="polite"></div>
+                  <div id="timingEmptyState" class="empty-state hidden" role="status" aria-live="polite"></div>
+                  <div class="tbl-wrap" tabindex="0" aria-label="Review timing table">
+                    <table id="timingTable" class="timing-table hidden">
+                      <thead>
+                        <tr><th>Group</th><th>Boxes</th><th>Median s/box</th><th>Mean s/box</th><th>Edits/box</th><th>Accepted w/o edit</th></tr>
+                      </thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </aside>
       </div>
-      <div class="grid-3">
+    </div>
+  </main>
+
+  <!-- Settings sheet (separate dialog, does not interrupt main stepper flow) -->
+  <dialog id="settingsPanel" class="sheet" aria-labelledby="settingsTitle">
+    <div class="sheet-header">
+      <div>
+        <h2 id="settingsTitle">CVAT connection</h2>
+        <p class="hint">Saved in the server's <code>.env</code>; secrets never stay in browser storage.</p>
+      </div>
+      <button id="closeSettingsBtn" class="btn btn-ghost btn-icon" type="button" aria-label="Close settings">
+        <span aria-hidden="true">&times;</span>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <div class="grid-settings">
         <label class="field">
-          <span>CVAT Host URL</span>
-          <input id="cfgCvatHost" type="url" placeholder="http://localhost:8080" />
+          <span>CVAT URL</span>
+          <input id="cfgCvatHost" name="cvat_host" type="url" autocomplete="url" placeholder="http://localhost:8080" />
         </label>
         <label class="field">
-          <span>CVAT Username</span>
-          <input id="cfgCvatUser" type="text" placeholder="admin" />
+          <span>Username</span>
+          <input id="cfgCvatUser" name="cvat_username" type="text" autocomplete="username" placeholder="admin" />
         </label>
         <label class="field">
-          <span>CVAT Password <small id="cfgPassMask"></small></span>
-          <input id="cfgCvatPass" type="password" placeholder="Leave blank to keep existing" />
+          <span>Password <small id="cfgPassMask"></small></span>
+          <input id="cfgCvatPass" name="cvat_password" type="password" autocomplete="current-password" placeholder="Leave blank to keep" />
         </label>
         <label class="field">
-          <span>CVAT API Token <small id="cfgTokenMask"></small></span>
-          <input id="cfgCvatToken" type="password" placeholder="Optional Token instead of password" />
+          <span>API token <small id="cfgTokenMask"></small></span>
+          <input id="cfgCvatToken" name="cvat_token" type="password" autocomplete="off" placeholder="Instead of a password" />
         </label>
         <label class="field">
-          <span>CVAT Organization (optional)</span>
-          <input id="cfgCvatOrg" type="text" placeholder="e.g. cohort-5a" />
+          <span>Organization</span>
+          <input id="cfgCvatOrg" name="cvat_org" type="text" autocomplete="organization" placeholder="optional" />
         </label>
         <label class="field">
-          <span>Compute Device</span>
-          <select id="cfgDevice">
-            <option value="auto">auto (MPS / CUDA / CPU)</option>
+          <span>Compute device</span>
+          <select id="cfgDevice" name="device">
+            <option value="auto">auto</option>
             <option value="mps">mps (Apple Silicon)</option>
-            <option value="cuda">cuda (NVIDIA GPU)</option>
+            <option value="cuda">cuda (NVIDIA)</option>
             <option value="cpu">cpu</option>
           </select>
         </label>
       </div>
-      <div class="row-actions">
-        <button id="saveSettingsBtn" class="btn btn-primary" type="button">Save Settings</button>
-        <span id="settingsFeedback" class="status-text"></span>
+      <div class="row-actions sheet-actions">
+        <button id="saveSettingsBtn" class="btn btn-primary" type="button">Save settings</button>
+        <span id="settingsFeedback" class="status-text" role="status" aria-live="polite"></span>
       </div>
-    </section>
+    </div>
+  </dialog>
 
-    <!-- Card 1: Task Information -->
-    <section class="card">
-      <div class="card-header">
-        <h2>1. Task Information</h2>
-        <div class="inline-form">
-          <label class="inline-field">
-            <span>Task ID</span>
-            <input id="inputTaskId" type="number" min="1" placeholder="e.g. 42" />
-          </label>
-          <label class="inline-field">
-            <span>Job ID (optional)</span>
-            <input id="inputJobId" type="number" min="1" placeholder="auto-resolves task" />
-          </label>
-          <button id="inspectTaskBtn" class="btn btn-primary" type="button">Load CVAT Task</button>
-        </div>
-      </div>
-
-      <div id="taskWarnings" class="alert-list"></div>
-
-      <div class="stats-grid" id="taskInfoGrid">
-        <div class="stat"><span class="stat-label">Task Name</span><strong id="tiName">—</strong></div>
-        <div class="stat"><span class="stat-label">Task / Job ID</span><strong id="tiIds">—</strong></div>
-        <div class="stat"><span class="stat-label">Frames / Images</span><strong id="tiFrames">—</strong></div>
-        <div class="stat"><span class="stat-label">Available Data Types</span><strong id="tiDataTypes">—</strong></div>
-        <div class="stat"><span class="stat-label">Existing Annotations</span><strong id="tiExisting">—</strong></div>
-        <div class="stat"><span class="stat-label">Compute Device</span><strong id="tiDevice">—</strong></div>
-      </div>
-
-      <div class="labels-box">
-        <span class="stat-label">Available CVAT Labels:</span>
-        <div id="tiLabels" class="badge-list"><span class="muted">Load a CVAT task to inspect labels.</span></div>
-      </div>
-    </section>
-
-    <!-- Card 2: Data Configuration -->
-    <section class="card">
-      <div class="card-header">
-        <h2>2. Data Configuration</h2>
-        <span class="hint">3D Point Cloud / LiDAR Cuboid pipeline (Pose-Frustum-3D Dual-Branch, nuScenes 6-cam LiDAR-First, 360° LiDAR-Only fallback).</span>
-      </div>
-
-      <div class="grid-3">
-        <label class="field">
-          <span>Data Type</span>
-          <select id="cfgDataType"></select>
-          <small class="help-text">Detected from CVAT task dimension/mode. Determines which annotation tools apply.</small>
-        </label>
-
-        <label class="field">
-          <span>Annotation Method</span>
-          <select id="cfgMethod"></select>
-          <small id="methodDescription" class="help-text">Select the target annotation representation.</small>
-        </label>
-
-        <label class="field">
-          <span>Inference Backend</span>
-          <select id="cfgBackend">
-            <option value="local">Local Models (On-Machine PyTorch/YOLO)</option>
-          </select>
-          <small id="backendHelp" class="help-text">Runs on-machine local PyTorch/YOLO models only.</small>
-        </label>
-      </div>
-
-      <div id="capabilityNotice" class="alert alert-warn hidden"></div>
-
-      <div class="model-panel">
-        <label class="field model-select-field">
-          <span>Model</span>
-          <select id="cfgModel"></select>
-          <small id="modelNotes" class="help-text">Select installed weights or confirm download when required.</small>
-        </label>
-        <div id="modelMetaBox" class="model-meta"></div>
-        <div id="modelDownloadBox" class="download-box hidden">
-          <button id="downloadModelBtn" class="btn btn-secondary" type="button">Download Model Weights</button>
-          <button id="deleteModelBtn" class="btn btn-danger-outline hidden" type="button">Delete Local Copy</button>
-          <div id="downloadProgressText" class="status-text"></div>
-        </div>
-      </div>
-
-      <div class="subcard">
-        <h3>Method Parameters</h3>
-        <div id="paramsContainer" class="params-grid">
-          <p class="muted">Inspect a task and choose a method to view configurable parameters.</p>
-        </div>
-      </div>
-
-      <div class="row-actions">
-        <label class="inline-field">
-          <span>Frame Range (optional CSV/slice, blank = all active frames)</span>
-          <input id="cfgFrameSubset" type="text" placeholder="e.g. 0,1,2 or 0-19" />
-        </label>
-        <button id="preflightBtn" class="btn btn-secondary" type="button">Check Compatibility (Pre-Flight)</button>
-      </div>
-      <div id="preflightResult" class="alert hidden"></div>
-    </section>
-
-    <!-- Card 3: Processing -->
-    <section class="card">
-      <div class="card-header">
-        <h2>3. Processing</h2>
-        <div class="row-actions">
-          <button id="startJobBtn" class="btn btn-primary" type="button" disabled>Start Auto-Labeling</button>
-          <button id="stopJobBtn" class="btn btn-danger" type="button" disabled>Stop</button>
-        </div>
-      </div>
-
-      <div class="progress-wrap">
-        <progress id="jobProgressBar" value="0" max="100"></progress>
-        <span id="jobProgressPct">0%</span>
-      </div>
-
-      <div class="stats-grid">
-        <div class="stat"><span class="stat-label">State</span><strong id="procState">idle</strong></div>
-        <div class="stat"><span class="stat-label">Current Frame</span><strong id="procCurrent">—</strong></div>
-        <div class="stat"><span class="stat-label">Succeeded Frames</span><strong id="procSuccess">0</strong></div>
-        <div class="stat"><span class="stat-label">Failed Frames</span><strong id="procFailed">0</strong></div>
-        <div class="stat"><span class="stat-label">Generated Predictions</span><strong id="procGenerated">0</strong></div>
-        <div class="stat"><span class="stat-label">Job ID</span><strong id="procJobId">—</strong></div>
-      </div>
-
-      <details id="procErrorDetails" class="hidden">
-        <summary>Error &amp; Frame Failure Details</summary>
-        <pre id="procErrorLog"></pre>
-      </details>
-    </section>
-
-    <!-- Card 4: Result & Non-Destructive Upload -->
-    <section class="card">
-      <div class="card-header">
-        <h2>4. Result &amp; Non-Destructive Upload</h2>
-        <span id="resSummaryBadge" class="badge muted">No results yet</span>
-      </div>
-
-      <div class="alert alert-info">
-        <strong>CVAT Safety Reminder:</strong> Save any unsaved edits in the CVAT tab before uploading. After upload completes, reload the CVAT tab to review generated annotations. Existing human annotations are preserved by default.
-      </div>
-
-      <div id="validationBox" class="alert hidden"></div>
-
-      <div class="preview-section">
-        <div class="preview-controls">
-          <label class="inline-field">
-            <span>Preview Frame</span>
-            <select id="previewFrameSelect"></select>
-          </label>
-          <span class="hint">Showing bounded sample previews (at most 20 representative frames).</span>
-        </div>
-        <div id="previewImageWrap" class="preview-wrap hidden">
-          <img id="previewImage" alt="Annotation preview" />
-        </div>
-      </div>
-
-      <div class="upload-panel">
-        <label class="field">
-          <span>Annotation Merge Strategy</span>
-          <select id="cfgMergeMode">
-            <option value="safe_append">Safe Append (Default — preserve all manual/auto boxes, skip IoU duplicates)</option>
-            <option value="skip_annotated_frames">Skip Annotated Frames (do not touch frames with any existing annotations)</option>
-            <option value="replace_auto_only">Replace Auto-Only (replace prior source="auto" annotations only; never delete manual work)</option>
-          </select>
-        </label>
-        <div class="row-actions">
-          <button id="uploadBtn" class="btn btn-primary" type="button" disabled>Upload to Original CVAT Task</button>
-          <button id="rollbackBtn" class="btn btn-danger-outline" type="button" disabled>Undo Last Auto-Label Upload</button>
-        </div>
-      </div>
-
-      <div id="uploadFeedback" class="alert hidden"></div>
-    </section>
-
-    <!-- Card 5: Auto QC -->
-    <section class="card">
-      <div class="card-header">
-        <h2>5. Auto QC</h2>
-        <span id="qcSummaryBadge" class="badge muted">Not run yet</span>
-      </div>
-
-      <p class="help-text">
-        Checks the job's current annotations (after your review) with 4 rules: abnormal size, box floating or sunk
-        against the local ground, duplicate boxes, and 180&deg; heading flips inside a track. Read-only: nothing is
-        written to CVAT. Save your edits in CVAT before running. Click an issue to jump to that frame and box.
+  <!-- Undo confirmation modal -->
+  <dialog id="rollbackConfirmDialog" class="dialog-confirm" aria-labelledby="rollbackDialogTitle" aria-describedby="rollbackDialogBody">
+    <div class="dialog-confirm-body">
+      <h2 id="rollbackDialogTitle">Undo this upload?</h2>
+      <p id="rollbackDialogBody" class="help-text">
+        Removes the auto-labeled objects and boxes created by this upload from CVAT. Boxes drawn or edited by hand will not be touched.
       </p>
-
-      <div class="row-actions">
-        <label class="inline-field">
-          <input id="qcCheckGround" type="checkbox" checked />
-          <span>Check ground (downloads each annotated frame's point cloud)</span>
-        </label>
-        <button id="runQcBtn" class="btn btn-primary" type="button">Run Auto QC</button>
+      <div class="row-actions dialog-confirm-actions">
+        <button id="cancelRollbackBtn" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="confirmRollbackBtn" class="btn btn-danger-solid" type="button">Undo upload</button>
       </div>
-
-      <div id="qcFeedback" class="alert hidden"></div>
-      <div id="qcStats" class="stats-grid hidden">
-        <div class="stat"><span class="stat-label">Boxes</span><strong id="qcBoxes">0</strong></div>
-        <div class="stat"><span class="stat-label">OK</span><strong id="qcOk" class="qc-ok">0</strong></div>
-        <div class="stat"><span class="stat-label">REVIEW</span><strong id="qcReview" class="qc-review">0</strong></div>
-        <div class="stat"><span class="stat-label">POOR</span><strong id="qcPoor" class="qc-poor">0</strong></div>
-      </div>
-      <ol id="qcIssueList" class="qc-issues"></ol>
-    </section>
-
-    <!-- Card 6: Review timing -->
-    <section class="card">
-      <div class="card-header">
-        <h2>6. Review timing</h2>
-        <div class="row-actions">
-          <button id="refreshTimingBtn" class="btn btn-secondary" type="button">Refresh</button>
-          <a id="timingCsvLink" class="btn btn-secondary" href="#" download>Download CSV</a>
-        </div>
-      </div>
-      <p class="help-text">
-        Recorded automatically in the CVAT job: how long each cuboid stays selected and whether its geometry was
-        changed. "auto" = prelabels, "manual" = boxes drawn by hand (time drawing before the box exists is not
-        counted).
-      </p>
-      <div id="timingFeedback" class="alert hidden"></div>
-      <div class="tbl-wrap">
-        <table id="timingTable" class="timing-table hidden">
-          <thead>
-            <tr><th>Group</th><th>Boxes</th><th>Median s/box</th><th>Mean s/box</th><th>Edits/box</th><th>Accepted w/o edit</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </section>
-  </main>
+    </div>
+  </dialog>
 
   <script src="static/app.js"></script>
 </body>

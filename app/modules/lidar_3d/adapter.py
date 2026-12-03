@@ -43,7 +43,7 @@ from app.modules.lidar_3d.pose_frustum_runner import (
     load_pointcloud_and_calib,
 )
 from app.modules.lidar_3d.ego_motion import bev_keypoints, estimate_sequence_poses
-from app.modules.lidar_3d.track_anchor_refiner import refine_tracks_with_anchor_frame
+from app.modules.lidar_3d.sequence_postprocess import postprocess_sequence
 from app.modules.lidar_3d.track_keyframes import DEFAULT_CENTER_M, KeyframeTolerance, select_keyframes
 from app.modules.lidar_3d.qc_rules import (
     QCConfig,
@@ -1069,8 +1069,13 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                     frame_recs = self._predictions_to_shapes(fidx, preds, task_meta)
                     on_frame_complete(fidx, frame_recs)
 
-        if bool(params.get("track_anchor_refine", True)) and len(preds_by_frame) >= 2:
-            preds_by_frame = refine_tracks_with_anchor_frame(preds_by_frame)
+        # Anchor-frame refinement, then (nuScenes multimodal only, where the confidences are
+        # calibrated) dropping weak tracks, then removing boxes that collide in a frame.
+        preds_by_frame = postprocess_sequence(
+            preds_by_frame,
+            anchor_refine=bool(params.get("track_anchor_refine", True)),
+            filter_tracks=bool(use_nuscenes and mode != "lidar_only"),
+        )
 
         for fidx, _fpath in frames:
             preds = preds_by_frame.get(fidx, [])

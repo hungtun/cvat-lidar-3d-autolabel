@@ -419,7 +419,10 @@ def evaluate_temporal_and_overlap(
         box_lidar_to_global,
     )
 
+    from app.modules.lidar_3d.sequence_postprocess import boxes_conflict
+
     overlap_pairs = 0
+    conflict_pairs = 0
     track_frames: Dict[int, List[Tuple[int, np.ndarray]]] = {}
 
     frame_keys = sorted(preds_by_frame.keys(), key=lambda k: (str(type(k)), k))
@@ -433,6 +436,13 @@ def evaluate_temporal_and_overlap(
                 _iou, ios = bev_oriented_overlap(veh_boxes[i], veh_boxes[j])
                 if ios >= 0.25:
                     overlap_pairs += 1
+        for i in range(len(preds)):
+            for j in range(i + 1, len(preds)):
+                if boxes_conflict(
+                    str(preds[i].get("category")), preds[i]["box"],
+                    str(preds[j].get("category")), preds[j]["box"],
+                ):
+                    conflict_pairs += 1
 
         cal = calibs_by_frame.get(fk) if calibs_by_frame else None
         T_l2g = getattr(cal, "T_lidar_to_global", None) if cal is not None else None
@@ -463,6 +473,8 @@ def evaluate_temporal_and_overlap(
 
     return {
         "vehicle_overlap_pairs": overlap_pairs,
+        # Any two boxes in a frame that cannot both be real (all class pairs, see boxes_conflict).
+        "conflict_pairs": conflict_pairs,
         "track_count": len(track_frames),
         "mean_track_length": round(float(np.mean(lengths)), 2) if lengths else 0.0,
         "static_pair_count": len(static_yaw_jumps),

@@ -1,10 +1,11 @@
 # Tracking và gộp hộp giữa các camera
 
 Tài liệu này mô tả các bước nằm giữa "fit hộp trong từng frame" và "ghi prelabel vào CVAT":
-gộp các hộp trùng nhau trong cùng một frame, nối hộp qua các frame thành track, rồi chọn frame nào
-ghi làm keyframe của track.
+gộp các hộp trùng nhau trong cùng một frame, nối hộp qua các frame thành track, dọn cuối chuỗi, rồi
+chọn frame nào ghi làm keyframe của track.
 Code: `app/modules/lidar_3d/nuscenes_tracker.py`, `app/modules/lidar_3d/track_anchor_refiner.py`,
-`app/modules/lidar_3d/track_keyframes.py` và `app/cvat/track_interpolation.py`.
+`app/modules/lidar_3d/sequence_postprocess.py`, `app/modules/lidar_3d/track_keyframes.py` và
+`app/cvat/track_interpolation.py`.
 
 ## 1. Gộp hộp trùng trong một frame
 
@@ -74,7 +75,48 @@ nên ngưỡng của người cao hơn.
   không đổi theo thời gian.
 - Đặt lại tâm từng frame bám theo mặt hướng về cảm biến và giữ đáy hộp trên mặt đất.
 
-## 4. Keyframe thưa khi ghi lên CVAT
+## 4. Dọn cuối chuỗi
+
+`postprocess_sequence` (`sequence_postprocess.py`) chạy sau frame neo, ngay trước khi ghi prelabel vào
+CVAT. Script eval (`scripts/nuscenes_tune_eval.py`) gọi đúng hàm này nên số đo khớp với cái người dùng thấy.
+
+1. **Bỏ track yếu** (`filter_weak_tracks`, chỉ cho nuScenes có camera). Track có độ tin cậy trung bình dưới
+   ngưỡng của class thì bỏ cả track. Xét theo track chứ không theo từng hộp, nên track thật có vài frame
+   yếu vẫn được giữ.
+
+| Class | Ngưỡng | | Class | Ngưỡng |
+| --- | --- | --- | --- | --- |
+| car | 0.35 | | pedestrian | 0.25 |
+| truck | 0.45 | | motorcycle | 0.25 |
+| bus | 0.55 | | bicycle | 0.38 |
+| traffic_cone | 0.20 | | barrier, trailer, construction_vehicle | không lọc |
+
+   Mỗi ngưỡng là giá trị cho F1 @ 2 m cao nhất của class đó trên 8 scene mini_train. Luật "bỏ track ngắn"
+   đã thử và làm F1 giảm nên không dùng.
+2. **Gỡ hộp va chạm** (`resolve_overlaps`). Frame neo đổi kích thước và tâm hộp *sau* NMS của tracker, nên
+   có thể tạo ra hộp chồng nhau; bước này gỡ lại. Trong mỗi frame, hộp mạnh hơn được giữ (có điểm LiDAR,
+   rồi độ tin cậy trung bình của track, track ≥ 3 frame được cộng 0.15). Luật va chạm (`boxes_conflict`)
+   gồm các cặp ở mục 1 cộng thêm các cặp NMS chưa có: xe 2 bánh nằm trong xe (IoS ≥ 0.30), hai barrier
+   (IoU ≥ 0.20 hoặc IoS ≥ 0.40), barrier với xe 2 bánh (IoS ≥ 0.40).
+
+Kết quả trên mini_val (2 scene không dùng để chỉnh, 81 frame):
+
+| | Precision | Recall | F1 @ 2 m | mAP | Cặp va chạm nặng* | Cặp chạm nhau* |
+| --- | --- | --- | --- | --- | --- | --- |
+| Trước (tracker + frame neo) | 0.737 | 0.630 | 0.679 | 0.406 | 36 | 105 |
+| Sau (+ bỏ track yếu + gỡ va chạm) | 0.799 | 0.620 | 0.698 | 0.403 | 4 | 54 |
+
+\* Phần giao 3D chiếm ≥ 30% (nặng) hoặc ≥ 10% (chạm) thể tích hộp nhỏ hơn, mọi cặp class. GT nuScenes
+cũng có cặp "chạm" (người đứng sát nhau, barrier sát xe) nhưng không có cặp xe–xe hay xe 2 bánh–xe nào.
+
+Trên mini_val, tắt frame neo cho F1 0.712 và mAP 0.421 (trên mini_train hai cách ngang nhau). Frame neo
+vẫn bật mặc định vì nó giữ kích thước một vật không đổi suốt track.
+
+Khi upload lại, dashboard mặc định thay auto-label cũ trong các frame đó (`replace_auto_only`), và ở chế
+độ `safe_append` một cuboid mới chồng ≥ 50% IoU lên cuboid đã có sẽ bị bỏ qua dù khác label, để chạy lại
+không tạo ra hộp chồng lên lần trước.
+
+## 5. Keyframe thưa khi ghi lên CVAT
 
 Trước đây mỗi frame của track là một keyframe. Người duyệt sửa kích thước hay hướng ở một frame thì
 phải sửa lại ở mọi frame. CVAT tự nội suy các frame nằm giữa hai keyframe, nên chỉ cần ghi những frame
@@ -90,11 +132,12 @@ mà CVAT không tự dựng lại được.
    hộp người duyệt thấy trên CVAT lệch khỏi hộp của pipeline không quá ngưỡng.
 4. **Báo keyframe không tự tin.** Ở frame nội suy, CVAT lấy `occluded` và thuộc tính của keyframe bên
    trái. Vì vậy hộp nào có trạng thái duyệt khác hộp ngay trước nó thì được giữ làm keyframe. Trạng
-   thái duyệt gồm `occluded`, `lqs_flag`, `lqs_action`, `size_clamped` và "kém tin cậy" (`lqs_score`
-   thuộc 15% thấp nhất của job, mức cắt kẹp trong 0.10–0.40). Nhờ vậy CVAT hiện các cờ này trên đúng
-   những frame như khi ghi mỗi frame một keyframe. Hộp kém tin cậy nhất của mỗi track cũng luôn là
-   keyframe, để luật QC `prelabel_hint` chỉ đúng hộp như trước. Các thuộc tính chỉ để tham khảo (con số
-   `lqs_score`, `camera`, `branch`) trên frame nội suy mang giá trị của keyframe bên trái.
+   thái duyệt gồm `lqs_flag`, `lqs_action`, `size_clamped`, "kém tin cậy" (`lqs_score` thuộc 15% thấp
+   nhất của job, mức cắt kẹp trong 0.10–0.40) và `occluded` (prelabel không còn tự bật cờ này, nhưng
+   vẫn được xét). Nhờ vậy CVAT hiện các cờ này trên đúng những frame như khi ghi mỗi frame một
+   keyframe. Hộp kém tin cậy nhất của mỗi track cũng luôn là keyframe, để luật QC `prelabel_hint` chỉ
+   đúng hộp như trước. Các thuộc tính chỉ để tham khảo (con số `lqs_score`, `camera`, `branch`) trên
+   frame nội suy mang giá trị của keyframe bên trái.
 5. **Đóng track.** Khi track biến mất, một keyframe `outside` được đặt ngay sau hộp cuối của đoạn.
 6. Đặt `sparse_keyframes = false` để quay lại cách cũ: mỗi frame một keyframe.
 
@@ -110,8 +153,9 @@ Mọi bước sau đều tính trên những frame CVAT thực sự hiển thị
   Riêng phạm vi xoá của "thay nhãn tự động" chỉ tính đến keyframe cuối của track, để phần đuôi không
   kéo thêm track tự động cũ nào vào danh sách xoá.
 
-**Đo trên 4 run đã lưu.** scene-0103 có 40 frame; scene-0916 có 41 frame. Chuỗi được chạy hết qua
-`build_track_records`, merger, rồi dựng lại hộp CVAT hiển thị:
+**Đo trên 4 run đã lưu** (chạy trước khi có bước dọn cuối chuỗi ở mục 4). scene-0103 có 40 frame;
+scene-0916 có 41 frame. Chuỗi được chạy hết qua `build_track_records`, merger, rồi dựng lại hộp CVAT
+hiển thị:
 
 | Run | Hộp | Keyframe | Tỉ lệ | Giữ để duyệt |
 | --- | --- | --- | --- | --- |
@@ -150,10 +194,11 @@ trên các đoạn track từ 5 hộp trở lên sẽ giảm (chưa tính keyfra
 Việc này đổi cách chuẩn bị task (`scripts/nuscenes_prepare_cvat_task.py`), loader, đầu ra của adapter
 và phép chiếu cuboid lên camera trên UI. Chưa làm.
 
-## 5. Đo
+## 6. Đo
 
-- `evaluate_temporal_and_overlap` (`nuscenes_eval.py`) đếm số cặp xe còn chồng nhau sau gộp và độ
-  nhảy hướng của xe đứng yên giữa hai frame liên tiếp.
+- `evaluate_temporal_and_overlap` (`nuscenes_eval.py`) đếm số cặp xe còn chồng nhau sau gộp, số cặp hộp
+  va chạm theo `boxes_conflict` (`conflict_pairs`, mọi cặp class) và độ nhảy hướng của xe đứng yên giữa hai
+  frame liên tiếp.
 - `evaluate_nuscenes` báo tỷ lệ lật 180° theo class, theo khoảng cách và riêng cho vật đứng yên.
 - Auto QC (`qc_rules.py`, luật `track_flip`) bắt các lần hướng nhảy hơn 150° trong cùng một track trên
   nhãn đã duyệt.

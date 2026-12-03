@@ -6,6 +6,7 @@ AUTOLABEL_ROOT="${AUTOLABEL_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 CVAT_VERSION="${CVAT_VERSION:-v2.74.1}"
 CVAT_REPO_URL="${CVAT_REPO_URL:-https://github.com/cvat-ai/cvat.git}"
+DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME:-}"
 GHCR_OWNER="${GHCR_OWNER:-hungtun}"
 
 if [ -z "${CVAT_DIR:-}" ]; then
@@ -107,6 +108,7 @@ Environment overrides:
                                  (default: ../cvat, ~/cvat-day2, or auto-cloned to .cvat-upstream)
   CVAT_VERSION                   CVAT upstream git tag to clone (default: v2.74.1)
   CVAT_REPO_URL                  CVAT upstream git URL (default: https://github.com/cvat-ai/cvat.git)
+  DOCKERHUB_USERNAME             Docker Hub namespace for --pull (takes precedence over GHCR_OWNER)
   GHCR_OWNER                     GitHub owner/org for --pull GHCR images (default: hungtun)
   VF_PATCH                       Optional path to vf-ego-vehicle.patch
   CVAT_AUTOLABEL_UI_IMAGE        UI image tag override
@@ -126,14 +128,19 @@ USAGE
 done
 
 if [ "$PULL_IMAGES" -eq 1 ]; then
+  if [ -n "$DOCKERHUB_USERNAME" ]; then
+    PULL_PREFIX="${DOCKERHUB_USERNAME}"
+  else
+    PULL_PREFIX="ghcr.io/${GHCR_OWNER}"
+  fi
   if [ -z "$USER_SET_UI_IMAGE" ]; then
-    UI_IMAGE_TAG="ghcr.io/${GHCR_OWNER}/cvat-ui:${CVAT_VERSION}-autolabel"
+    UI_IMAGE_TAG="${PULL_PREFIX}/cvat-ui:${CVAT_VERSION}-autolabel"
   fi
   if [ -z "$USER_SET_BACKEND_IMAGE" ]; then
     if [ "$USE_GPU" -eq 1 ]; then
-      BACKEND_IMAGE_TAG="ghcr.io/${GHCR_OWNER}/cvat-lidar-3d-backend:gpu"
+      BACKEND_IMAGE_TAG="${PULL_PREFIX}/cvat-lidar-3d-backend:gpu"
     else
-      BACKEND_IMAGE_TAG="ghcr.io/${GHCR_OWNER}/cvat-lidar-3d-backend:latest"
+      BACKEND_IMAGE_TAG="${PULL_PREFIX}/cvat-lidar-3d-backend:latest"
     fi
   fi
 fi
@@ -239,6 +246,16 @@ if [ "$BUILD_UI" -eq 1 ]; then
     git -C "$STAGE_DIR" apply "$SCRIPT_DIR/review-tools.patch"
   else
     echo "[UI 4c/5] Skipping review tools (--no-review-tools)."
+  fi
+
+  # UI rebuild (docs/UI_REBUILD_PLAN.md): states and tooltips that CSS cannot do.
+  # Its styles live in liquid-glass.scss and its diff sits on top of review-tools.
+  if [ "$APPLY_GLASS" -eq 1 ] && [ "$APPLY_REVIEW_TOOLS" -eq 1 ] && [ -f "$SCRIPT_DIR/ui-rebuild.patch" ]; then
+    echo "[UI 4d/5] Applying UI rebuild (save state, empty object list, tooltips, error messages)..."
+    git -C "$STAGE_DIR" apply --check "$SCRIPT_DIR/ui-rebuild.patch"
+    git -C "$STAGE_DIR" apply "$SCRIPT_DIR/ui-rebuild.patch"
+  else
+    echo "[UI 4d/5] Skipping UI rebuild (needs the theme and review tools)."
   fi
 
   cp "$SCRIPT_DIR/Dockerfile.cvat-ui" "$STAGE_DIR/Dockerfile.cvat-ui"

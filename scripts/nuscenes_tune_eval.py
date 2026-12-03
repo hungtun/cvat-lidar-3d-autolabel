@@ -54,6 +54,7 @@ from app.modules.lidar_3d.nuscenes_profile import (
     parse_nuscenes_pcd_header,
 )
 from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D
+from app.modules.lidar_3d.sequence_postprocess import postprocess_sequence
 
 EVAL_DIR = PROJECT_ROOT / "datasets" / "nuscenes_cvat" / "eval"
 CACHE_DIR = PROJECT_ROOT / "datasets" / "nuscenes_cvat" / "cache" / "det2d"
@@ -196,6 +197,7 @@ def _evaluate_pipeline_tokens(
     cfg: NuScenesPipelineConfig,
     cache_dir: Path,
     detector: Optional[NuScenesDetector2D] = None,
+    postprocess: bool = True,
 ) -> Dict[str, Any]:
     pipeline = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg)
     det = detector or NuScenesDetector2D(PROJECT_ROOT)
@@ -232,6 +234,9 @@ def _evaluate_pipeline_tokens(
     for _sname, items in scenes_grouped:
         seq_input = [(fidx, smp.points, smp.calib, dets) for fidx, _tok, smp, dets in items]
         seq_out = pipeline.process_sequence(seq_input, global_confidence_floor=0.0)
+        if postprocess:
+            # Same clean-up the CVAT adapter runs before writing the prelabels.
+            seq_out = postprocess_sequence(seq_out)
         for fidx, tok, smp, _dets in items:
             p_dicts = _preds_to_eval_dicts(seq_out.get(fidx, []))
             preds_by_frame[tok] = p_dicts

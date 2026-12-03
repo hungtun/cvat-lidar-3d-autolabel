@@ -1,9 +1,9 @@
-// Sliding glass "droplet" for segmented controls (Objects/Labels tabs and the
-// radio groups in the sidebar), like the iOS 26 tab bar.
+// Sliding thumb for segmented controls (Objects/Labels tabs and the radio
+// groups in the sidebar).
 // SPDX-License-Identifier: MIT
 //
-// One thumb element per group, moved with `transform` and `width` and a springy
-// CSS transition. It is only (re)placed on a click inside a group or when the
+// One thumb element per group, moved with `transform` (150 ms, no overshoot;
+// the width is set without animation). It is only (re)placed on a click inside a group or when the
 // pointer first enters one, so there is no observer running in the background.
 
 const GROUPS = [

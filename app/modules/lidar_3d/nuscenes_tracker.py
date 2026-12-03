@@ -805,7 +805,7 @@ class NuScenesGlobalTracker:
                     camera=base_cand.camera,
                     is_monocular=base_cand.is_monocular,
                 )
-                per_frame_items[sp].append((cand_frame, tr.track_id, is_occluded_interp or (base_cand.flag_color != "GREEN"), hits))
+                per_frame_items[sp].append((cand_frame, tr.track_id, is_occluded_interp, hits))
 
         # T4c: Final per-frame strict non-overlap NMS and conversion to CuboidPrediction3D
         out_by_frame: Dict[int, List[CuboidPrediction3D]] = {}
@@ -820,7 +820,6 @@ class NuScenesGlobalTracker:
             preds_sp: List[CuboidPrediction3D] = []
             for cand, orig_i in zip(kept_cands, kept_idxs):
                 tid = int(items[orig_i][1])
-                occl_flag = bool(items[orig_i][2])
                 flag_cvat = {"GREEN": "OK", "YELLOW": "REVIEW", "RED": "POOR"}.get(
                     cand.flag_color, "REVIEW"
                 )
@@ -836,7 +835,9 @@ class NuScenesGlobalTracker:
                         ),
                         confidence=round(float(cand.fused_conf), 4),
                         track_id=tid,
-                        occluded=occl_flag,
+                        # Gap-filled boxes are marked via lqs_flag=REVIEW (flag_color YELLOW);
+                        # `occluded` stays the annotator's visibility call per guideline.
+                        occluded=False,
                         attributes={
                             "lqs_flag": flag_cvat,
                             "lqs_score": f"{float(cand.fused_conf):.2f}",

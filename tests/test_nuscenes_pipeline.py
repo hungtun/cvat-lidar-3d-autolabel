@@ -342,7 +342,8 @@ class NuScenesPipelineTests(unittest.TestCase):
 
         out = tracker.refine_sequence(frames_in)
         self.assertEqual(len(out[2]), 1)
-        self.assertTrue(out[2][0].occluded)
+        self.assertFalse(out[2][0].occluded)
+        self.assertEqual(out[2][0].attributes["lqs_flag"], "REVIEW")
         self.assertEqual(out[2][0].track_id, out[0][0].track_id)
         self.assertAlmostEqual(out[2][0].cuboid_points[1], 14.0, delta=0.6)
         self.assertLess(abs(math.degrees(wrap_angle(out[2][0].cuboid_points[5] - math.pi / 2.0))), 8.0)

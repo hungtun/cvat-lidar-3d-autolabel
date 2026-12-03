@@ -561,7 +561,7 @@ class NuScenesMultiCamPoseFrustumEngine:
                         ),
                         confidence=min(1.0, max(0.0, score)),
                         track_id=tid,
-                        occluded=(obj.lqs.flag_color != "GREEN"),
+                        occluded=False,  # visibility is set by annotators, not by QC flags
                         attributes={
                             "track_id": str(tid),
                             "lqs_flag": obj.lqs.flag_color,

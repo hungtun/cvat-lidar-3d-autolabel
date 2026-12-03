@@ -1,0 +1,290 @@
+diff --git a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/objects-list.tsx b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/objects-list.tsx
+index c8ac872..ba4ff09 100644
+--- a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/objects-list.tsx
++++ b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/objects-list.tsx
+@@ -424,6 +424,15 @@ function ObjectListComponent(props: Props): JSX.Element {
+                         allowSimplifyLifecycle
+                     />
+                 ))}
++                {statesOrdering !== StatesOrdering.LAYER && !sortedStatesID.length && (
++                    <div className='cvat-objects-sidebar-empty'>
++                        <Text strong>No objects on this frame</Text>
++                        <Text type='secondary'>
++                            Draw a cuboid with the tool on the left, or run Auto Label.
++                            If you set Filters, they may be hiding objects.
++                        </Text>
++                    </div>
++                )}
+             </div>
+         </>
+     );
+diff --git a/cvat-ui/src/components/annotation-page/top-bar/save-annotations-button.tsx b/cvat-ui/src/components/annotation-page/top-bar/save-annotations-button.tsx
+index 08225e3..6a3b3e1 100644
+--- a/cvat-ui/src/components/annotation-page/top-bar/save-annotations-button.tsx
++++ b/cvat-ui/src/components/annotation-page/top-bar/save-annotations-button.tsx
+@@ -2,10 +2,10 @@
+ //
+ // SPDX-License-Identifier: MIT
+ 
+-import React from 'react';
++import React, { useEffect, useRef, useState } from 'react';
+ import { useSelector, useDispatch } from 'react-redux';
+ import { shallowEqual } from 'utils/redux';
+-import Icon from '@ant-design/icons';
++import Icon, { CheckOutlined, LoadingOutlined } from '@ant-design/icons';
+ import Button from 'antd/lib/button';
+ 
+ import { CombinedState } from 'reducers';
+@@ -30,12 +30,31 @@ registerComponentShortcuts(componentShortcuts);
+ 
+ function SaveAnnotationsButton() {
+     const dispatch = useDispatch();
+-    const { isSaving, keyMap, normKeyMap } = useSelector((state: CombinedState) => ({
++    const {
++        isSaving, keyMap, normKeyMap, jobInstance,
++    } = useSelector((state: CombinedState) => ({
+         isSaving: state.annotation.annotations.saving.uploading,
+         keyMap: state.shortcuts.keyMap,
+         normKeyMap: state.shortcuts.normalizedKeyMap,
++        jobInstance: state.annotation.job.instance,
+     }), shallowEqual);
+ 
++    // "Saved" for two seconds after a save that left nothing unsaved. A failed
++    // save keeps the changes, so it never shows "Saved" (its error is a notification).
++    const [justSaved, setJustSaved] = useState(false);
++    const wasSaving = useRef(isSaving);
++    useEffect(() => {
++        const finished = wasSaving.current && !isSaving;
++        wasSaving.current = isSaving;
++        if (!finished || jobInstance?.annotations?.hasUnsavedChanges?.()) {
++            if (isSaving) setJustSaved(false);
++            return undefined;
++        }
++        setJustSaved(true);
++        const timer = window.setTimeout(() => setJustSaved(false), 2000);
++        return () => window.clearTimeout(timer);
++    }, [isSaving]);
++
+     const handlers: Record<keyof typeof componentShortcuts, (event?: KeyboardEvent) => void> = {
+         SAVE_JOB: (event: KeyboardEvent | undefined) => {
+             event?.preventDefault();
+@@ -54,11 +73,17 @@ function SaveAnnotationsButton() {
+                     onClick={isSaving ? undefined : () => dispatch(saveAnnotationsAsync())}
+                     className={isSaving ? 'cvat-annotation-header-save-button cvat-annotation-disabled-header-button' :
+                         'cvat-annotation-header-save-button cvat-annotation-header-button'}
++                    aria-busy={isSaving}
+                 >
+-                    <Icon component={SaveIcon} />
+-                    {isSaving ? 'Saving...' : 'Save'}
++                    {isSaving && <LoadingOutlined />}
++                    {!isSaving && justSaved && <CheckOutlined />}
++                    {!isSaving && !justSaved && <Icon component={SaveIcon} />}
++                    <span>{isSaving ? 'Saving…' : (justSaved ? 'Saved' : 'Save')}</span>
+                 </Button>
+             </CVATTooltip>
++            <span className='cvat-lg-visually-hidden' role='status'>
++                {justSaved ? 'Annotations saved' : ''}
++            </span>
+         </>
+     );
+ }
+diff --git a/cvat-ui/src/components/common/cvat-tooltip.tsx b/cvat-ui/src/components/common/cvat-tooltip.tsx
+index 4b46fb4..283628e 100644
+--- a/cvat-ui/src/components/common/cvat-tooltip.tsx
++++ b/cvat-ui/src/components/common/cvat-tooltip.tsx
+@@ -3,14 +3,103 @@
+ //
+ // SPDX-License-Identifier: MIT
+ 
+-import React from 'react';
++import React, {
++    useCallback, useEffect, useRef, useState,
++} from 'react';
+ import Tooltip, { TooltipProps } from 'antd/lib/tooltip';
+ 
++const ENTER_DELAY_MS = 250;
++// After a tooltip closes, the next one within this window opens at once and
++// without animation, so moving along a toolbar reads one label after another.
++const WARM_WINDOW_MS = 300;
++let warmUntil = 0;
++let openCount = 0;
++
++function isWarm(): boolean {
++    return openCount > 0 || Date.now() < warmUntil;
++}
++
+ function CVATTooltip(props: TooltipProps): JSX.Element {
+     const { children, ...rest } = props;
+ 
++    // A caller that controls the tooltip keeps antd's own behaviour.
++    if ('open' in rest) {
++        return (
++            <Tooltip destroyTooltipOnHide mouseEnterDelay={ENTER_DELAY_MS / 1000} mouseLeaveDelay={0} {...rest}>
++                {children}
++            </Tooltip>
++        );
++    }
++
++    return <WarmTooltip {...rest}>{children}</WarmTooltip>;
++}
++
++function WarmTooltip(props: TooltipProps): JSX.Element {
++    const {
++        children, onOpenChange, overlayClassName, ...rest
++    } = props;
++    const [open, setOpen] = useState(false);
++    const [instant, setInstant] = useState(false);
++    const timer = useRef<number | null>(null);
++    const counted = useRef(false);
++
++    const clearTimer = (): void => {
++        if (timer.current !== null) {
++            window.clearTimeout(timer.current);
++            timer.current = null;
++        }
++    };
++
++    const show = useCallback((value: boolean, warm: boolean): void => {
++        if (value && !counted.current) {
++            counted.current = true;
++            openCount += 1;
++        } else if (!value && counted.current) {
++            counted.current = false;
++            openCount -= 1;
++            warmUntil = Date.now() + WARM_WINDOW_MS;
++        }
++        setInstant(value && warm);
++        setOpen(value);
++        if (onOpenChange) onOpenChange(value);
++    }, [onOpenChange]);
++
++    const handleOpenChange = useCallback((value: boolean): void => {
++        clearTimer();
++        if (!value) {
++            show(false, false);
++            return;
++        }
++        if (isWarm()) {
++            show(true, true);
++            return;
++        }
++        timer.current = window.setTimeout(() => {
++            timer.current = null;
++            show(true, false);
++        }, ENTER_DELAY_MS);
++    }, [show]);
++
++    useEffect(() => () => {
++        clearTimer();
++        if (counted.current) {
++            counted.current = false;
++            openCount -= 1;
++        }
++    }, []);
++
++    const className = [overlayClassName, instant ? 'cvat-tooltip-instant' : ''].filter(Boolean).join(' ');
++
+     return (
+-        <Tooltip destroyTooltipOnHide mouseEnterDelay={0.25} mouseLeaveDelay={0} {...rest}>
++        <Tooltip
++            destroyTooltipOnHide
++            mouseEnterDelay={0}
++            mouseLeaveDelay={0}
++            {...rest}
++            overlayClassName={className || undefined}
++            open={open}
++            onOpenChange={handleOpenChange}
++        >
+             {children}
+         </Tooltip>
+     );
+diff --git a/cvat-ui/src/reducers/notifications-reducer.ts b/cvat-ui/src/reducers/notifications-reducer.ts
+index 901905d..b060eb5 100644
+--- a/cvat-ui/src/reducers/notifications-reducer.ts
++++ b/cvat-ui/src/reducers/notifications-reducer.ts
+@@ -751,7 +751,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+                     tasks: {
+                         ...state.errors.tasks,
+                         fetching: {
+-                            message: 'Could not fetch tasks',
++                            message: 'Could not load tasks. Reload the page to try again',
+                             reason: action.payload.error,
+                             shouldLog: shouldLog(action.payload.error),
+                         },
+@@ -875,7 +875,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+                     projects: {
+                         ...state.errors.projects,
+                         fetching: {
+-                            message: 'Could not fetch projects',
++                            message: 'Could not load projects. Reload the page to try again',
+                             reason: action.payload.error,
+                             shouldLog: shouldLog(action.payload.error),
+                         },
+@@ -1091,7 +1091,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+                     annotation: {
+                         ...state.errors.annotation,
+                         jobFetching: {
+-                            message: 'Error during fetching a job',
++                            message: 'Could not open this job. Check the connection, then reload the page',
+                             reason: action.payload.error,
+                             shouldLog: shouldLog(action.payload.error),
+                             className: 'cvat-notification-notice-fetch-job-failed',
+@@ -1108,7 +1108,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+                     annotation: {
+                         ...state.errors.annotation,
+                         frameFetching: {
+-                            message: `Could not receive frame ${action.payload.number}`,
++                            message: `Could not load frame ${action.payload.number}. Check the connection, then open the frame again`,
+                             reason: action.payload.error,
+                             shouldLog: shouldLog(action.payload.error),
+                         },
+@@ -1124,7 +1124,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+                     annotation: {
+                         ...state.errors.annotation,
+                         saving: {
+-                            message: 'Could not save annotations',
++                            message: 'Could not save annotations. Your changes are still in this tab: check the connection, then press Save again',
+                             reason: action.payload.error,
+                             shouldLog: shouldLog(action.payload.error),
+                             className: 'cvat-notification-notice-save-annotations-failed',
+@@ -1977,7 +1977,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+                     jobs: {
+                         ...state.errors.jobs,
+                         fetching: {
+-                            message: 'Could not fetch a list of jobs',
++                            message: 'Could not load jobs. Reload the page to try again',
+                             reason: action.payload.error,
+                             shouldLog: shouldLog(action.payload.error),
+                             className: 'cvat-notification-notice-get-jobs-failed',
+diff --git a/cvat-ui/src/utils/mousetrap-react.tsx b/cvat-ui/src/utils/mousetrap-react.tsx
+index 3948802..f02a5ed 100644
+--- a/cvat-ui/src/utils/mousetrap-react.tsx
++++ b/cvat-ui/src/utils/mousetrap-react.tsx
+@@ -61,12 +61,27 @@ export default function GlobalHotKeys(props: Props): JSX.Element {
+     return children || <></>;
+ }
+ 
++// Keys that move focus or press a control. While a control has keyboard focus
++// (:focus-visible), they do that instead of running a shortcut (Tab = next
++// object, Space = play, ...). A mouse click does not set :focus-visible, so
++// pointer users keep the shortcuts exactly as before.
++const KEYBOARD_NAVIGATION_COMBOS = ['tab', 'shift+tab', 'space', 'enter'];
++
+ Mousetrap.prototype.stopCallback = function (e: KeyboardEvent, element: Element, combo: string): boolean {
+     if (element.tagName === 'INPUT' || element.tagName === 'SELECT' || element.tagName === 'TEXTAREA') {
+         // do not trigger any shortcuts if input field is one of [input, select, textarea]
+         return true;
+     }
+ 
++    if (
++        KEYBOARD_NAVIGATION_COMBOS.includes(combo) &&
++        element !== document.body &&
++        typeof element.matches === 'function' &&
++        element.matches(':focus-visible')
++    ) {
++        return true;
++    }
++
+     const activeSequences = Object.values(applicationKeyMap).map((keyMap) => [...keyMap.sequences]).flat();
+     if (activeSequences.some((sequence) => sequence.startsWith(combo))) {
+         // prevent default behaviour of the event if potentially one of active shortcuts will be triggered

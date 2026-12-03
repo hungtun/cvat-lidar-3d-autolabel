@@ -9,7 +9,9 @@ import Modal from 'antd/lib/modal';
 import Space from 'antd/lib/space';
 import {
     ExportOutlined,
+    FieldTimeOutlined,
     ReloadOutlined,
+    SafetyCertificateOutlined,
     ThunderboltOutlined,
 } from '@ant-design/icons';
 import { useDispatch } from 'react-redux';
@@ -37,9 +39,13 @@ export function getAutoLabelDashboardUrl(): string {
     return String(runtimeOverride || envUrl || DEFAULT_DASHBOARD_URL).trim().replace(/\/+$/, '');
 }
 
+// Each CVAT button opens one part of the dashboard (?view=); no view = everything.
+export type DashboardView = 'label' | 'qc' | 'timing';
+
 export function buildAutoLabelDashboardUrl(
     taskId?: number | null,
     jobId?: number | null,
+    view?: DashboardView,
 ): string {
     const params = new URLSearchParams();
     if (typeof taskId === 'number' && Number.isFinite(taskId)) {
@@ -47,6 +53,9 @@ export function buildAutoLabelDashboardUrl(
     }
     if (typeof jobId === 'number' && Number.isFinite(jobId)) {
         params.set('job_id', String(jobId));
+    }
+    if (view) {
+        params.set('view', view);
     }
     const query = params.toString();
     const baseUrl = getAutoLabelDashboardUrl();
@@ -86,6 +95,39 @@ export function openAutoLabelDashboard(
     window.open(url, 'sual_dashboard');
 }
 
+interface PanelSpec {
+    name: string;
+    icon: JSX.Element;
+    tooltip: string;
+    width: string;
+    // Ask to save first: the panel reads the job's saved boxes from the server.
+    needsSavedJob: boolean;
+}
+
+const PANELS: Record<DashboardView, PanelSpec> = {
+    label: {
+        name: 'Auto Label',
+        icon: <ThunderboltOutlined />,
+        tooltip: 'Run auto-labeling and upload the boxes to this job',
+        width: 'min(92vw, 880px)',
+        needsSavedJob: true,
+    },
+    qc: {
+        name: 'Auto QC',
+        icon: <SafetyCertificateOutlined />,
+        tooltip: 'Check this job\'s boxes: size, floating / sunk, duplicates, flips',
+        width: 'min(92vw, 640px)',
+        needsSavedJob: true,
+    },
+    timing: {
+        name: 'Timing',
+        icon: <FieldTimeOutlined />,
+        tooltip: 'Review time per box in this job',
+        width: 'min(92vw, 760px)',
+        needsSavedJob: false,
+    },
+};
+
 interface Props {
     taskId: number;
     jobId?: number | null;
@@ -101,16 +143,19 @@ function AutoLabelButton(props: Readonly<Props>): JSX.Element {
         variant,
     } = props;
 
-    const [drawerOpen, setDrawerOpen] = useState(false);
-    const [hasOpened, setHasOpened] = useState(false);
+    // Auto QC and Timing work on one job, so they only appear inside a job.
+    const views: DashboardView[] = variant === 'annotation' ? ['label', 'qc', 'timing'] : ['label'];
+
+    const [openView, setOpenView] = useState<DashboardView | null>(null);
+    // Panels stay mounted once opened so a run or report survives closing the drawer.
+    const [mounted, setMounted] = useState<Record<DashboardView, boolean>>({ label: false, qc: false, timing: false });
     const [uploadCompleted, setUploadCompleted] = useState(false);
 
-    const dashboardUrl = buildAutoLabelDashboardUrl(taskId, jobId);
     const dispatch = useDispatch();
 
     // Auto QC issue list: jump to the issue's frame and select its box.
     const jumpToObject = useCallback(async (frame: number, serverId: number | null): Promise<void> => {
-        setDrawerOpen(false);
+        setOpenView(null);
         await dispatch(changeFrameAsync(frame) as any);
         if (serverId === null) {
             return;
@@ -133,6 +178,8 @@ function AutoLabelButton(props: Readonly<Props>): JSX.Element {
             }
             if (data.type === 'sual:upload_complete') {
                 setUploadCompleted(true);
+            } else if (data.type === 'sual:reload_cvat') {
+                window.location.reload();
             } else if (data.type === 'sual:goto' && variant === 'annotation' && Number.isInteger(data.frame)) {
                 const serverId = Number.isInteger(data.serverId) ? data.serverId : null;
                 jumpToObject(data.frame, serverId);
@@ -142,112 +189,125 @@ function AutoLabelButton(props: Readonly<Props>): JSX.Element {
         return () => window.removeEventListener('message', onMessage);
     }, [jumpToObject, variant]);
 
-    const openDrawer = useCallback(() => {
-        setHasOpened(true);
-        setDrawerOpen(true);
+    const showPanel = useCallback((view: DashboardView) => {
+        setMounted((prev) => (prev[view] ? prev : { ...prev, [view]: true }));
+        setOpenView(view);
     }, []);
 
-    const handleClick = useCallback(() => {
-        if (hasUnsavedJobChanges(jobInstance)) {
+    const handleClick = useCallback((view: DashboardView) => {
+        const { name, needsSavedJob } = PANELS[view];
+        if (needsSavedJob && hasUnsavedJobChanges(jobInstance)) {
             Modal.confirm({
                 title: 'Unsaved annotations in CVAT',
-                content: (
+                content: view === 'label' ? (
                     'You have unsaved changes in this job. Save in CVAT (Ctrl+S) before uploading ' +
                     'auto-labels so your manual edits are preserved. Open Auto Label anyway?'
+                ) : (
+                    'You have unsaved changes in this job. Auto QC checks the boxes saved on the server, ' +
+                    'so save in CVAT (Ctrl+S) first to include your edits. Open Auto QC anyway?'
                 ),
-                okText: 'Open Auto Label',
+                okText: `Open ${name}`,
                 cancelText: 'Cancel',
-                onOk: openDrawer,
+                onOk: () => showPanel(view),
             });
             return;
         }
 
-        openDrawer();
-    }, [jobInstance, openDrawer]);
+        showPanel(view);
+    }, [jobInstance, showPanel]);
 
     const handleReloadCvat = useCallback(() => {
         window.location.reload();
     }, []);
 
-    const handleOpenTab = useCallback(() => {
-        window.open(dashboardUrl, 'sual_dashboard');
-    }, [dashboardUrl]);
-
-    const titleText = jobId ? `Auto Label — Task #${taskId} / Job #${jobId}` : `Auto Label — Task #${taskId}`;
+    const jobLabel = jobId ? `Task #${taskId} / Job #${jobId}` : `Task #${taskId}`;
 
     return (
         <>
-            {variant === 'annotation' ? (
-                <CVATTooltip overlay='Open Auto Label panel inside CVAT'>
-                    <Button
-                        type='link'
-                        className='cvat-annotation-header-autolabel-button cvat-annotation-header-button'
-                        onClick={handleClick}
-                    >
-                        <ThunderboltOutlined />
-                        <span>Auto Label</span>
-                    </Button>
-                </CVATTooltip>
-            ) : (
-                <CVATTooltip overlay='Open Auto Label panel inside CVAT'>
-                    <Button
-                        type='primary'
-                        size='middle'
-                        icon={<ThunderboltOutlined />}
-                        className='cvat-task-page-autolabel-button'
-                        onClick={handleClick}
-                    >
-                        Auto Label
-                    </Button>
-                </CVATTooltip>
-            )}
-            <Drawer
-                title={titleText}
-                placement='right'
-                width='min(92vw, 1180px)'
-                open={drawerOpen}
-                onClose={() => setDrawerOpen(false)}
-                destroyOnClose={false}
-                zIndex={1050}
-                styles={{
-                    body: {
-                        padding: 0,
-                        overflow: 'hidden',
-                    },
-                }}
-                extra={(
-                    <Space size='small'>
+            {views.map((view) => {
+                const { name, icon, tooltip } = PANELS[view];
+                return variant === 'annotation' ? (
+                    <CVATTooltip key={view} overlay={tooltip}>
                         <Button
-                            size='small'
-                            type={uploadCompleted ? 'primary' : 'default'}
-                            icon={<ReloadOutlined />}
-                            onClick={handleReloadCvat}
+                            type='link'
+                            className={
+                                `cvat-annotation-header-autolabel-button cvat-annotation-header-button cvat-sual-${view}-button`
+                            }
+                            aria-label={name}
+                            onClick={() => handleClick(view)}
                         >
-                            {uploadCompleted ? 'Upload Done — Reload CVAT' : 'Reload CVAT'}
+                            {icon}
+                            <span>{name}</span>
                         </Button>
+                    </CVATTooltip>
+                ) : (
+                    <CVATTooltip key={view} overlay={tooltip}>
                         <Button
-                            size='small'
-                            icon={<ExportOutlined />}
-                            onClick={handleOpenTab}
+                            type='primary'
+                            size='middle'
+                            icon={icon}
+                            className='cvat-task-page-autolabel-button'
+                            onClick={() => handleClick(view)}
                         >
-                            Open Tab
+                            {name}
                         </Button>
-                    </Space>
-                )}
-            >
-                {hasOpened && (
-                    <iframe
-                        title='Super Ultra Auto Labeling Tool'
-                        src={dashboardUrl}
-                        style={{
-                            width: '100%',
-                            height: '100%',
-                            border: 'none',
-                            display: 'block',
+                    </CVATTooltip>
+                );
+            })}
+            {views.filter((view) => mounted[view]).map((view) => {
+                const { name, width } = PANELS[view];
+                const url = buildAutoLabelDashboardUrl(taskId, jobId, view);
+                return (
+                    <Drawer
+                        key={view}
+                        title={`${name} — ${jobLabel}`}
+                        placement='right'
+                        width={width}
+                        open={openView === view}
+                        onClose={() => setOpenView(null)}
+                        destroyOnClose={false}
+                        zIndex={1050}
+                        styles={{
+                            body: {
+                                padding: 0,
+                                overflow: 'hidden',
+                            },
                         }}
-                    />
-                )}
-            </Drawer>
+                        extra={(
+                            <Space size='small'>
+                                {view === 'label' && (
+                                    <Button
+                                        size='small'
+                                        type={uploadCompleted ? 'primary' : 'default'}
+                                        icon={<ReloadOutlined />}
+                                        onClick={handleReloadCvat}
+                                    >
+                                        {uploadCompleted ? 'Reload to show new labels' : 'Reload CVAT'}
+                                    </Button>
+                                )}
+                                <Button
+                                    size='small'
+                                    icon={<ExportOutlined />}
+                                    onClick={() => window.open(url, `sual_dashboard_${view}`)}
+                                >
+                                    Open in new tab
+                                </Button>
+                            </Space>
+                        )}
+                    >
+                        <iframe
+                            title={name}
+                            src={url}
+                            style={{
+                                width: '100%',
+                                height: '100%',
+                                border: 'none',
+                                display: 'block',
+                            }}
+                        />
+                    </Drawer>
+                );
+            })}
         </>
     );
 }
