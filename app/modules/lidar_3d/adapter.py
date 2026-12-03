@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -43,7 +44,14 @@ from app.modules.lidar_3d.pose_frustum_runner import (
 )
 from app.modules.lidar_3d.ego_motion import bev_keypoints, estimate_sequence_poses
 from app.modules.lidar_3d.track_anchor_refiner import refine_tracks_with_anchor_frame
-from app.modules.lidar_3d.qc_rules import cvat_cuboid_to_box7, size_clamp_status
+from app.modules.lidar_3d.track_keyframes import DEFAULT_CENTER_M, KeyframeTolerance, select_keyframes
+from app.modules.lidar_3d.qc_rules import (
+    QCConfig,
+    cvat_cuboid_to_box7,
+    low_confidence_cut,
+    parse_lqs_score,
+    size_clamp_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +116,139 @@ def _prelabel_attributes(pred: CuboidPrediction3D) -> Dict[str, str]:
     return attrs
 
 
+_KEYFRAME_TOLERANCE_RANGE = (0.05, 1.0)
+
+TrackItem = Tuple[int, str, CuboidPrediction3D]   # (frame, CVAT label, prediction)
+
+
+@dataclass(frozen=True)
+class TrackOutputStats:
+    """How many observed boxes became track keyframes."""
+
+    boxes: int
+    keyframes: int
+    review_keyframes: int   # kept inside a run for review: a flag change or a track's least confident box
+
+
+def keyframe_tolerance_from_params(params: Dict[str, Any]) -> Optional[KeyframeTolerance]:
+    """Tolerance for sparse keyframes, or ``None`` to write every observed frame as a keyframe."""
+    if not bool(params.get("sparse_keyframes", True)):
+        return None
+    raw = params.get("keyframe_tolerance_m")
+    try:
+        center_m = DEFAULT_CENTER_M if raw in (None, "") else float(raw)
+    except (TypeError, ValueError):
+        logger.warning("Ignoring keyframe_tolerance_m=%r; using %.2f m.", raw, DEFAULT_CENTER_M)
+        center_m = DEFAULT_CENTER_M
+    lo, hi = _KEYFRAME_TOLERANCE_RANGE
+    return KeyframeTolerance.scaled(min(hi, max(lo, center_m)))
+
+
+def _lqs_score(pred: CuboidPrediction3D) -> Optional[float]:
+    return parse_lqs_score((pred.attributes or {}).get("lqs_score"))
+
+
+# Besides its shape, what a reviewer reads off a prelabel. CVAT shows a keyframe's occluded flag and
+# attributes on the frames after it until the next keyframe, so a change of any of them starts one.
+_REVIEW_ATTRIBUTES = ("lqs_flag", "lqs_action", "size_clamped")
+
+
+def _review_state(pred: CuboidPrediction3D, attributes: Dict[str, str], cut: float) -> Tuple[Any, ...]:
+    score = _lqs_score(pred)
+    flags = tuple(attributes.get(name) for name in _REVIEW_ATTRIBUTES)
+    return (bool(pred.occluded), *flags, score is not None and score < cut)
+
+
+def _least_confident_frame(items: List[TrackItem]) -> Optional[int]:
+    """Frame of the track's lowest score, the earliest on a tie: where QC reports the track."""
+    scored = [(s, f) for f, _l, p in items if (s := _lqs_score(p)) is not None]
+    return min(scored)[1] if scored else None
+
+
+def _run_keyframes(
+    run: List[TrackItem],
+    attributes: List[Dict[str, str]],
+    cut: float,
+    least_confident: Optional[int],
+    tolerance: Optional[KeyframeTolerance],
+) -> Tuple[List[int], int]:
+    """Indices of a run's boxes to write as keyframes, and how many inside the run are kept for review."""
+    states = [_review_state(p, a, cut) for (_f, _l, p), a in zip(run, attributes)]
+    review = {i for i in range(1, len(run)) if states[i] != states[i - 1]}
+    review |= {i for i, (f, _l, _p) in enumerate(run) if f == least_confident}
+    inner = len(review - {0, len(run) - 1})
+    if tolerance is None:
+        return list(range(len(run))), inner
+    frames = [f for f, _l, _p in run]
+    points = [p.cuboid_points for _f, _l, p in run]
+    return select_keyframes(frames, points, tolerance, must_keep=review), inner
+
+
+def _consecutive_runs(items: List[TrackItem]) -> List[List[TrackItem]]:
+    """Split a track's frame-sorted items wherever a frame is missing."""
+    runs: List[List[TrackItem]] = []
+    for item in items:
+        if runs and item[0] == runs[-1][-1][0] + 1:
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+    return runs
+
+
+def _keyframe(
+    frame: int, pred: CuboidPrediction3D, attributes: Dict[str, str], *, outside: bool = False,
+) -> TrackedKeyframe:
+    return TrackedKeyframe(
+        frame=frame,
+        shape_type=ShapeType.CUBOID,
+        points=pred.cuboid_points,
+        outside=outside,
+        occluded=pred.occluded,
+        attributes=attributes,
+    )
+
+
+def build_track_records(
+    tracks_by_id: Dict[int, List[TrackItem]],
+    max_frame_idx: int,
+    *,
+    module_id: str,
+    tolerance: Optional[KeyframeTolerance],
+) -> Tuple[List[CanonicalTrack], TrackOutputStats]:
+    """CVAT tracks from per-frame predictions grouped by track id.
+
+    Each run of consecutive frames keeps the keyframes CVAT needs to rebuild the run within
+    ``tolerance`` (every frame when it is ``None``). On top of that, a box whose review state
+    (occluded, ``lqs_flag``, ``lqs_action``, ``size_clamped``, low confidence) differs from the
+    box before it starts a keyframe, so CVAT shows the pipeline's flags on exactly the frames
+    they belong to; and each track's least confident box stays a keyframe, so QC's
+    ``prelabel_hint`` reports a track at the same frame as without thinning. Low confidence is
+    the bottom 15% of the job's box scores, kept between 0.10 and 0.40. A run ending before the
+    last frame is closed by an outside keyframe.
+    """
+    scores = [s for items in tracks_by_id.values() for _f, _l, p in items if (s := _lqs_score(p)) is not None]
+    cut = low_confidence_cut(scores, QCConfig())
+    records: List[CanonicalTrack] = []
+    boxes = keyframes = review_kept = 0
+    for tid, items in sorted(tracks_by_id.items()):
+        ordered = sorted(items, key=lambda x: x[0])
+        least_confident = _least_confident_frame(ordered)
+        kfs: List[TrackedKeyframe] = []
+        for run in _consecutive_runs(ordered):
+            attributes = [_prelabel_attributes(p) for _f, _l, p in run]
+            keep, review = _run_keyframes(run, attributes, cut, least_confident, tolerance)
+            kfs.extend(_keyframe(run[i][0], run[i][2], attributes[i]) for i in keep)
+            boxes, keyframes, review_kept = boxes + len(run), keyframes + len(keep), review_kept + review
+            last_frame, _lbl, last_pred = run[-1]
+            if last_frame < max_frame_idx:
+                kfs.append(_keyframe(last_frame + 1, last_pred, {}, outside=True))
+        if kfs:
+            records.append(CanonicalTrack(
+                track_key=f"pf3d_{tid}", label=ordered[0][1], keyframes=kfs, attributes={}, source_module=module_id,
+            ))
+    return records, TrackOutputStats(boxes, keyframes, review_kept)
+
+
 class Lidar3DDetectionAdapter(ModuleAdapter):
     """3D Point Cloud cuboid adapter powered by Pose-Frustum-3D (with optional isolated worker override)."""
 
@@ -154,6 +295,33 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             default=True,
             description="Picks the best-observed frame of each object track (dense, complete, close) and propagates its size, class and heading to all other frames, re-anchoring centers on the sensor-facing face.",
             when_to_use="Keep enabled for sequences; disable to get raw per-frame cuboids.",
+        ),
+        ParameterSpec(
+            name="sparse_keyframes",
+            label="Sparse Track Keyframes",
+            type="bool",
+            default=True,
+            description=(
+                "Writes a track keyframe only where CVAT's interpolation would drift from the pipeline box "
+                "past the tolerance, where the pipeline's review flags change (quality flag, clamped size, "
+                "low confidence) and at each track's least confident box; CVAT interpolates the frames between, "
+                "so a fix on one keyframe carries over to the frames around it."
+            ),
+            when_to_use="Keep enabled for tracks; disable to write every observed frame as a keyframe.",
+        ),
+        ParameterSpec(
+            name="keyframe_tolerance_m",
+            label="Keyframe Tolerance (m)",
+            type="float",
+            default=DEFAULT_CENTER_M,
+            min=_KEYFRAME_TOLERANCE_RANGE[0],
+            max=_KEYFRAME_TOLERANCE_RANGE[1],
+            step=0.05,
+            description=(
+                "How far the interpolated box center may drift from the pipeline box before another keyframe "
+                "is written. Heading and size tolerances follow it: 5 degrees and 0.10 m at 0.20 m."
+            ),
+            when_to_use="Raise for fewer keyframes, lower to follow the pipeline boxes more closely.",
         ),
         ParameterSpec(
             name="estimate_ego_motion",
@@ -919,46 +1087,17 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         if output_mode != "tracks":
             return all_shape_recs
 
-        track_records: List[IRRecord] = []
-        for tid, items in sorted(tracks_by_id.items()):
-            items.sort(key=lambda x: x[0])
-            label_name = items[0][1]
-            kfs: List[TrackedKeyframe] = []
-            for idx, (fidx, _lbl, pred) in enumerate(items):
-                kfs.append(
-                    TrackedKeyframe(
-                        frame=fidx,
-                        shape_type=ShapeType.CUBOID,
-                        points=pred.cuboid_points,
-                        outside=False,
-                        occluded=pred.occluded,
-                        attributes=_prelabel_attributes(pred),
-                    )
-                )
-                next_frame = items[idx + 1][0] if idx + 1 < len(items) else None
-                need_outside = (
-                    (next_frame is not None and next_frame > fidx + 1)
-                    or (next_frame is None and fidx < max_frame_idx)
-                )
-                if need_outside:
-                    kfs.append(
-                        TrackedKeyframe(
-                            frame=fidx + 1,
-                            shape_type=ShapeType.CUBOID,
-                            points=pred.cuboid_points,
-                            outside=True,
-                            occluded=pred.occluded,
-                            attributes={},
-                        )
-                    )
-            if kfs:
-                track_records.append(
-                    CanonicalTrack(
-                        track_key=f"pf3d_{tid}",
-                        label=label_name,
-                        keyframes=kfs,
-                        attributes={},
-                        source_module=self.module_id,
-                    )
-                )
-        return track_records
+        track_records, stats = build_track_records(
+            tracks_by_id,
+            max_frame_idx,
+            module_id=self.module_id,
+            tolerance=keyframe_tolerance_from_params(params),
+        )
+        logger.info(
+            "Track keyframes: %d boxes -> %d keyframes (%d kept for review: a flag change or a track's "
+            "least confident box).",
+            stats.boxes,
+            stats.keyframes,
+            stats.review_keyframes,
+        )
+        return list(track_records)

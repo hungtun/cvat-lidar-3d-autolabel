@@ -26,6 +26,7 @@ os.environ.setdefault("YOLO_CONFIG_DIR", str(PROJECT_ROOT / ".ultralytics"))
 from app.config.settings import load_settings
 from app.core.enums import ShapeType
 from app.core.ir import CanonicalShape, CanonicalTrack
+from app.cvat.track_interpolation import frames_between_keyframes
 from app.modules.lidar_3d.nuscenes_eval import (
     evaluate_nuscenes,
     evaluate_temporal_and_overlap,
@@ -281,22 +282,27 @@ def main() -> int:
                     tid = int(rec.track_key.split("_", 1)[1])
                 except ValueError:
                     tid = -1
-            for kf in rec.keyframes:
-                if kf.outside or kf.shape_type != ShapeType.CUBOID or len(kf.points) < 9:
-                    continue
-                pts = kf.points
+            kfs = sorted(
+                (k for k in rec.keyframes if k.shape_type == ShapeType.CUBOID and len(k.points) >= 9),
+                key=lambda k: k.frame,
+            )
+            # Sparse keyframes: CVAT shows the frames between keyframes by interpolation.
+            frame_boxes = [(int(k.frame), k.points, i) for i, k in enumerate(kfs) if not k.outside]
+            frame_boxes += frames_between_keyframes([(int(k.frame), k.points, k.outside) for k in kfs])
+            for frame_idx, pts, src in frame_boxes:
+                attrs = kfs[src].attributes or {}
                 box = [pts[0], pts[1], pts[2], pts[6], pts[7], pts[8], pts[5]]
                 try:
-                    conf_val = float((kf.attributes or {}).get("lqs_score") or 0.7)
+                    conf_val = float(attrs.get("lqs_score") or 0.7)
                 except ValueError:
                     conf_val = 0.7
-                preds_by_frame.setdefault(int(kf.frame), []).append(
+                preds_by_frame.setdefault(frame_idx, []).append(
                     {
                         "cls": _normalize_pred_cls(rec.label),
                         "raw_label": rec.label,
                         "box": box,
                         "conf": conf_val,
-                        "camera": str((kf.attributes or {}).get("camera") or ""),
+                        "camera": str(attrs.get("camera") or ""),
                         "track_id": tid,
                     }
                 )

@@ -1,8 +1,10 @@
 # Tracking và gộp hộp giữa các camera
 
-Tài liệu này mô tả hai bước nằm giữa "fit hộp trong từng frame" và "ghi prelabel vào CVAT":
-gộp các hộp trùng nhau trong cùng một frame, rồi nối hộp qua các frame thành track.
-Code: `app/modules/lidar_3d/nuscenes_tracker.py` và `app/modules/lidar_3d/track_anchor_refiner.py`.
+Tài liệu này mô tả các bước nằm giữa "fit hộp trong từng frame" và "ghi prelabel vào CVAT":
+gộp các hộp trùng nhau trong cùng một frame, nối hộp qua các frame thành track, rồi chọn frame nào
+ghi làm keyframe của track.
+Code: `app/modules/lidar_3d/nuscenes_tracker.py`, `app/modules/lidar_3d/track_anchor_refiner.py`,
+`app/modules/lidar_3d/track_keyframes.py` và `app/cvat/track_interpolation.py`.
 
 ## 1. Gộp hộp trùng trong một frame
 
@@ -72,7 +74,83 @@ nên ngưỡng của người cao hơn.
   không đổi theo thời gian.
 - Đặt lại tâm từng frame bám theo mặt hướng về cảm biến và giữ đáy hộp trên mặt đất.
 
-## 4. Đo
+## 4. Keyframe thưa khi ghi lên CVAT
+
+Trước đây mỗi frame của track là một keyframe. Người duyệt sửa kích thước hay hướng ở một frame thì
+phải sửa lại ở mọi frame. CVAT tự nội suy các frame nằm giữa hai keyframe, nên chỉ cần ghi những frame
+mà CVAT không tự dựng lại được.
+
+1. **Chọn keyframe** (`select_keyframes`). Mỗi đoạn liên tục của track được xét riêng. Hộp đầu và
+   hộp cuối đoạn luôn được giữ. Giữa hai keyframe, hộp mà CVAT dựng lại lệch nhiều nhất sẽ được giữ
+   nếu độ lệch vượt ngưỡng, rồi lặp lại cho hai nửa (thuật toán Ramer–Douglas–Peucker).
+2. **Ngưỡng.** Tâm 0.20 m, hướng 5°, kích thước 0.10 m. Chỉnh bằng một tham số `keyframe_tolerance_m`
+   (mặc định 0.20, từ 0.05 đến 1.0); ngưỡng hướng và kích thước đổi theo cùng tỉ lệ.
+3. **Nội suy giống hệt CVAT.** `interpolate_cuboid` chép đúng cách CVAT 2.81 nội suy cuboid
+   (`CuboidTrack.interpolatePosition`): mọi giá trị đi tuyến tính, góc đi theo cung ngắn nhất. Vì vậy
+   hộp người duyệt thấy trên CVAT lệch khỏi hộp của pipeline không quá ngưỡng.
+4. **Báo keyframe không tự tin.** Ở frame nội suy, CVAT lấy `occluded` và thuộc tính của keyframe bên
+   trái. Vì vậy hộp nào có trạng thái duyệt khác hộp ngay trước nó thì được giữ làm keyframe. Trạng
+   thái duyệt gồm `occluded`, `lqs_flag`, `lqs_action`, `size_clamped` và "kém tin cậy" (`lqs_score`
+   thuộc 15% thấp nhất của job, mức cắt kẹp trong 0.10–0.40). Nhờ vậy CVAT hiện các cờ này trên đúng
+   những frame như khi ghi mỗi frame một keyframe. Hộp kém tin cậy nhất của mỗi track cũng luôn là
+   keyframe, để luật QC `prelabel_hint` chỉ đúng hộp như trước. Các thuộc tính chỉ để tham khảo (con số
+   `lqs_score`, `camera`, `branch`) trên frame nội suy mang giá trị của keyframe bên trái.
+5. **Đóng track.** Khi track biến mất, một keyframe `outside` được đặt ngay sau hộp cuối của đoạn.
+6. Đặt `sparse_keyframes = false` để quay lại cách cũ: mỗi frame một keyframe.
+
+Mọi bước sau đều tính trên những frame CVAT thực sự hiển thị: keyframe, frame được nội suy, và phần
+đuôi của track chưa đóng.
+
+- **Auto QC** đọc cả frame được nội suy, và phần đuôi của track chưa đóng đến frame cuối của job. Luật
+  mặt đất và luật trùng hộp chạy trên mọi hộp. `track_size` lấy trung vị kích thước trên mọi frame
+  track hiển thị, nhưng chỉ báo ở keyframe, nơi người duyệt sửa được. Các luật còn lại chạy trên
+  keyframe.
+- **Merger** dùng `track_frame_shapes` cho kiểm tra trùng và chế độ "bỏ qua frame đã gán nhãn". Track
+  người gán trong CVAT vốn đã thưa, nên các frame nội suy và phần đuôi của track đó cũng được bảo vệ.
+  Riêng phạm vi xoá của "thay nhãn tự động" chỉ tính đến keyframe cuối của track, để phần đuôi không
+  kéo thêm track tự động cũ nào vào danh sách xoá.
+
+**Đo trên 4 run đã lưu.** scene-0103 có 40 frame; scene-0916 có 41 frame. Chuỗi được chạy hết qua
+`build_track_records`, merger, rồi dựng lại hộp CVAT hiển thị:
+
+| Run | Hộp | Keyframe | Tỉ lệ | Giữ để duyệt |
+| --- | --- | --- | --- | --- |
+| task_36 (scene-0103) | 1445 | 1223 | 85% | 351 |
+| task_37 (scene-0916) | 1427 | 1281 | 90% | 396 |
+| task_38 (scene-0103) | 1064 | 852 | 80% | 304 |
+| task_39 (scene-0916) | 1187 | 1035 | 87% | 340 |
+
+Cột cuối đếm keyframe giữa đoạn được giữ vì cờ đổi hoặc vì là hộp kém tin cậy nhất của track.
+
+- Với cả 640 track, CVAT hiển thị đúng những frame như trước, và không frame nào hiện cờ khác trước.
+  Độ lệch lớn nhất bằng đúng ngưỡng.
+- Sai số so với nhãn nuScenes gần như không đổi. Sai số tâm: 0.310 → 0.313, 0.449 → 0.450,
+  0.276 → 0.280 và 0.385 → 0.388 m. Sai số hướng và kích thước không xấu đi; tỉ lệ lật 180° tăng
+  nhiều nhất 0.1 điểm %.
+- Nới ngưỡng thì số keyframe giảm (các số dưới đây chưa tính keyframe giữ để duyệt):
+  - 0.3 m: còn 62–80%, sai số tâm tăng khoảng 0.01 m;
+  - 0.5 m: còn 50–68%, sai số tâm tăng khoảng 0.04 m.
+
+**Vì sao chỉ giảm 10–20%.**
+
+- CVAT nội suy trong toạ độ cảm biến của từng frame. Xe thu dữ liệu chạy và rẽ, nên ngay cả xe đứng
+  yên cũng vạch đường cong trong toạ độ cảm biến.
+- Tâm hộp fit từng frame còn rung. Đây là lý do chính: bỏ tiêu chí tâm thì chỉ còn 42–48% keyframe
+  (chưa tính keyframe giữ để duyệt).
+- Keyframe giữ để duyệt (cờ đổi, hoặc hộp kém tin cậy nhất của track) chiếm 24–29% số hộp.
+
+Nếu task CVAT đặt point cloud trong một toạ độ thế giới chung (dùng ego pose), số keyframe cần giữ
+trên các đoạn track từ 5 hộp trở lên sẽ giảm (chưa tính keyframe giữ để duyệt):
+
+| Scene | Đường đi của xe thu | Toạ độ cảm biến | Toạ độ thế giới |
+| --- | --- | --- | --- |
+| scene-0103 | đi gần thẳng | 68–69% | 50–51% |
+| scene-0916 | rẽ 84° | 81–84% | 42–52% |
+
+Việc này đổi cách chuẩn bị task (`scripts/nuscenes_prepare_cvat_task.py`), loader, đầu ra của adapter
+và phép chiếu cuboid lên camera trên UI. Chưa làm.
+
+## 5. Đo
 
 - `evaluate_temporal_and_overlap` (`nuscenes_eval.py`) đếm số cặp xe còn chồng nhau sau gộp và độ
   nhảy hướng của xe đứng yên giữa hai frame liên tiếp.

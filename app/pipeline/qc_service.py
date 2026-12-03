@@ -38,6 +38,16 @@ def _points_from_frame_bytes(raw: bytes) -> Optional[np.ndarray]:
     return np.asarray(pts[:, :3], dtype=np.float64)
 
 
+def _job_last_frame(client: CVATClient, job_id: int) -> Optional[int]:
+    """The job's last frame, so a track left open is checked up to it; None when CVAT does not say."""
+    try:
+        stop = client.get_job(job_id).get("stop_frame")
+        return int(stop) if stop is not None else None
+    except Exception as exc:  # noqa: BLE001 - QC still runs, only without the open tails
+        logger.warning("QC: could not read the frame range of job %s: %s", job_id, exc)
+        return None
+
+
 def run_job_qc(
     client: CVATClient,
     job_id: int,
@@ -57,7 +67,9 @@ def run_job_qc(
     attribute_names = {
         int(attr["id"]): str(attr["name"]) for lbl in labels for attr in lbl.get("attributes") or []
     }
-    boxes = boxes_from_cvat_annotations(annotations, label_names, attribute_names)
+    boxes = boxes_from_cvat_annotations(
+        annotations, label_names, attribute_names, last_frame=_job_last_frame(client, job_id),
+    )
 
     points_for_frame: Optional[Callable[[int], Optional[np.ndarray]]] = None
     ground_frames: list[int] = []
