@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -29,10 +29,40 @@ class ToolBox:
 @dataclass
 class ToolInput:
     job_id: int
+    # The boxes the tool works on.
     boxes: List[ToolBox]
     frame: Optional[int] = None
     frames: Optional[List[int]] = None
     options: Dict[str, Any] = field(default_factory=dict)
+    # Boxes the tool may read but does not change: the other objects on the same frames (their points are
+    # not this object's), and the same object on other frames (its motion).
+    context: List[ToolBox] = field(default_factory=list)
+    # Ground anchors: boxes the annotator marked as sitting on the ground, on the frames where they exist.
+    anchors: List[ToolBox] = field(default_factory=list)
+    # First and last frame of the job, so a tool can read neighbouring frames.
+    frame_range: Optional[Tuple[int, int]] = None
+
+    def has_frame(self, frame: int) -> bool:
+        if self.frame_range is None:
+            return False
+        return self.frame_range[0] <= frame <= self.frame_range[1]
+
+
+def by_object(boxes: Iterable[ToolBox]) -> Dict[int, List[ToolBox]]:
+    """Boxes grouped by object (client id), each list sorted by frame."""
+    out: Dict[int, List[ToolBox]] = {}
+    for box in boxes:
+        out.setdefault(box.client_id, []).append(box)
+    for items in out.values():
+        items.sort(key=lambda b: b.frame)
+    return out
+
+
+def by_frame(boxes: Iterable[ToolBox]) -> Dict[int, List[ToolBox]]:
+    out: Dict[int, List[ToolBox]] = {}
+    for box in boxes:
+        out.setdefault(box.frame, []).append(box)
+    return out
 
 
 @dataclass
@@ -75,7 +105,16 @@ class ToolSpec:
 
 def registered_tools() -> Dict[str, ToolSpec]:
     """Tools by id. The UI enables a menu entry only when its tool is listed here."""
-    from app.modules.lidar_3d.tools import raise_test
+    from app.modules.lidar_3d.tools import ground_tools, heading, raise_test, snap_tools
 
-    specs = [raise_test.SPEC]
+    specs = [
+        snap_tools.SNAP_FRAME,
+        snap_tools.SNAP_MEASURE,
+        snap_tools.SNAP_ALL,
+        ground_tools.FIT_GROUND,
+        heading.ALIGN_HEADING,
+        heading.CHECK_HEADING,
+        ground_tools.FIT_GROUND_TRACK,
+        raise_test.SPEC,
+    ]
     return {spec.id: spec for spec in specs}

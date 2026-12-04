@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from app.server import PlatformContainer
 
 MAX_BOXES = 5000
+MAX_CONTEXT_BOXES = 50000
 
 
 class ToolBoxModel(BaseModel):
@@ -42,8 +43,22 @@ class ToolRequest(BaseModel):
     job_id: int = Field(gt=0)
     frame: Optional[int] = Field(default=None, ge=0)
     frames: Optional[List[int]] = None
+    # The boxes the tool works on.
     boxes: List[ToolBoxModel] = Field(default_factory=list, max_length=MAX_BOXES)
+    # Boxes the tool reads but does not change: other objects on the same frames, the object on other frames.
+    context: List[ToolBoxModel] = Field(default_factory=list, max_length=MAX_CONTEXT_BOXES)
+    # Ground anchors on the frames where they exist.
+    anchors: List[ToolBoxModel] = Field(default_factory=list, max_length=MAX_BOXES)
+    # First and last frame of the job.
+    frame_range: Optional[Tuple[int, int]] = None
     options: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("frame_range")
+    @classmethod
+    def _ordered(cls, value: Optional[Tuple[int, int]]) -> Optional[Tuple[int, int]]:
+        if value is not None and not 0 <= value[0] <= value[1]:
+            raise ValueError("frame_range must be [first, last] with 0 <= first <= last")
+        return value
 
 
 class ProposalModel(BaseModel):
@@ -59,6 +74,13 @@ class ToolResponse(BaseModel):
     report: List[Dict[str, Any]]
     summary: str
     elapsed_ms: int
+
+
+def _tool_boxes(models: List[ToolBoxModel]) -> List[ToolBox]:
+    return [
+        ToolBox(client_id=b.client_id, label=b.label, frame=b.frame, points=list(b.points), server_id=b.server_id)
+        for b in models
+    ]
 
 
 def create_tools_router(ctx: "PlatformContainer") -> APIRouter:
@@ -89,13 +111,10 @@ def create_tools_router(ctx: "PlatformContainer") -> APIRouter:
             job_id=req.job_id,
             frame=req.frame,
             frames=req.frames,
-            boxes=[
-                ToolBox(
-                    client_id=b.client_id, label=b.label, frame=b.frame, points=list(b.points),
-                    server_id=b.server_id,
-                )
-                for b in req.boxes
-            ],
+            boxes=_tool_boxes(req.boxes),
+            context=_tool_boxes(req.context),
+            anchors=_tool_boxes(req.anchors),
+            frame_range=tuple(req.frame_range) if req.frame_range is not None else None,
             options=dict(req.options),
         )
         started = time.perf_counter()

@@ -13,8 +13,8 @@ import threading
 import zipfile
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from typing import Callable, Dict, Iterable, List, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Iterable, List, Tuple
 
 import numpy as np
 
@@ -39,6 +39,8 @@ class FrameCloud:
     frame: int
     points: np.ndarray  # (N, 3) float32, LiDAR frame, finite values only
     pose: np.ndarray    # (4, 4) LiDAR -> global
+    # Values tools derive from the frame (its road plane...), kept as long as the frame stays cached.
+    memo: Dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def to_global(self, xyz: np.ndarray) -> np.ndarray:
         pts = np.asarray(xyz, dtype=np.float64)[:, :3]
