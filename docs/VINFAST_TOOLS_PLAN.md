@@ -301,7 +301,25 @@ luận. Cả ba đã đạt.
 >
 > **Pitch/roll** ghi vào `rx`, `ry`. Canvas 3D vẽ đúng box nghiêng (đã xem trên job 61).
 >
-> **Chưa làm:** nhánh vỉa hè (3b).
+> **Nhánh vỉa hè 3b (2026-12-05), `kerb_plane` trong `ground.py`:** dành cho xe có một bên bánh trên đường, bên kia
+> trên vỉa hè. Chạy sau khi L1 / L2 đã chọn được mặt đường. Với mỗi cạnh dài của box:
+>
+> - mặt đất ngay ngoài cạnh đó = trung vị lớp thấp nhất của vành khuyên, trong dải rộng 1 m;
+> - điểm chạm bánh = điểm thấp thứ hai trong dải 0,5 m dọc cạnh, bên trong box.
+>
+> Điều kiện để nghiêng box:
+>
+> - box rộng từ 1,2 m (xe);
+> - điểm chạm của mỗi bên cách mặt đất bên đó không quá 6 cm. Nếu không thì đó là gầm xe, bánh bị che, hoặc mép
+>   vỉa hè nằm cạnh xe chứ không nằm dưới xe;
+> - hai bên chênh nhau 10–35 cm.
+>
+> Khi đủ điều kiện, box nằm trên mặt phẳng đi qua hai đường bánh xe: dốc dọc theo mặt đường, roll theo độ chênh.
+> Độ cao được so sau khi bỏ độ dốc dọc heading. Nhờ vậy một “mức” RANSAC nằm chéo qua mép vỉa hè không làm lệch số
+> đo. Ghi chú kết quả có dạng `kerb: left wheels 15 cm up`.
+>
+> Test: `test_l1_car_with_one_side_on_the_kerb_is_rolled` (bậc 15 cm) và `test_a_wall_is_not_a_kerb` (bậc 60 cm).
+> Số đo ở mục 6.
 >
 > **Chưa đạt:**
 >
@@ -477,8 +495,15 @@ thanh công cụ.
 >
 > **Sync size to all:** giữ mặt quay về phía sensor theo từng trục, và giữ đáy box.
 >
-> **Chưa làm:** chưa tách các hàm của `nuscenes_tracker.py` thành hàm numpy dùng chung. `track.py` đang import
-> trực tiếp `_axis_yaw` và `_weighted_quantile`.
+> **Hàm dùng chung (2026-12-05):** `app/modules/lidar_3d/track_math.py` gom các hàm tính trên mảng numpy:
+>
+> - `axis_yaw`, `axis_offsets`, `axis_angle_diff`, `interp_angle`;
+> - `weighted_quantile`, `weighted_median`;
+> - `rts_smooth` (một mức nhiễu cho mọi frame) và `rts_weighted` (mỗi frame một mức nhiễu).
+>
+> Tracker giữ tên cũ (`_axis_yaw`...) làm bí danh. Refiner và `ground_tools.py` bỏ bản sao trung vị có trọng số
+> của mình. `tools/track.py` không còn import tên private của tracker. Output auto label không đổi: scene-1077 và
+> scene-0796 ra đúng các box như trước.
 >
 > **Đã kiểm tra trên job 61:**
 >
@@ -579,14 +604,23 @@ Pitch / roll / Note. Thời gian chạy:
 >
 > - Kết quả: 76 cặp, 14 chuỗi.
 > - Thời gian: lần đầu 14 giây (tải PCD để lấy pose), khi đã có cache 3,1 giây.
+> - Sau khi cache tải theo chunk (xem dưới): lần đầu còn 3,4 giây, vẫn 76 cặp / 14 chuỗi.
+>
+> **Tải theo chunk (`pointcloud_cache.py`):** khi thiếu từ 3 frame trở lên, cache tải cả chunk dữ liệu của CVAT
+> (`/api/jobs/{id}/data?type=chunk`, một zip tới `chunk_size` frame) thay vì từng frame.
+>
+> - Job 61: 41 frame trong 2 giây, so với 0,6–1,5 giây mỗi frame khi tải lẻ.
+> - Mỗi job kiểm tra một lần: frame đầu lấy từ chunk phải có cùng pose với frame tải lẻ. Sai thì quay về tải từng
+>   frame và không thử chunk nữa cho job đó. Job liệt kê frame lẻ (`included_frames`) cũng tải từng frame.
 >
 > **Còn cho phần UI:**
 >
 > - Panel hiện lưu quyết định trong `localStorage` và chưa gọi `/check-id/review`; cần nối vào.
-> - Panel có timeout 60 giây. Với job dài hơn khoảng 40 frame, lần chạy đầu có thể quá giờ.
-> - CheckID chỉ cần pose nhưng vẫn tải cả PCD; nếu chậm thì nên có đường lấy riêng pose.
+> - Panel có timeout 60 giây. Với chunk, job 61 (41 frame) chạy lần đầu 3,4 giây, nên job dài vài trăm frame vẫn
+>   trong giới hạn.
 >
-> **Chưa đo:** chưa đo trên output thật của tracker so với `instance_token`.
+> **Đo trên output thật của tracker (2026-12-05):** precision thấp hơn nhiều so với khi đo trên track GT bị cắt.
+> Phần lớn đề xuất sai liên quan tới track không khớp object GT nào. Số đo ở mục 6.
 
 **Global map:**
 
@@ -622,7 +656,37 @@ Pitch / roll / Note. Thời gian chạy:
 
 **Xong khi:** precision ≥ 0,9 ở top đề xuất, và Merge / Reject được lưu lại.
 
-### Giai đoạn 8. Dashboard QC
+### Giai đoạn 8. Dashboard QC — xong 2026-12-05
+
+> **Đã làm:** thẻ **QC overview** đứng đầu cột công cụ của dashboard `/autolabel`. Nút **Build overview** gọi
+> `POST /api/qc/dashboard` (`app/pipeline/qc_dashboard.py`). Không ghi gì vào CVAT.
+>
+> **Lỗi theo loại**, mỗi dòng có số lượng và các frame; bấm vào thì mở CVAT tại frame đầu:
+>
+> - kích thước (`size_abnormal`, `track_size`);
+> - nổi / chìm;
+> - trùng;
+> - lật heading;
+> - nghi đổi ID (số cặp CheckID).
+>
+> **Auto label phải sửa bao nhiêu:** CVAT đổi source của object từ `auto` sang `semi-auto` ngay khi có người sửa
+> (kể cả qua tool). Tỉ lệ sửa = semi-auto / (auto + semi-auto). Box và mũi tên heading cùng group chỉ đếm một lần.
+>
+> **Thời gian duyệt** lấy từ review log: trung vị mỗi box và tổng.
+>
+> **Top 5 cặp CheckID.**
+>
+> Track được trải ra từng frame như CVAT hiển thị: nội suy tuyến tính, góc theo đường ngắn nhất, dừng ở keyframe
+> `outside`. Cả job được tải một lần qua chunk; `run_job_qc` nhận annotation, label và point cloud đã tải sẵn, nên
+> số theo rule trùng với `/api/qc/run`.
+>
+> **Thử trên job 61:**
+>
+> - Lần đầu 5,4 giây, lần sau 3,3 giây.
+> - Kết quả: kích thước 1, nổi/chìm 256, trùng 1, lật 0, nghi đổi ID 76.
+> - 277 object từ auto label, 0% đã sửa. Duyệt: trung vị 48,6 giây mỗi box, tổng 53 phút.
+>
+> Test: `tests/test_qc_dashboard.py`.
 
 - Thêm tab QC vào dashboard Auto Label ở `/autolabel`.
 - Theo từng job: số lỗi theo loại (kích thước, nổi/chìm, trùng, lật heading, nghi đổi ID); thời gian duyệt từ review
@@ -798,4 +862,72 @@ Tâm < 0,3 m sau Snap the sequence, theo class:
 | 2 scene val | 71 | 73 | 1,00 | 0,96 | 0,96 / 0,93 | 2,8 s |
 | Cả 10 scene, seed 1 | 288 | 295 | 0,95 | 0,88 | 0,90 / 0,86 | 10,9 s |
 
-Mục tiêu precision ≥ 0,9 ở top đề xuất đạt. Số này đo trên box GT không nhiễu. Chưa đo trên output thật của tracker.
+Mục tiêu precision ≥ 0,9 ở top đề xuất đạt. Số này đo trên box GT không nhiễu.
+
+### Số đo bổ sung (2026-12-05, sau đợt rà kế hoạch)
+
+**CheckID trên output thật của tracker** (`checkid-real --scenes all --tracks-dir <thư mục>`):
+
+- Chạy pipeline auto label (config đã tune, detection 2D trong cache, cùng bước dọn sequence như lúc upload) trên cả
+  10 scene: 1458 track. `--tracks-dir` lưu track của từng scene để lần sau không phải chạy lại pipeline (46 giây mỗi
+  scene); có track rồi thì CheckID cả 10 scene mất 9 giây.
+- Mỗi track được gán object GT mà nó bám trên ít nhất nửa số frame: box gần nhất cùng nhóm class, cách tâm dưới 2 m.
+- Cặp cần tìm: hai track liên tiếp của cùng một object GT, cách nhau tối đa 20 frame. Có 178 cặp.
+- Một đề xuất là đúng khi hai track bám cùng một object GT.
+
+| | Kết quả |
+| --- | --- |
+| Đề xuất | 378 |
+| Precision top 10 / top 20 / tất cả | 0,40 / 0,55 / 0,25 |
+| Precision top 10 / top 20, bỏ cặp mà cả hai track không khớp GT | 0,80 / 0,75 |
+| Recall trên toàn bộ đề xuất | 89 / 178 (50%) |
+| Điểm ≥ 0,5: precision / recall | 0,27 / 0,29 |
+
+Đề xuất theo loại:
+
+| Loại | Số cặp |
+| --- | --- |
+| Cả hai track không khớp GT | 122 |
+| Một track không khớp GT | 99 |
+| Đúng | 96 |
+| Hai object GT khác nhau | 61 |
+
+**Đọc số này thế nào:**
+
+- Nhiều cặp đứng đầu bị tính “sai” là hai track barrier hoặc cone đứng yên, cách nhau 1–10 cm, cả hai không khớp
+  GT. Đây gần như chắc chắn là các đoạn của cùng một vật mà nuScenes không gán nhãn. Gộp chúng không làm hỏng gì,
+  nên con số chặt (0,55) đánh giá thấp CheckID.
+- Mục tiêu precision ≥ 0,9 **chưa đạt** trên output thật, kể cả khi bỏ các cặp đó (0,75).
+
+Lý do 89 cặp bị bỏ lỡ:
+
+| Lý do | Số cặp |
+| --- | --- |
+| Là ứng viên nhưng thua khi ghép 1–1: một track khác, thường là track 1 frame, chiếm chỗ | 63 |
+| Δ vượt 3 lần mức cho phép, phần lớn là track xe 1 frame (detection lệch) | 26 |
+| Hai track cùng có mặt ở một frame (box trùng), ngoài phạm vi của CheckID | 25 |
+
+**Đã thử nhưng không giữ lại:**
+
+| Thử | Kết quả |
+| --- | --- |
+| Bỏ track ngắn hơn 2 / 3 / 4 frame | Recall còn 47 / 32 / 18 trên 178; precision top 20 vẫn 0,45–0,55 |
+| Thêm phần điểm “độ dài track” (trọng số 0,1–0,4) | Recall 88–90, precision top 10 / top 20 không tăng |
+
+Cái cần là ít track rác hơn từ tracker, hoặc ghép nhiều–nhiều thay cho tham lam 1–1. Việc này để làm sau.
+
+**Nhánh vỉa hè 3b** (`ground --scenes all`): 12.557 box. Lần chạy này có nhiều box hơn lần đo 4433 box ở trên,
+dù cùng lệnh; chưa tìm ra vì sao. Vì vậy chỉ so có / không có 3b trong cùng một lần chạy.
+
+| `kerb_min_m` | Box bị nghiêng | Trong số đó < 10 cm | Roll trung vị | Toàn bộ < 10 cm |
+| --- | --- | --- | --- | --- |
+| tắt | 0 | — | — | 50,9% |
+| 0,06 | 232 (1,8%): car 205, bus 14, truck 7, xe công trình 6 | 69,0% | 3,2° | 50,8% |
+| 0,10 (mặc định) | 133 (1,1%): car 115, bus 12, xe công trình 4, truck 2 | 65,4% | 3,9° | 50,8% |
+
+- Độ cao đáy gần như không đổi.
+- Không kiểm được roll có đúng hay không, vì box GT của nuScenes chỉ có yaw.
+- Chọn ngưỡng 10 cm vì vỉa hè thật thường cao 10–20 cm. Bậc 6–10 cm dễ là độ nghiêng ngang của mặt đường hoặc
+  nhiễu hơn là vỉa hè.
+- Nên kiểm thêm bằng mắt trên vài cảnh có xe đỗ lên vỉa hè.
+
