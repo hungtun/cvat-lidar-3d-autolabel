@@ -388,6 +388,34 @@ class NuScenesPipelineTests(unittest.TestCase):
             diff_deg = abs(math.degrees(wrap_angle(pred_yaw - true_yaw_g)))
             self.assertLess(diff_deg, 5.0)
 
+    def test_bus_track_takes_the_length_the_camera_checked(self) -> None:
+        # A parked shuttle bus: three frames the camera could check (7.4 m), three where its 2D box is cut by the
+        # image edge and the fitter kept the prior floor (9.8 m). The camera-checked length wins when asked.
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
+
+        def frames() -> list:
+            out = []
+            for fidx in range(6):
+                cal = _make_synthetic_calib()
+                cal.T_lidar_to_global = np.eye(4, dtype=np.float64)
+                cal.timestamp = (fidx + 1) * 500_000
+                checked = fidx < 3
+                cand = FrameCandidate3D(
+                    cls_type="bus",
+                    box7=np.array([0.0, 16.0, -0.3, 7.42 if checked else 9.82, 2.56, 3.0, 0.0]),
+                    score2d=0.85, fused_conf=0.8, reproj_iou=0.7, num_pts=200, valid_kpts=0,
+                    yaw_source="l_shape", flag_color="GREEN", branch_attr="A_vehicle_lshape", camera="CAM_FRONT",
+                    camera_size_checked=checked,
+                )
+                out.append((fidx, cal, [cand]))
+            return out
+
+        off = NuScenesGlobalTracker(NuScenesPipelineConfig()).refine_sequence(frames())
+        on = NuScenesGlobalTracker(NuScenesPipelineConfig(camera_size_classes=["bus"])).refine_sequence(frames())
+        self.assertGreater(off[0][0].cuboid_points[6], 9.5)
+        for f in range(6):
+            self.assertAlmostEqual(on[f][0].cuboid_points[6], 7.42, delta=0.05)
+
     def _walker_frames(self, yaw_seen: float) -> list:
         """A pedestrian walking along +x at 1.4 m/s for 5 frames, its box heading always ``yaw_seen``."""
         from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D
@@ -708,6 +736,23 @@ class NuScenesPipelineTests(unittest.TestCase):
         self.assertEqual(len(veh_cands), 1)
         self.assertEqual(veh_cands[0].cls_type, "truck")
         self.assertGreaterEqual(float(veh_cands[0].box7[3]), 8.5)
+
+    def test_camera_shortens_a_shuttle_bus_below_the_prior_floor(self) -> None:
+        # A 7.4 m shuttle bus crossing in front: the LiDAR and the whole 2D box both say 7.4 m, the 10.9 m bus
+        # prior floors it at 9.8 m unless the camera may decide.
+        calib = _make_synthetic_calib()
+        cam = calib.cameras["CAM_FRONT"]
+        bus_pts = _sample_box_points(0.0, 14.0, -0.3, 7.4, 2.6, 3.0, n=600)
+        points = np.vstack([_sample_ground_plane(1200), bus_pts])
+        lengths = {}
+        for name, classes in (("prior", []), ("camera", ["bus"])):
+            dets = {"CAM_FRONT": [Det2D(cls_type="bus", box2d=_project_box2d(bus_pts[:, :3], cam), confidence=0.9, branch="seg")]}
+            pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig(camera_size_classes=classes))
+            buses = [c for c in pipe.extract_frame_candidates(points, calib, dets) if c.cls_type == "bus"]
+            self.assertEqual(len(buses), 1)
+            lengths[name] = float(buses[0].box7[3])
+        self.assertGreater(lengths["prior"], 9.5)
+        self.assertLess(lengths["camera"], 8.2)
 
     def test_lidar_first_dense_truck_covers_full_cab_and_detaches_pedestrian(self) -> None:
         from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker

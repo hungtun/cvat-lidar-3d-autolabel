@@ -178,6 +178,13 @@ class NuScenesPipelineConfig:
     overhead_ratio: float = 0.0
     overhead_gap_m: float = 0.6
     overhead_max_pts: int = 30
+    # Classes whose length the camera may shorten: when the LiDAR extent is shorter than the size-prior floor (90 % of
+    # the prior), the fitter also tries the measured length (no shorter than the class's lower size bound) and keeps
+    # it if the box then reprojects onto the untruncated 2D boxes at least camera_size_margin better. A 7.4 m shuttle
+    # bus was drawn 9.8 m long (0.9 x the 10.9 m bus prior). The tracker then locks the track to the shortened length
+    # when the camera shortened most of the frames it could check. Empty turns this off.
+    camera_size_classes: List[str] = field(default_factory=list)
+    camera_size_margin: float = 0.0
     track_match_dist_m: float = 3.0
     track_ema_alpha: float = 0.55
     barrier_split_len_m: float = 2.65
@@ -265,6 +272,7 @@ class NuScenesPipelineConfig:
             "overhead_ratio",
             "overhead_gap_m",
             "overhead_max_pts",
+            "camera_size_margin",
             "track_match_dist_m",
             "track_ema_alpha",
             "barrier_split_len_m",
@@ -283,6 +291,8 @@ class NuScenesPipelineConfig:
             "min_vehicle_pts",
             "sweep_min_key_pts",
         )
+        if isinstance(data.get("camera_size_classes"), list):
+            cfg.camera_size_classes = [str(c) for c in data["camera_size_classes"]]
         if data.get("cross_heading_rule") in ("bumper", "face_sensor"):
             cfg.cross_heading_rule = str(data["cross_heading_rule"])
         if data.get("vru_heading_mode") in ("full", "simplified"):
@@ -1569,12 +1579,21 @@ class NuScenesFrustumPipeline:
         cam_trunc = [self._is_det_truncated(det_obj, cam_obj) for _cn, det_obj, cam_obj in valid_cams]
         all_trunc = bool(valid_cams) and all(cam_trunc)
         cam_weights = np.array([0.15 if t else 1.0 for t in cam_trunc], dtype=np.float64)
+        # Untruncated 2D boxes show the object's whole extent; they may shorten a prior-floored length.
+        size_cams = (
+            [(det_o, cam_o) for (_cn, det_o, cam_o), t in zip(valid_cams, cam_trunc) if not t]
+            if cls_type in self.config.camera_size_classes
+            else []
+        )
 
         best_score = -1e9
         best_box: Optional[np.ndarray] = None
         best_iou = 0.0
 
         sparse = len(pts_xyz) < 12
+        # Read by extract_frame_candidates: the tracker trusts a camera-shortened length only among frames whose
+        # length the camera could check (a bus leaving the image edge cannot say it is long).
+        self._fit_size_checked = bool(size_cams) and not sparse
         heavy_cls = cls_type in ("truck", "bus", "trailer", "construction_vehicle")
         dense_large = heavy_cls and len(pts_xyz) >= 40
         dense_lf = lidar_first and len(pts_xyz) >= int(self.config.lidar_first_dense_pts)
@@ -1630,6 +1649,18 @@ class NuScenesFrustumPipeline:
             else:
                 cand_l = float(np.clip(max(obs_l, prior_l * 0.90), prior_l * lo_s, prior_l * hi_s))
                 cand_w = float(np.clip(max(obs_w, prior_w * 0.90), prior_w * lo_s, prior_w * hi_s))
+
+            if size_cams and not sparse and obs_l < cand_l - 0.5:
+                alt_l = float(max(obs_l, prior_l * lo_s))
+
+                def _cam_iou(length: float) -> float:
+                    cx_l = mn_x + 0.5 * length if abs(mn_x) < abs(mx_x) else mx_x - 0.5 * length
+                    c_l = np.array([cx_l, 0.5 * (mn_y + mx_y)], dtype=np.float64) @ R
+                    t = np.array([c_l[0], c_l[1], center_z, length, cand_w, final_h, yaw_cand], dtype=np.float64)
+                    return float(np.mean([compute_box_reprojection_iou(t, cam_o, det_o.box2d) for det_o, cam_o in size_cams]))
+
+                if _cam_iou(alt_l) >= _cam_iou(cand_l) + float(self.config.camera_size_margin):
+                    cand_l = alt_l
 
             # Sensor origin is at (0,0), so anchor the face closer to origin
             near_x = mn_x + 0.5 * cand_l if abs(mn_x) < abs(mx_x) else mx_x - 0.5 * cand_l
@@ -2093,10 +2124,11 @@ class NuScenesFrustumPipeline:
         coupled_clusters = self._couple_riders_to_bikes(merged_clusters, non_ground_pts, calib)
 
         # Step 6: Per-class 3D fitting + 2D-3D consistency gate
-        fitted_items: List[Tuple[str, np.ndarray, float, str, float, int, int, str, bool]] = []
+        fitted_items: List[Tuple[str, np.ndarray, float, str, float, int, int, str, bool, bool]] = []
         covered_for_mono: List[Tuple[str, np.ndarray]] = []
         for cl in coupled_clusters:
             pts_c = non_ground_pts[cl.point_indices]
+            self._fit_size_checked = False
             fit_out = self._fit_oriented_box(
                 cl.cls_type,
                 pts_c[:, :3],
@@ -2111,6 +2143,7 @@ class NuScenesFrustumPipeline:
             if fit_out is None:
                 continue
             box7, best_iou, valid_kpts, yaw_source = fit_out
+            size_checked = bool(self._fit_size_checked)
             # Single-scan points from here on (gates, LQS, tracker).
             if is_key is not None:
                 n_pts = int(np.count_nonzero(is_key[cl.point_indices]))
@@ -2191,7 +2224,7 @@ class NuScenesFrustumPipeline:
                 covered_for_mono.append(("trailer", trailer7))
                 fitted_items.append(
                     ("trailer", trailer7, float(cl.trailer_conf), cl.primary_cam, float(best_iou), n_trailer,
-                     0, yaw_source, False)
+                     0, yaw_source, False, False)
                 )
 
             covered_for_mono.append((cl.cls_type, box7))
@@ -2206,6 +2239,7 @@ class NuScenesFrustumPipeline:
                     valid_kpts,
                     yaw_source,
                     False,
+                    size_checked,
                 )
             )
 
@@ -2223,11 +2257,11 @@ class NuScenesFrustumPipeline:
                 continue
             if cls_type == "trailer" and int(self.config.trailer_min_pts) > 0:
                 continue      # no LiDAR points at all
-            fitted_items.append((cls_type, box7, score2d, cam_name, iou, 0, valid_kpts, y_src, True))
+            fitted_items.append((cls_type, box7, score2d, cam_name, iou, 0, valid_kpts, y_src, True, False))
 
         # Score & apply strict non-overlap NMS
         cands: List[FrameCandidate3D] = []
-        for cls_type, box7, score2d, cam_name, best_iou, n_pts, valid_kpts, y_src, is_mono in fitted_items:
+        for cls_type, box7, score2d, cam_name, best_iou, n_pts, valid_kpts, y_src, is_mono, size_checked in fitted_items:
             lqs_cls = "Car" if cls_type in VEHICLE_CLASSES + ("barrier",) else "Pedestrian"
             lqs_res = self._lqs_scorer.evaluate(
                 cls_type=lqs_cls,
@@ -2252,6 +2286,7 @@ class NuScenesFrustumPipeline:
                     branch_attr=branch_attr,
                     camera=cam_name,
                     is_monocular=is_mono,
+                    camera_size_checked=size_checked,
                 )
             )
 

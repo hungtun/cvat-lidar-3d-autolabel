@@ -141,6 +141,8 @@
   "trailer_min_pts": 60,
   "overhead_ratio": 0.5,
   "overhead_max_pts": 30,
+  "camera_size_classes": ["bus"],
+  "camera_size_margin": 0.02,
   "gap_fill_max_frames": 2,
   "single_frame_min_conf": 0.34,
   "max_vehicle_yaw_rate_deg": 25.0,

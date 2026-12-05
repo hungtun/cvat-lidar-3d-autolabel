@@ -390,3 +390,40 @@ làm mất 34 xe đúng trên mini_val, nên đã đổi sang đếm theo *từn
 | mini_val | sau | 0,887 | 0,632 | 0,738 | 0,439 | 0,258 | 0,467 | 1179 / 1264 / 1921 | 0,517 |
 
 Luật này bỏ 108 box xe trên mini_train mà không mất xe đúng nào, và bỏ 61 box trên mini_val, chỉ mất 5 xe đúng.
+
+## 10. Bus ngắn: để camera quyết định độ dài (2026-12-05)
+
+Trên task 69 (scene-0553), cả 3 track bus đều dài đúng 9,82 m, trong khi bus shuttle trong GT chỉ dài 7,41 m.
+9,82 m = 0,9 × 10,91 m, tức 90% kích thước mẫu (prior) của lớp bus. `_fit_oriented_box` lấy
+`cand_l = max(độ dài LiDAR đo được, 0,9 × prior)` để tránh box quá ngắn khi LiDAR chỉ thấy một phần xe. Bus thường
+trong nuScenes dài 9,5–14 m nên mức sàn này hợp lý, nhưng xe shuttle ngắn hơn mức sàn nên luôn bị kéo dài thêm.
+
+**Cách sửa** (mặc định tắt; config đã tune bật cho `bus`):
+
+- `camera_size_classes`: với các lớp có trong danh sách, khi độ dài LiDAR ngắn hơn mức sàn quá 0,5 m, bộ fit thử
+  thêm một box có độ dài đo được (không ngắn hơn cận dưới của lớp: 0,68 × prior). Box ngắn được giữ nếu nó chiếu
+  khớp với các box 2D **không bị cắt ở mép ảnh** hơn box dài ít nhất `camera_size_margin` (0,02) IoU.
+- Margin 0 (chọn box ngắn cả khi IoU hai box bằng nhau) làm một bus 10,9 m ở scene-1100 thành 7,4 m: bus đó nhìn từ
+  đầu/đuôi xe nên độ dài gần như không làm đổi box 2D. Margin 0,02 giữ bus đó ở 9,82.
+- Tracker: mỗi ứng viên ghi `camera_size_checked`, tức camera có kiểm được độ dài ở frame đó hay không. Xe nặng vốn
+  khoá độ dài ở phân vị 75 của các frame. Nay, với lớp trong `camera_size_classes`, nếu các frame mà camera rút ngắn
+  chiếm ≥ 50% trọng số các frame camera kiểm được, độ dài khoá là trung vị của các frame đó. Frame bus đi ngang ego
+  (box 2D bị mép ảnh cắt) không tính là bằng chứng "xe dài".
+
+**Kết quả** (so với mục 9):
+
+| Tập | F1 | mAP | mASE | NDS | bus đúng / box / GT | bus AP | bus ASE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train trước | 0,592 | 0,255 | 0,338 | 0,357 | 91 / 140 / 193 | 0,244 | 0,349 |
+| mini_train sau | 0,593 | 0,256 | 0,336 | 0,358 | 94 / 144 / 193 | 0,259 | 0,328 |
+| mini_val trước | 0,738 | 0,439 | 0,314 | 0,467 | 24 / 24 / 33 | 0,598 | 0,229 |
+| mini_val sau | 0,738 | 0,439 | 0,314 | 0,466 | 24 / 24 / 33 | 0,598 | 0,229 |
+
+- Bus shuttle scene-0553: 9,82 → 7,42 m (GT 7,41).
+- Bus 9,6 m cạnh nó: 9,82 → 8,31 m. Box 2D của bus này bị chiếc shuttle phía trước che một phần, nên camera thấy
+  nó ngắn hơn thực tế.
+- Val: AP và kích thước không đổi; ATE của bus tăng 0,445 → 0,489.
+- Bản thử bật cho cả truck (margin 0) làm ASE truck trên mini_train tăng 0,264 → 0,276, nên chỉ bật cho bus.
+
+Các bus khác có độ dài 11,62 / 12,66 m do LiDAR đo dài hơn mức sàn. Sai số của chúng (8,8 m → 11,62; 13,8 m →
+11,62) đến từ chỗ khác và chưa sửa ở đây.

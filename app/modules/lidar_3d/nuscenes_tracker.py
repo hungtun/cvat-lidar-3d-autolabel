@@ -70,6 +70,7 @@ class FrameCandidate3D:
     branch_attr: str
     camera: str
     is_monocular: bool = False
+    camera_size_checked: bool = False  # an untruncated 2D box could shorten the length (camera_size_classes)
 
 
 # A trailer's nose rides over the tractor's fifth wheel, so the two boxes of a hitched pair overlap by up to this much.
@@ -755,6 +756,17 @@ class NuScenesGlobalTracker:
                 for o in obs
             ]
             lock_l = _weighted_quantile(lwh_arr[:, 0], size_weights, q=0.75)
+            cam_classes = getattr(self.config, "camera_size_classes", None) or ()
+            priors = getattr(self.config, "class_priors", None) or {}
+            if consensus_cls in cam_classes and consensus_cls in priors:
+                # The fitter floors a length at 0.9 x prior unless the camera chose a shorter one: when it did so
+                # on most of the frames it could check, the object is short (a shuttle bus), not partly seen.
+                floor_l = 0.9 * float(priors[consensus_cls][0]) - 0.3
+                checked = [k for k, o in enumerate(obs) if o.cand.camera_size_checked]
+                short = [k for k in checked if lwh_arr[k, 0] < floor_l]
+                w_checked = sum(size_weights[k] for k in checked)
+                if short and w_checked > 0 and sum(size_weights[k] for k in short) >= 0.5 * w_checked:
+                    lock_l = _weighted_median(lwh_arr[short, 0], [size_weights[k] for k in short])
             lock_w = _weighted_quantile(lwh_arr[:, 1], size_weights, q=0.50)
             lock_h = _weighted_quantile(lwh_arr[:, 2], size_weights, q=0.60)
         else:
