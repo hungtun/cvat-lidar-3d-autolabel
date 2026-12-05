@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from app.modules.lidar_3d.nuscenes_tracker import _axis_yaw, _weighted_quantile
+from app.modules.lidar_3d.track_math import axis_yaw, rts_weighted, weighted_quantile
 from app.modules.lidar_3d.qc_rules import QCConfig, QCCuboid, check_track_flips, check_track_sizes
 from app.modules.lidar_3d.tools.base import (
     Proposal,
@@ -145,13 +145,13 @@ def lock_size(
                 ws.append(max(f.snap.quality, 0.05))
                 used.add(f.box.frame)
         q = cfg.height_quantile if d == 2 else cfg.size_quantile
-        value = _weighted_quantile(vals, ws, q) if len(vals) >= cfg.min_size_frames else float(own[d])
+        value = weighted_quantile(vals, ws, q) if len(vals) >= cfg.min_size_frames else float(own[d])
         size.append(float(np.clip(value, ranges[d, 0], ranges[d, 1])))
     return (size[0], size[1], size[2]), len(used)
 
 
 def _weighted_median_xy(xy: np.ndarray, w: np.ndarray) -> np.ndarray:
-    return np.array([_weighted_quantile(xy[:, 0], w, 0.5), _weighted_quantile(xy[:, 1], w, 0.5)])
+    return np.array([weighted_quantile(xy[:, 0], w, 0.5), weighted_quantile(xy[:, 1], w, 0.5)])
 
 
 def is_static(times: np.ndarray, xy: np.ndarray, spread_m: float) -> bool:
@@ -168,49 +168,8 @@ def _running_median(values: np.ndarray, weights: np.ndarray, half: int) -> np.nd
     out = values.copy()
     for i in range(len(values)):
         lo, hi = max(0, i - half), min(len(values), i + half + 1)
-        out[i] = _weighted_quantile(values[lo:hi], weights[lo:hi], 0.5)
+        out[i] = weighted_quantile(values[lo:hi], weights[lo:hi], 0.5)
     return out
-
-
-def rts_weighted(
-    times: np.ndarray, xy: np.ndarray, std: np.ndarray, accel_std: float,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Constant-velocity Kalman filter and RTS smoother over 2D positions, each with its own noise ``std``.
-    Returns smoothed positions and velocities."""
-    n = len(times)
-    if n == 1:
-        return xy.astype(np.float64).copy(), np.zeros((1, 2))
-    H = np.hstack([np.eye(2), np.zeros((2, 2))])
-    x = np.array([xy[0, 0], xy[0, 1], 0.0, 0.0])
-    P = np.diag([std[0] ** 2, std[0] ** 2, 25.0, 25.0])
-    xf, Pf, xp, Pp, Fs = [x], [P], [x], [P], [np.eye(4)]
-    for k in range(1, n):
-        dt = max(float(times[k] - times[k - 1]), 1e-3)
-        F = np.eye(4)
-        F[0, 2] = F[1, 3] = dt
-        G = np.array([[0.5 * dt * dt, 0], [0, 0.5 * dt * dt], [dt, 0], [0, dt]])
-        Q = (accel_std ** 2) * G @ G.T
-        x_pred = F @ x
-        P_pred = F @ P @ F.T + Q
-        R = np.eye(2) * std[k] ** 2
-        S = H @ P_pred @ H.T + R
-        K = P_pred @ H.T @ np.linalg.inv(S)
-        x = x_pred + K @ (xy[k] - H @ x_pred)
-        P = (np.eye(4) - K @ H) @ P_pred
-        xf.append(x)
-        Pf.append(P)
-        xp.append(x_pred)
-        Pp.append(P_pred)
-        Fs.append(F)
-    xs = [None] * n
-    xs[-1] = xf[-1]
-    Ps = Pf[-1]
-    for k in range(n - 2, -1, -1):
-        C = Pf[k] @ Fs[k + 1].T @ np.linalg.inv(Pp[k + 1])
-        xs[k] = xf[k] + C @ (xs[k + 1] - xp[k + 1])
-        Ps = Pf[k] + C @ (Ps - Pp[k + 1]) @ C.T
-    out = np.array(xs)
-    return out[:, :2], out[:, 2:]
 
 
 def smooth_track(
@@ -255,7 +214,7 @@ def smooth_track(
     if static:
         centre = _weighted_median_xy(xy, w)
         xy_s = np.repeat(centre[None, :], len(frames), axis=0)
-        axis = _axis_yaw(yaw, w)
+        axis = axis_yaw(yaw, w)
         # The front most of the boxes have (the annotator's choice).
         votes = sum(math.cos(global_yaw(clouds[f.box.frame], float(f.box.box9[6])) - axis) for f in frames)
         yaw_s = np.full(len(frames), axis if votes >= 0 else wrap(axis + math.pi))
@@ -515,7 +474,7 @@ def plan_flips(
             else:
                 fixed[f] = yaw_g[f]
     else:
-        axis = _axis_yaw(list(yaw_g.values()), [1.0] * len(yaw_g))
+        axis = axis_yaw(list(yaw_g.values()), [1.0] * len(yaw_g))
         votes = sum(math.cos(y - axis) for y in yaw_g.values())
         ref = axis if votes >= 0 else wrap(axis + math.pi)
         for b in items:

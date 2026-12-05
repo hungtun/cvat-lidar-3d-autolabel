@@ -13,12 +13,13 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from app.modules.lidar_3d.nuscenes_profile import wrap_angle
+from app.modules.lidar_3d.track_math import weighted_median as _weighted_median
 from app.modules.lidar_3d.pose_frustum_runner import (
     CuboidPrediction3D,
     box7_to_cvat_cuboid16,
@@ -87,22 +88,6 @@ def _decode_box7(pred: CuboidPrediction3D) -> Optional[np.ndarray]:
         ],
         dtype=np.float64,
     )
-
-
-def _weighted_median(values: Sequence[float], weights: Sequence[float]) -> float:
-    arr_v = np.asarray(values, dtype=np.float64)
-    arr_w = np.asarray(weights, dtype=np.float64)
-    if len(arr_v) == 0:
-        return 0.0
-    if len(arr_v) == 1 or float(np.sum(arr_w)) <= 1e-9:
-        return float(np.median(arr_v))
-    order = np.argsort(arr_v)
-    v_s = arr_v[order]
-    w_s = np.maximum(1e-6, arr_w[order])
-    cum = np.cumsum(w_s)
-    idx = int(np.searchsorted(cum, 0.5 * float(cum[-1])))
-    idx = min(max(0, idx), len(v_s) - 1)
-    return float(v_s[idx])
 
 
 def _allowed_yaw_offsets(cls_low: str) -> Tuple[float, ...]:

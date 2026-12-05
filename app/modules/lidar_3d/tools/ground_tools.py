@@ -40,6 +40,7 @@ from app.modules.lidar_3d.tools.ground import (
     plane_from_point_normal,
 )
 from app.modules.lidar_3d.tools.pointcloud_cache import FrameCloud
+from app.modules.lidar_3d.track_math import weighted_median
 
 STATIC_SPREAD_M = 1.0   # a track whose centre stays within this is standing still
 SMOOTH_HALF_WINDOW = 2  # frames on each side for the sliding median of a moving track
@@ -151,14 +152,6 @@ class _FrameGround:
     weight: float = 0.0
 
 
-def _weighted_median(values: Sequence[float], weights: Sequence[float]) -> float:
-    order = np.argsort(values)
-    v = np.asarray(values, dtype=np.float64)[order]
-    w = np.asarray(weights, dtype=np.float64)[order]
-    cum = np.cumsum(w)
-    return float(v[int(np.searchsorted(cum, 0.5 * cum[-1]))])
-
-
 def fit_ground_track(
     boxes: Sequence[ToolBox],
     clouds: Dict[int, FrameCloud],
@@ -224,7 +217,7 @@ def fit_ground_track(
         if not window:
             out.append((it.box, it.res, ""))
             continue
-        z = _weighted_median([o.bottom_g[2] for o in window], [o.weight for o in window])
+        z = weighted_median([o.bottom_g[2] for o in window], [o.weight for o in window])
         n = np.sum([o.weight * o.normal_g for o in window], axis=0)
         n /= np.linalg.norm(n)
         cloud = clouds[f]
