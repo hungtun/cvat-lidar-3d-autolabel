@@ -321,3 +321,41 @@ Mask và reproj 0,5 đổi một ít độ đúng hướng (mAOE val +0,028) l�
 
 **Còn lại:** recall vẫn bị giới hạn bởi độ thưa LiDAR (mục 6); khoảng 20% xe vẫn lật, chủ yếu xe đỗ cắt ngang.
 Muốn tốt hơn cần một tín hiệu thật về đầu/đuôi xe (ví dụ phân loại ảnh đầu/đuôi trên crop camera).
+
+## 8. Đầu kéo và rơ-moóc (2026-12-05)
+
+Trên task 69 (scene-0553), xe đầu kéo đi sau xe ego bị vẽ thành **một box truck dài 11,4 m**. GT có hai object: đầu
+kéo 6,4 m và rơ-moóc 14 m, gối nhau ở khớp nối. Camera sau chỉ thấy một khung 2D cho cả xe (truck 0,92, trailer 0,95
+trùng khung). Trong LiDAR, đầu kéo và rơ-moóc là một cụm liền, nên pipeline chỉ ra một box.
+
+Lớp trailer cũng gần như luôn sai: trên mini_train có 54 box trailer nhưng chỉ 1 box trúng rơ-moóc thật (39 box nằm
+trên dải barrier). Các box này ra từ nhánh frustum với 16–40 điểm, bị prior 14 m kéo dài thành 12,6 m. Rơ-moóc thật có
+khoảng 330 điểm.
+
+**Sửa** (tham số mới, mặc định tắt; config đã tune bật):
+
+- `articulated_min_len_m` = 8: cụm truck dài từ 8 m, có thêm phát hiện 2D lớp trailer trên cùng cụm, được tách thành
+  box truck (dài theo prior truck, đặt ở đầu xe theo hướng đã chọn) và box trailer (dài theo prior trailer, mũi gối
+  `articulated_hitch_m` = 1,9 m lên đầu kéo, cùng mặt đất). Không tách chỉ dựa trên độ dài, vì 19% truck thật dài
+  hơn 8 m (tới 10,2 m).
+- `hitched_pair()` (`nuscenes_tracker.py`): cặp truck–trailer cùng trục (lệch ≤ 20°), lệch ngang ≤ 0,6 m, hai đầu
+  gối nhau ≤ 3 m là hai object. NMS từng frame, bước gộp track trùng của tracker và `resolve_overlaps` không xoá
+  một trong hai.
+- `trailer_min_pts` = 60: bỏ box trailer có dưới 60 điểm LiDAR, kể cả box monocular (0 điểm).
+
+**Kết quả:**
+
+| Tập | Cấu hình | P | R | F1 | mAP | mATE | NDS | truck đúng / box / GT | trailer đúng / box / GT |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train | trước | 0,741 | 0,470 | 0,575 | 0,183 | 0,502 | 0,248 | 131 / 378 / 358 | 0 / 54 / 51 |
+| mini_train | sau | 0,756 | 0,480 | 0,587 | 0,254 | 0,434 | 0,353 | 174 / 373 / 358 | 41 / 58 / 51 |
+| mini_val | trước | 0,867 | 0,633 | 0,732 | 0,440 | 0,258 | 0,467 | 69 / 70 / 95 | 0 / 3 / 0 |
+| mini_val | sau | 0,868 | 0,633 | 0,733 | 0,440 | 0,258 | 0,467 | 69 / 70 / 95 | 0 / 0 / 0 |
+
+**Lưu ý khi đọc bảng:**
+
+- Bộ mini chỉ có **một** xe đầu kéo kéo rơ-moóc (scene-0553). mAP và NDS của mini_train tăng mạnh chủ yếu vì lớp
+  trailer đi từ AP 0 lên 0,65, và mAP lấy trung bình theo lớp. Đây là một ví dụ, chưa phải bằng chứng thống kê.
+- mini_val không có rơ-moóc. Ở đó chỉ kiểm được rằng việc tách không làm hỏng gì, và ngưỡng điểm xoá cả 3 box
+  trailer ma.
+- Nếu hướng xe bị lật, đầu kéo sẽ bị đặt nhầm sang đuôi.

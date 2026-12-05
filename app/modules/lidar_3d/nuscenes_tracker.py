@@ -72,6 +72,24 @@ class FrameCandidate3D:
     is_monocular: bool = False
 
 
+# A trailer's nose rides over the tractor's fifth wheel, so the two boxes of a hitched pair overlap by up to this much.
+HITCH_MAX_OVERLAP_M = 3.0
+
+
+def hitched_pair(cls_a: str, box_a: Sequence[float], cls_b: str, box_b: Sequence[float]) -> bool:
+    """A truck and a trailer coupled end to end (``box7``: cx, cy, cz, l, w, h, yaw): one axis within 20 deg,
+    side by side within 0.6 m, ends overlapping by at most HITCH_MAX_OVERLAP_M. Two objects, not a duplicate."""
+    if {cls_a, cls_b} != {"truck", "trailer"}:
+        return False
+    if math.degrees(_axis_angle_diff(float(box_a[6]), float(box_b[6]))) > 20.0:
+        return False
+    ux, uy = math.cos(float(box_a[6])), math.sin(float(box_a[6]))
+    dx, dy = float(box_b[0]) - float(box_a[0]), float(box_b[1]) - float(box_a[1])
+    if abs(dx * uy - dy * ux) > 0.6:
+        return False
+    return abs(dx * ux + dy * uy) >= 0.5 * (float(box_a[3]) + float(box_b[3])) - HITCH_MAX_OVERLAP_M
+
+
 def bev_oriented_overlap(b1: Sequence[float], b2: Sequence[float]) -> Tuple[float, float]:
     """Compute oriented BEV `(IoU, IoS)` where `IoS = inter_area / min(area1, area2)`."""
     dx = float(b1[0]) - float(b2[0])
@@ -152,6 +170,8 @@ def apply_strict_non_overlap_nms(
         for k in kept:
             k_cls = k.cls_type
             k_box = k.box7
+            if hitched_pair(c_cls, c_box, k_cls, k_box):
+                continue
             iou, ios = bev_oriented_overlap(c_box, k_box)
 
             if c_cls in RIGID_VEHICLE_CLASSES and k_cls in RIGID_VEHICLE_CLASSES:
@@ -964,6 +984,8 @@ class NuScenesGlobalTracker:
                 for sp in common:
                     b_tr = tr.refined_by_seqpos[sp][0]
                     b_kt = ktr.refined_by_seqpos[sp][0]
+                    if hitched_pair(tr.consensus_cls, b_tr, ktr.consensus_cls, b_kt):
+                        continue
                     _iou, ios = bev_oriented_overlap(b_tr, b_kt)
                     if ios >= 0.30 or float(np.linalg.norm(b_tr[:2] - b_kt[:2])) <= dist_thr:
                         ov_count += 1

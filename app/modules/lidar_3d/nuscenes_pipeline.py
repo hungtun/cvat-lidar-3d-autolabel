@@ -163,6 +163,13 @@ class NuScenesPipelineConfig:
     # "face_sensor" points the front at the LiDAR. On mini_train / mini_val the bumper rule left 43 % / 42 % of
     # these cars the right way round, facing the sensor 60 % / 71 % (parked cars mostly face the road).
     cross_heading_rule: str = "bumper"
+    # Articulated trucks: a truck cluster this long (m) or longer that also matched a 2D trailer detection is a
+    # tractor pulling a trailer, so it becomes a truck box (the truck prior's length, at the front) and a trailer box
+    # hitched behind it (the trailer prior's length, its nose articulated_hitch_m over the tractor). 0 turns this off.
+    articulated_min_len_m: float = 0.0
+    articulated_hitch_m: float = 1.9
+    # Trailer boxes fitted from fewer LiDAR points than this are dropped: a few points stretched to the 14 m prior.
+    trailer_min_pts: int = 0
     track_match_dist_m: float = 3.0
     track_ema_alpha: float = 0.55
     barrier_split_len_m: float = 2.65
@@ -244,6 +251,9 @@ class NuScenesPipelineConfig:
             "ped_velocity_yaw_min_speed",
             "ped_velocity_yaw_max_dev_deg",
             "lane_same_dir_margin_m",
+            "articulated_min_len_m",
+            "articulated_hitch_m",
+            "trailer_min_pts",
             "track_match_dist_m",
             "track_ema_alpha",
             "barrier_split_len_m",
@@ -519,6 +529,8 @@ class _CandidateCluster:
     comp_id: int = -1
     fov_partial: bool = False
     lidar_first: bool = False
+    # Best confidence of a 2D trailer detection on this cluster (any branch); 0 when none.
+    trailer_conf: float = 0.0
 
 
 @dataclass
@@ -1073,6 +1085,7 @@ class NuScenesFrustumPipeline:
                     comp_id=int(cid),
                     fov_partial=fov_partial,
                     lidar_first=True,
+                    trailer_conf=max((float(m[2].confidence) for m in matches if m[2].cls_type == "trailer"), default=0.0),
                 )
             )
             claimed_lidar_mask[clean_idx] = True
@@ -1686,6 +1699,31 @@ class NuScenesFrustumPipeline:
         box7[6] = float(res.yaw)
         return f"vru_{res.source}"
 
+    def _split_articulated(
+        self, box7: np.ndarray, pts_xyz: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, int, int]:
+        """Split one box over a tractor and its trailer (heading already decided) into a truck box at the front and
+        a trailer box hitched behind it. Returns (truck box7, trailer box7, truck points, trailer points)."""
+        yaw = float(box7[6])
+        u = np.array([math.cos(yaw), math.sin(yaw)], dtype=np.float64)
+        length = float(box7[3])
+        front = np.asarray(box7[:2], dtype=np.float64) + 0.5 * length * u
+        bottom = float(box7[2]) - 0.5 * float(box7[5])
+        hitch = float(self.config.articulated_hitch_m)
+        truck_l = min(float(self.config.class_priors["truck"][0]), length - 1.0)
+        tl, tw, th = (float(v) for v in self.config.class_priors["trailer"])
+        trailer_l = max(tl, length - truck_l + hitch)
+        truck = np.array(box7, dtype=np.float64)
+        truck[:2] = front - 0.5 * truck_l * u
+        truck[3] = truck_l
+        trailer_front = front - (truck_l - hitch) * u
+        c_tr = trailer_front - 0.5 * trailer_l * u
+        trailer = np.array([c_tr[0], c_tr[1], bottom + 0.5 * th, trailer_l, tw, th, yaw], dtype=np.float64)
+        along = (np.asarray(pts_xyz[:, :2], dtype=np.float64) - front) @ u   # 0 at the front, negative behind
+        n_truck = int(np.count_nonzero(along >= -truck_l))
+        n_trailer = int(np.count_nonzero(along < -(truck_l - hitch)))
+        return truck, trailer, n_truck, n_trailer
+
     def _disambiguate_heading_ego_frame(
         self,
         yaw: float,
@@ -2083,6 +2121,8 @@ class NuScenesFrustumPipeline:
 
             if cl.cls_type in VEHICLE_CLASSES and int(self.config.min_vehicle_pts) > 0 and n_pts < int(self.config.min_vehicle_pts):
                 continue
+            if cl.cls_type == "trailer" and n_pts < int(self.config.trailer_min_pts):
+                continue
 
             if cl.cls_type in ("car", "truck", "bus") and n_pts < 10:
                 obs_span = np.ptp(pts_c[:, :2], axis=0)
@@ -2094,6 +2134,20 @@ class NuScenesFrustumPipeline:
             ):
                 box7[6] = self._disambiguate_heading_ego_frame(
                     float(box7[6]), box7[:2], pts_c[:, :3], calib
+                )
+
+            if (
+                cl.cls_type == "truck"
+                and cl.trailer_conf > 0.0
+                and float(self.config.articulated_min_len_m) > 0.0
+                and float(box7[3]) >= float(self.config.articulated_min_len_m)
+            ):
+                key_pts = pts_c[is_key[cl.point_indices], :3] if is_key is not None else pts_c[:, :3]
+                box7, trailer7, n_pts, n_trailer = self._split_articulated(box7, key_pts)
+                covered_for_mono.append(("trailer", trailer7))
+                fitted_items.append(
+                    ("trailer", trailer7, float(cl.trailer_conf), cl.primary_cam, float(best_iou), n_trailer,
+                     0, yaw_source, False)
                 )
 
             covered_for_mono.append((cl.cls_type, box7))
@@ -2123,6 +2177,8 @@ class NuScenesFrustumPipeline:
         for cls_type, box7, score2d, cam_name, iou, valid_kpts, y_src in mono_items:
             if cls_type in VEHICLE_CLASSES and int(self.config.min_vehicle_pts) > 0:
                 continue
+            if cls_type == "trailer" and int(self.config.trailer_min_pts) > 0:
+                continue      # no LiDAR points at all
             fitted_items.append((cls_type, box7, score2d, cam_name, iou, 0, valid_kpts, y_src, True))
 
         # Score & apply strict non-overlap NMS

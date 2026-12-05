@@ -209,6 +209,45 @@ class NuScenesPipelineTests(unittest.TestCase):
                 out = pipe._disambiguate_heading_ego_frame(yaw, np.array([x, y]), pts, cal)
                 self.assertLess(math.cos(out) * x, 0.0)   # the front points back towards x = 0
 
+    def test_articulated_truck_splits_into_tractor_and_trailer(self) -> None:
+        cfg = NuScenesPipelineConfig(articulated_min_len_m=8.0)
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg)
+        # One 11.3 m box over a tractor and the front of its trailer, heading +y: the front end is y = -4.65.
+        box7 = np.array([-3.25, -10.3, -0.23, 11.3, 2.28, 3.72, math.pi / 2.0])
+        pts = _sample_box_points(-3.25, -10.3, -0.23, 2.28, 11.3, 3.72, n=200)[:, :3]
+        truck, trailer, n_truck, n_trailer = pipe._split_articulated(box7, pts)
+        truck_l, trailer_l = cfg.class_priors["truck"][0], cfg.class_priors["trailer"][0]
+        self.assertAlmostEqual(truck[3], truck_l)
+        self.assertAlmostEqual(truck[1] + 0.5 * truck_l, -4.65, places=6)          # same front
+        self.assertAlmostEqual(trailer[3], trailer_l)
+        # The trailer's nose sits 1.9 m over the tractor's rear.
+        self.assertAlmostEqual(trailer[1] + 0.5 * trailer_l, -4.65 - truck_l + 1.9, places=6)
+        self.assertAlmostEqual(trailer[2] - 0.5 * trailer[5], box7[2] - 0.5 * box7[5], places=6)   # same ground
+        self.assertGreater(n_truck, 0)
+        self.assertGreater(n_trailer, 0)
+
+    def test_hitched_truck_and_trailer_survive_overlap_removal(self) -> None:
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, apply_strict_non_overlap_nms, hitched_pair
+        from app.modules.lidar_3d.sequence_postprocess import boxes_conflict
+
+        truck = np.array([-3.4, -7.9, -0.2, 6.42, 2.3, 3.7, math.pi / 2.0])
+        trailer = np.array([-3.3, -16.2, -0.1, 14.0, 2.33, 3.9, math.pi / 2.0 + 0.03])
+        self.assertTrue(hitched_pair("truck", truck, "trailer", trailer))
+        self.assertFalse(boxes_conflict("truck", truck, "trailer", trailer))
+        self.assertFalse(hitched_pair("truck", truck, "truck", trailer))           # two trucks: still a clash
+        beside = trailer.copy(); beside[0] += 1.5
+        self.assertFalse(hitched_pair("truck", truck, "trailer", beside))          # side by side, not hitched
+        inside = trailer.copy(); inside[1] = -9.0
+        self.assertFalse(hitched_pair("truck", truck, "trailer", inside))          # one on top of the other
+
+        def cand(cls, box, conf):
+            return FrameCandidate3D(cls_type=cls, box7=box, score2d=conf, fused_conf=conf, reproj_iou=0.6,
+                                    num_pts=300, valid_kpts=0, yaw_source="l_shape", flag_color="GREEN",
+                                    branch_attr="A_vehicle_lshape", camera="CAM_BACK")
+        kept, _ = apply_strict_non_overlap_nms([cand("truck", truck, 0.8), cand("trailer", trailer, 0.7)],
+                                               config=NuScenesPipelineConfig())
+        self.assertEqual(sorted(c.cls_type for c in kept), ["trailer", "truck"])
+
     def test_cross_camera_merge_and_consistency_gate(self) -> None:
         pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
         calib = _make_synthetic_calib()
