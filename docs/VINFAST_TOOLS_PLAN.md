@@ -268,7 +268,47 @@ luận. Cả ba đã đạt.
 - **Xong khi:** số frame lỗi trên timeline khớp với kết quả `/api/qc/run` (phần size) trên cùng job, và sửa một box
   thì màu đổi trong dưới 1 giây.
 
-### Giai đoạn 3. Fit ground + Ground anchor
+### Giai đoạn 3. Fit ground + Ground anchor — làm xong 2026-12-05, chưa đạt mức 90%
+
+> **Đã làm** (số đo ở mục 6):
+>
+> **Sidecar:** `tools/ground.py` có đủ L1–L5. `tools/ground_tools.py` có hai tool:
+>
+> - **Fit ground**;
+> - **Fit ground on the track**: làm mượt z, pitch, roll theo thời gian.
+>
+> **Ghi chú trên mỗi kết quả:**
+>
+> - nguồn mặt đất;
+> - Δz;
+> - pitch / roll;
+> - tỉ lệ điểm của object nằm dưới đáy box.
+>
+> **Anchor lưu khác kế hoạch:**
+>
+> - Chỉ lưu id object, không lưu mặt phẳng: key `vf-ground-anchors:{job}` trong `localStorage`, gồm server id (client
+>   id khi object chưa lưu) và label.
+> - Trình duyệt gửi box của anchor ở các frame đang fit. Vì vậy sửa box anchor thì mặt đất đi theo.
+>
+> **Trong giao diện:**
+>
+> - Alt+B đặt hoặc bỏ anchor.
+> - Alt+F lần đầu vào chế độ Follow; bấm box để chọn follower.
+> - Alt+F lần nữa chạy Fit ground với nguồn ép về L3, chỉ dùng anchor đó.
+> - Esc thoát; thanh hướng dẫn nằm dưới thanh công cụ.
+>
+> Code ở `vf-tools/anchors/`, `host.tsx`, `menu.tsx`.
+>
+> **Pitch/roll** ghi vào `rx`, `ry`. Canvas 3D vẽ đúng box nghiêng (đã xem trên job 61).
+>
+> **Chưa làm:** nhánh vỉa hè (3b).
+>
+> **Chưa đạt:**
+>
+> - Mức ≥ 90% |Δz| < 10 cm so với GT chưa đạt (50,5%), vì chính GT và pose của nuScenes-mini lệch:
+>   - mặt đất mỗi frame nghiêng 0,2–0,8°;
+>   - đáy từng box GT lệch khoảng 10 cm so với mặt đất.
+> - So với kết quả fit từ chính box GT thì 96,3% trùng trong 10 cm.
 
 **Sidecar, `tools/ground.py`.** Hàm `fit_ground(box, frame, anchors, neighbours)` trả về box mới và báo cáo
 `{source, dz, pitch, roll, n_points, rms}`. Các bước thử lần lượt:
@@ -313,7 +353,39 @@ label vẫn chỉ xuất yaw, không đổi.
 - Một Ctrl+Z hoàn tác cả track.
 - Có test cho từng bước fallback bằng point cloud tổng hợp: mặt phẳng nghiêng, vùng trống, nhiễu.
 
-### Giai đoạn 4. Snap / Autofit cho một frame
+### Giai đoạn 4. Snap / Autofit cho một frame — làm xong 2026-12-05, chưa đạt mức 90%
+
+> **Đã làm:** `tools/snap.py`, `tools/snap_tools.py` (Snap this frame, Snap + measure size, Snap every box) và
+> `tools/heading.py` (Align heading to motion, Check heading). Khác hoặc thêm so với kế hoạch:
+>
+> **Hướng:** L-Shape cho kết quả thô, sau đó tìm lại trong ±2° với bước 0,1°. Lưới 2° cũ lệch 4–6°.
+>
+> **Đặt box:**
+>
+> - Box đặt theo mặt nhìn thấy: chỉ coi là thấy một mặt khi các điểm trong dải 0,3 m của mặt đó trải ra ít nhất 40%
+>   bề ngang của mặt.
+> - Cụm điểm dài hơn box thì lấy cửa sổ dày điểm nhất.
+>
+> **Kết quả đáng ngờ** (cụm điểm bị cắt, hoặc giữ heading cũ) thì box dịch tối đa 0,4 m.
+>
+> **Đo kích thước:**
+>
+> - Chỉ đo cạnh mà mặt của nó thấy được; danh sách cạnh đã đo nằm trong `measured`.
+> - Chiều cao chỉ tính phần điểm liền nhau từ dưới lên (`connected_top`), để tán cây phía trên xe không bị tính vào.
+>
+> **Snap every box:**
+>
+> - Box đã snap thì giữ điểm của nó.
+> - Box chưa snap vẫn giữ những điểm gần tâm của nó hơn, tính theo khoảng cách chuẩn hoá theo kích thước box.
+> - Nhờ vậy xe đỗ sát nhau không ăn mất điểm của nhau.
+>
+> **Chưa đạt:**
+>
+> - Mức ≥ 90% tâm < 0,3 m chưa đạt:
+>   - 68% khi giữ kích thước;
+>   - 54% khi kích thước cũng bị làm nhiễu ±20%.
+>   Một frame chỉ thấy một phần xe, nên đo kích thước sai khoảng 10%.
+> - Box không nuốt sang xe bên cạnh: số cặp box chồng nhau không tăng (59 → 53).
 
 **Sidecar, `tools/snap.py`:**
 
@@ -368,7 +440,52 @@ Toàn bộ chạy trong trình duyệt, trong `vf-tools/multi-frame/`. Đây là
 **Xong khi:** Grid · 30 của một track 40 frame vẽ xong trong dưới 2 giây khi đã có cache, và các tool Auto chạy được từ
 thanh công cụ.
 
-### Giai đoạn 6. Tool cho cả track
+### Giai đoạn 6. Tool cho cả track — làm xong 2026-12-05
+
+> **Đã làm:** `tools/track.py` có **Snap the sequence**, **Fix 180° flips**, **Align heading to motion (track)**,
+> **Analyze track**. **Sync size to all** chạy trong trình duyệt (`vf-tools/sync-size.ts`). Khác kế hoạch:
+>
+> **Khoá kích thước:**
+>
+> - Mỗi cạnh lấy weighted quantile 0,6 (trọng số là quality).
+> - Chỉ dùng các frame đo được cạnh đó và có cụm điểm nằm trong box của người gán nhãn.
+> - Cạnh không frame nào đo được thì giữ trung vị kích thước của các box.
+>
+> **Làm mượt** dùng một hàm mới, `rts_weighted`, thay cho `rts_smooth`. Đây là Kalman + RTS có độ tin riêng cho từng frame:
+>
+> - Frame snap được: sai số chuẩn 0,1–0,5 m, tuỳ quality.
+> - Frame không có điểm: dùng box của người gán nhãn với sai số chuẩn 0,6 m.
+> - Frame snap lệch quá 3σ khỏi đường đã làm mượt bị loại.
+> - Frame snap dịch quá xa, hoặc có cụm điểm nằm ngoài box của người gán nhãn, cũng không được dùng.
+>
+> **Track đứng yên** (quãng đi theo bình phương tối thiểu dưới 1 m):
+>
+> - Dùng trung vị có trọng số làm vị trí chung.
+> - Lấy yaw theo trục chung; chiều đầu xe theo số đông box của người gán nhãn.
+>
+> **Lặp** tối đa 3 vòng, dừng khi mọi frame đổi dưới 5 cm. Sau đó chạy Fit ground on the track.
+>
+> **Fix 180°:** khi ít nhất 80% track chạy ngược hướng mũi xe thì chỉ ghi “reversing?” và không sửa.
+>
+> **Analyze track** chỉ đọc, báo:
+>
+> - flip;
+> - kích thước ngoại lai;
+> - tốc độ nhảy (giới hạn gia tốc theo nhóm class, bước nhảy ít nhất 3 m/s);
+> - frame thiếu;
+> - box không có điểm.
+>
+> **Sync size to all:** giữ mặt quay về phía sensor theo từng trục, và giữ đáy box.
+>
+> **Chưa làm:** chưa tách các hàm của `nuscenes_tracker.py` thành hàm numpy dùng chung. `track.py` đang import
+> trực tiếp `_axis_yaw` và `_weighted_quantile`.
+>
+> **Đã kiểm tra trên job 61:**
+>
+> - Snap the sequence 16 frame: Apply là một bước Ctrl+Z, box nghiêng vẽ đúng.
+> - Lần đầu mất 22,7 giây vì tải 19 PCD từ CVAT; khi đã có cache mất 3,1 giây.
+>
+> **Chưa kiểm:** “chip Size về 0” chưa kiểm vì cần chip của giai đoạn 2.
 
 **Sidecar, `tools/track.py`.** Hàm `snap_sequence(track_boxes, ...)` trả về đề xuất cho từng frame và một dòng tóm
 tắt giống hộp thoại của VinFast (points in box, size, ground, seed, số vòng lặp). Thứ tự xử lý:
@@ -413,7 +530,63 @@ Pitch / roll / Note. Thời gian chạy:
 
 **Xong khi:** cả hai điều trên đạt, Apply là một bước Ctrl+Z, và các track đứng yên không bị kéo lệch.
 
-### Giai đoạn 7. Global map + CheckID
+### Giai đoạn 7. Global map + CheckID — phần chấm điểm xong 2026-12-05, phần UI đang làm
+
+> **Đã làm (chấm điểm, `tools/check_id.py`):**
+>
+> **Cặp ứng viên:** A kết thúc, B bắt đầu trong vòng 20 frame, cùng nhóm class.
+>
+> **Δ:** trung bình hai sai số, đo trong toạ độ global với giả định vận tốc không đổi:
+>
+> - dự đoán tiến từ cuối A tới đầu B;
+> - dự đoán lùi từ đầu B về cuối A.
+>
+> **Mức cho phép theo nhóm** (cộng thêm theo mỗi giây mất dấu):
+>
+> | Nhóm | Mức cho phép |
+> | --- | --- |
+> | Xe | 1,5 m + 1,0 m/s |
+> | Xe hai bánh | 1,0 + 0,8 |
+> | Người đi bộ | 0,5 + 0,5 |
+> | Khác | 0,5 + 0,3 |
+>
+> Nhờ mức cho phép theo nhóm, người đi bộ không còn chiếm đầu danh sách.
+>
+> **Điểm:** trung bình nhân có trọng số của năm phần:
+>
+> - vị trí 0,4;
+> - độ dài khoảng mất 0,15;
+> - kích thước 0,2;
+> - heading 0,15;
+> - vận tốc 0,1.
+>
+> **Vật che:** đoạn từ LiDAR tới vị trí dự đoán cắt box nào trên BEV thì box đó là vật che.
+>
+> **Ghép cặp:** tham lam, mỗi track chỉ ghép với một track; nối được từ 3 track trở lên thì thành chuỗi.
+>
+> **Endpoint:**
+>
+> - `POST /api/tools/check-id`: response `{pairs, chains, reviewed, summary}`, theo đúng định dạng
+>   `vf-tools/check-id/api.ts` đang đọc.
+> - `POST /api/tools/check-id/review`: quyết định `merged` / `rejected` / `dismissed` / `reopen`; quyết định khác
+>   trả 422.
+> - `GET /api/tools/check-id/{job_id}/reviewed`.
+>
+> **Lưu trữ:** file `workspaces/check_id/{job_id}.json`, khoá theo server id vì client id đổi mỗi lần tải trang. Cặp
+> đã duyệt không được đề xuất lại.
+>
+> **Thử trên job 61 (277 track):**
+>
+> - Kết quả: 76 cặp, 14 chuỗi.
+> - Thời gian: lần đầu 14 giây (tải PCD để lấy pose), khi đã có cache 3,1 giây.
+>
+> **Còn cho phần UI:**
+>
+> - Panel hiện lưu quyết định trong `localStorage` và chưa gọi `/check-id/review`; cần nối vào.
+> - Panel có timeout 60 giây. Với job dài hơn khoảng 40 frame, lần chạy đầu có thể quá giờ.
+> - CheckID chỉ cần pose nhưng vẫn tải cả PCD; nếu chậm thì nên có đường lấy riêng pose.
+>
+> **Chưa đo:** chưa đo trên output thật của tracker so với `instance_token`.
 
 **Global map:**
 
@@ -522,6 +695,107 @@ Một frame nuScenes chiếm khoảng 0,4 MB trong cache (35 nghìn điểm). Đ
 frame 13 có 172 và 72 điểm. Track 2582 (#99) ở frame 13–17 cách xe 33–49 m nên chỉ có 0–5 điểm mỗi frame; tới
 gần thì nhiều dần (frame 22: 94 điểm; cả track: 3413 điểm trên 25 frame).
 
-### Số đo các giai đoạn sau
+### Số đo các giai đoạn 3, 4, 6, 7 (2026-12-05)
 
-(Điền khi làm: bảng số đo của các giai đoạn 3, 4, 6, 7.)
+Đo bằng `scripts/eval_tools.py` trên nuScenes-mini. Cách đo:
+
+- Box GT bị làm nhiễu như một người gán nhãn hoặc pipeline auto label sẽ làm sai, rồi chạy tool.
+- So kết quả với GT.
+
+**Lưu ý chung:** GT của nuScenes-mini cũng có sai số.
+
+- Mặt đất mỗi frame nghiêng 0,2–0,8° theo pose.
+- Đáy từng box GT lệch khoảng 10 cm so với mặt đất.
+
+Vì vậy mức “< 10 cm so với GT” bị chặn trên bởi chính sai số này.
+
+**Fit ground** (`ground --scenes all`): 4433 box, mỗi box bị dịch z ±0,3–1,5 m, 22,7 ms mỗi box.
+
+| Nguồn | Tỉ lệ box | |Δz đáy| < 10 cm so với GT | Trung vị |
+| --- | --- | --- | --- |
+| L1 vành quanh box | 39,3% | 73,0% | 5,8 cm |
+| L2 gộp frame lân cận | 28,1% | 54,3% | 9,1 cm |
+| L4 mặt phẳng quanh LiDAR | 22,5% | 19,8% | 30,9 cm |
+| L5 lưới của cả map | 7,7% | 27,1% | 20,8 cm |
+| không tìm được | 2,4% | 0% | 89,5 cm |
+| **Tất cả** | 100% | **50,5%** (p90 56 cm) | 9,8 cm |
+
+So với kết quả Fit ground chạy từ chính box GT, 96,3% box ra cùng kết quả trong 10 cm. Như vậy tool hồi phục được gần
+hết độ lệch z, phần còn lại là chênh giữa mặt đất đo được và đáy box GT.
+
+**Snap** (`snap --scenes scene-0061,scene-0655 --min-points 10 --max-range 40`):
+
+- 829 box có ít nhất 10 điểm, trong 40 m.
+- Nhiễu: tâm ±0,5 m, yaw ±15°.
+- 54,6 ms mỗi lần snap.
+
+| | Tâm < 0,3 m | Trung vị sai số tâm | BEV IoU | AOE | Cặp box chồng nhau |
+| --- | --- | --- | --- | --- | --- |
+| Bị làm nhiễu | 24,0% | 0,41 m | 0,55 | 7,7° | 59 |
+| Snap this frame | **68,0%** | 0,21 m | 0,68 | 4,6° | 53 |
+| Snap + measure size (ASE 0,102) | 63,8% | 0,23 m | 0,66 | 4,6° | 50 |
+| Snap this frame, kích thước cũng nhiễu ±20% | 53,8% | 0,28 m | 0,63 | 4,6° | 56 |
+| Snap + measure, kích thước nhiễu ±20% | 51,6% | 0,29 m | 0,63 | 4,6° | 54 |
+
+Mục tiêu 90% chưa đạt. Một frame chỉ thấy một hai mặt xe, nên:
+
+- vị trí phía bị che phải đoán theo kích thước;
+- đo kích thước sai khoảng 10%.
+
+Snap the sequence gộp nhiều frame nên tốt hơn (bảng dưới).
+
+**Snap the sequence** (`track`):
+
+- Track GT có ít nhất 5 frame.
+- Nhiễu:
+  - từng frame: tâm ±0,5 m, yaw ±10°;
+  - cả track: kích thước ±20%, giống nhau trên mọi frame, như khi track có một kích thước sai.
+
+Hai scene scene-0061 và scene-0655: 179 track, 2707 box. Trung vị 123 ms mỗi frame.
+
+| | ADE | Tâm < 0,3 m | BEV IoU | ASE | AOE |
+| --- | --- | --- | --- | --- | --- |
+| Bị làm nhiễu | 0,39 m | 26,4% | 0,46 | 0,251 | 4,9° |
+| Sau Snap the sequence | 0,34 m | **70,9%** | 0,60 | 0,257 | 1,7° |
+
+Tâm < 0,3 m sau Snap the sequence, theo class:
+
+| Class | Tâm < 0,3 m |
+| --- | --- |
+| barrier | 88,7% |
+| bicycle | 90,0% |
+| motorcycle | 100% |
+| pedestrian | 73,2% |
+| traffic_cone | 68,8% |
+| car | 59,1% |
+| truck | 35,3% |
+| construction_vehicle | 35,5% |
+
+- **Cả scene-0061** (135 track, 3443 box): tâm < 0,3 m tăng từ 27,7% lên 81,5%; AOE 1,4°; xe con 66,3%; truck 56,7%.
+- **Bước lọc `in_own_box`** (`min_inside_share`) gần như không đổi kết quả trên scene-0061, nên giữ giá trị 0,3:
+
+  | `min_inside_share` | Tổng | Xe con |
+  | --- | --- | --- |
+  | 0 (tắt) | 81,2% | 66,9% |
+  | 0,2 | 81,6% | 68,5% |
+  | 0,3 | 81,5% | 66,3% |
+
+- **Track đứng yên** (137 track): độ toả của tâm sau khi chạy là 0,05 m, bằng GT. Sai số trung bình 0,23 m.
+- **Fix 180°** (mỗi track bị lật 2 frame): precision 1,00, recall 1,00, tìm đủ 140 frame.
+- **Kích thước không được cải thiện:** ASE gần như giữ nguyên.
+  - Kích thước khoá từ những frame chỉ thấy một phần xe.
+  - Xe tải và xe công trình bị đo ngắn chiều dài, nên vị trí cũng kém.
+  - Muốn cải thiện thì cần ghép điểm của nhiều frame trước khi đo; việc này để làm sau.
+
+**CheckID** (`checkid`):
+
+- Cắt các track GT dài ít nhất 15 frame với xác suất 0,5: bỏ 5–20 frame ở giữa, đoạn sau đổi ID.
+- Một đề xuất là đúng khi nó nối lại đúng chỗ cắt.
+
+| Bộ scene | Chỗ cắt | Đề xuất | Precision top 20 | Precision top-k (k = số chỗ cắt) | Điểm ≥ 0,5: precision / recall | Thời gian |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cả 10 scene | 286 | 292 | 1,00 | 0,92 | 0,93 / 0,88 | 10,9 s |
+| 2 scene val | 71 | 73 | 1,00 | 0,96 | 0,96 / 0,93 | 2,8 s |
+| Cả 10 scene, seed 1 | 288 | 295 | 0,95 | 0,88 | 0,90 / 0,86 | 10,9 s |
+
+Mục tiêu precision ≥ 0,9 ở top đề xuất đạt. Số này đo trên box GT không nhiễu. Chưa đo trên output thật của tracker.
