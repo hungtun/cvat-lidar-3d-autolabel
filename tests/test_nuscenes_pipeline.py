@@ -248,6 +248,21 @@ class NuScenesPipelineTests(unittest.TestCase):
                                                config=NuScenesPipelineConfig())
         self.assertEqual(sorted(c.cls_type for c in kept), ["trailer", "truck"])
 
+    def test_wall_over_cluster_tells_a_facade_from_a_car(self) -> None:
+        from app.modules.lidar_3d.nuscenes_pipeline import _wall_over_cluster
+
+        roof = -1.0 + 0.85
+        car = _sample_box_points(-24.0, 0.0, -1.0, 3.8, 1.6, 1.7, n=20)[:, :3]
+        # A wall 1 m behind the car (a car parked against a building): nothing straight over the car's points.
+        wall_behind = np.array([[-27.0, y, z] for y in np.linspace(-2, 2, 15) for z in np.linspace(-1.5, 4.0, 12)])
+        self.assertEqual(_wall_over_cluster(car, np.vstack([car, wall_behind]), roof, gap_m=0.6), 0)
+        # Points of a facade seen through a shop window: the wall carries on straight above them.
+        foot = np.array([[-24.5, y, -0.8] for y in np.linspace(-1.5, 1.5, 9)])
+        facade = np.array([[-24.5, y, z] for y in np.linspace(-1.5, 1.5, 9) for z in np.linspace(-0.8, 4.0, 10)])
+        self.assertEqual(_wall_over_cluster(foot, facade, roof, gap_m=0.6), 9)
+        # A tree canopy 3 m over a car: the points over the roof count; overhead_ratio decides with the others.
+        self.assertEqual(_wall_over_cluster(car, car, roof, gap_m=0.6), 0)
+
     def test_cross_camera_merge_and_consistency_gate(self) -> None:
         pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
         calib = _make_synthetic_calib()

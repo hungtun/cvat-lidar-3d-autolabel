@@ -170,6 +170,14 @@ class NuScenesPipelineConfig:
     articulated_hitch_m: float = 1.9
     # Trailer boxes fitted from fewer LiDAR points than this are dropped: a few points stretched to the 14 m prior.
     trailer_min_pts: int = 0
+    # Walls are not vehicles: a camera-frustum vehicle box (not a LiDAR-first cluster) with at most
+    # overhead_max_pts points is dropped when at least overhead_ratio of its cluster points (and at least 3) have a
+    # point straight over them, overhead_gap_m or more above the box roof. A car seen in a shop window lands on the
+    # facade behind the glass, which carries on upwards; a real car has sky, or at most a tree canopy, over it.
+    # 0 turns this off.
+    overhead_ratio: float = 0.0
+    overhead_gap_m: float = 0.6
+    overhead_max_pts: int = 30
     track_match_dist_m: float = 3.0
     track_ema_alpha: float = 0.55
     barrier_split_len_m: float = 2.65
@@ -254,6 +262,9 @@ class NuScenesPipelineConfig:
             "articulated_min_len_m",
             "articulated_hitch_m",
             "trailer_min_pts",
+            "overhead_ratio",
+            "overhead_gap_m",
+            "overhead_max_pts",
             "track_match_dist_m",
             "track_ema_alpha",
             "barrier_split_len_m",
@@ -515,6 +526,26 @@ class _LocalGroundEstimator:
             return base_z
         local_z = float(np.average(vals, weights=weights))
         return float(np.clip(local_z, base_z - 0.45, base_z + 0.45))
+
+
+def _wall_over_cluster(
+    cluster_xyz: np.ndarray, pts_xyz: np.ndarray, roof_z: float, gap_m: float, radius_m: float = 0.3
+) -> int:
+    """How many of a cluster's points have another point straight over them (within ``radius_m`` across) from
+    ``gap_m`` above the box roof up to 6 m above it: the cluster is the foot of a wall rather than a vehicle."""
+    if len(cluster_xyz) == 0:
+        return 0
+    lo, hi = roof_z + gap_m, roof_z + 6.0
+    high = pts_xyz[(pts_xyz[:, 2] >= lo) & (pts_xyz[:, 2] < hi), :2]
+    if len(high) == 0:
+        return 0
+    c_xy = np.asarray(cluster_xyz[:, :2], dtype=np.float64)
+    box_lo, box_hi = c_xy.min(axis=0) - radius_m, c_xy.max(axis=0) + radius_m
+    high = high[np.all((high >= box_lo) & (high <= box_hi), axis=1)]
+    if len(high) == 0:
+        return 0
+    d2 = ((c_xy[:, None, :] - high[None, :, :]) ** 2).sum(axis=2)
+    return int(np.count_nonzero(d2.min(axis=1) <= radius_m * radius_m))
 
 
 @dataclass
@@ -2123,6 +2154,19 @@ class NuScenesFrustumPipeline:
                 continue
             if cl.cls_type == "trailer" and n_pts < int(self.config.trailer_min_pts):
                 continue
+            if (
+                float(self.config.overhead_ratio) > 0.0
+                and cl.cls_type in VEHICLE_CLASSES
+                and not cl.lidar_first
+                and n_pts <= int(self.config.overhead_max_pts)
+            ):
+                roof_z = float(box7[2]) + 0.5 * float(box7[5])
+                n_wall = _wall_over_cluster(pts_c[:, :3], points[:, :3], roof_z, float(self.config.overhead_gap_m))
+                if n_wall >= max(3, float(self.config.overhead_ratio) * len(pts_c)):
+                    # The box stands against a wall that carries on above it. Keep the 2D detection covered, or
+                    # the monocular fallback would put the box back with no points at all.
+                    covered_for_mono.append((cl.cls_type, box7))
+                    continue
 
             if cl.cls_type in ("car", "truck", "bus") and n_pts < 10:
                 obs_span = np.ptp(pts_c[:, :2], axis=0)

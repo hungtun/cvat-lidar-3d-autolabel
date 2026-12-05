@@ -139,6 +139,8 @@
   "cross_heading_rule": "face_sensor",
   "articulated_min_len_m": 8.0,
   "trailer_min_pts": 60,
+  "overhead_ratio": 0.5,
+  "overhead_max_pts": 30,
   "gap_fill_max_frames": 2,
   "single_frame_min_conf": 0.34,
   "max_vehicle_yaw_rate_deg": 25.0,

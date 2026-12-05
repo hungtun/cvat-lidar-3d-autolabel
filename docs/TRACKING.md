@@ -359,3 +359,34 @@ khoảng 330 điểm.
 - mini_val không có rơ-moóc. Ở đó chỉ kiểm được rằng việc tách không làm hỏng gì, và ngưỡng điểm xoá cả 3 box
   trailer ma.
 - Nếu hướng xe bị lật, đầu kéo sẽ bị đặt nhầm sang đuôi.
+
+## 9. Xe trong gương: box dựng trên mặt tường (2026-12-05)
+
+Trên task 69 (scene-0553) có một box car ở (−24,4; −0,5) tồn tại suốt 41 frame, trong khi quanh đó 12 m không có
+xe nào trong GT. Camera sau-trái thấy một chiếc xe (YOLO 0,76) **phản chiếu trong cửa kính** tầng trệt của toà nhà
+bên đường. Nhánh frustum lấy 9 điểm LiDAR ở đúng hướng đó, đều là điểm của mặt tiền, rồi dựng một box car đứng sát
+tường.
+
+**Dấu hiệu:** xe thật có trời (hoặc tán cây) phía trên; điểm tường thì ngay phía trên chúng còn điểm tường. Cả 9/9
+điểm của box này có điểm khác thẳng phía trên (cách ngang ≤ 0,3 m, cao hơn nóc box ≥ 0,6 m); các box khác trong
+frame là 0. Lần thử đầu đếm điểm trên cả *vùng chân* box (mở rộng 0,3 m): cách này cũng bắt được xe đỗ sát tường và
+làm mất 34 xe đúng trên mini_val, nên đã đổi sang đếm theo *từng điểm của cụm*.
+
+**Tham số** (`_wall_over_cluster`, mặc định tắt; config đã tune bật):
+
+- `overhead_ratio` = 0,5: bỏ box xe của nhánh frustum (không phải cụm LiDAR-first) khi ≥ 50% điểm của cụm (và ≥ 3
+  điểm) nằm dưới một mặt đứng.
+- `overhead_max_pts` = 30: chỉ xét box có ≤ 30 điểm.
+- `overhead_gap_m` = 0,6.
+- Phát hiện 2D của box bị bỏ vẫn được đánh dấu là đã xử lý, để nhánh monocular không dựng lại một box 0 điểm.
+
+**Kết quả:**
+
+| Tập | Cấu hình | P | R | F1 | mAP | mATE | NDS | car đúng / box / GT | car AP |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train | trước | 0,756 | 0,480 | 0,587 | 0,254 | 0,434 | 0,353 | 1675 / 2042 / 3204 | 0,398 |
+| mini_train | sau | 0,772 | 0,480 | 0,592 | 0,255 | 0,422 | 0,357 | 1677 / 1934 / 3204 | 0,408 |
+| mini_val | trước | 0,868 | 0,633 | 0,733 | 0,440 | 0,258 | 0,467 | 1184 / 1325 / 1921 | 0,511 |
+| mini_val | sau | 0,887 | 0,632 | 0,738 | 0,439 | 0,258 | 0,467 | 1179 / 1264 / 1921 | 0,517 |
+
+Luật này bỏ 108 box xe trên mini_train mà không mất xe đúng nào, và bỏ 61 box trên mini_val, chỉ mất 5 xe đúng.
