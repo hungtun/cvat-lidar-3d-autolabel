@@ -167,6 +167,12 @@ class NuScenesPipelineConfig:
     lidar_first_voxel_res_m: float = 0.20
     lidar_first_dense_pts: int = 40
     min_vehicle_pts: int = 0
+    # When the frame's points carry their age (a 5th column, seconds before the keyframe; see
+    # NuScenesMini(n_sweeps=...)): a cluster needs this many points of the keyframe's own scan, its point count
+    # (LQS, tracker) is that keyframe count, and pedestrians / two-wheelers / barriers use the keyframe scan only.
+    # Merged sweeps then only add shape to objects the keyframe scan already sees, and the trail a moving object
+    # leaves in the older sweeps cannot become a box.
+    sweep_min_key_pts: int = 2
 
     def to_dict(self) -> Dict[str, Any]:
         raw = asdict(self)
@@ -239,6 +245,7 @@ class NuScenesPipelineConfig:
             "lidar_first_voxel_res_m",
             "lidar_first_dense_pts",
             "min_vehicle_pts",
+            "sweep_min_key_pts",
         )
         if data.get("vru_heading_mode") in ("full", "simplified"):
             cfg.vru_heading_mode = str(data["vru_heading_mode"])
@@ -1925,6 +1932,10 @@ class NuScenesFrustumPipeline:
         non_ground_pts = pts_clean[~ground_mask]
         if len(non_ground_pts) < 5:
             return []
+        # Points of merged sweeps carry their age in a 5th column: which ones are the keyframe's own scan.
+        is_key: Optional[np.ndarray] = (
+            non_ground_pts[:, 4] <= 1e-3 if non_ground_pts.ndim == 2 and non_ground_pts.shape[1] >= 5 else None
+        )
 
         # Step 2b: Global 360-deg rigid-vehicle connected components across camera seams
         pt_to_comp, comp_to_indices = self._extract_global_vehicle_components(
@@ -1939,9 +1950,14 @@ class NuScenesFrustumPipeline:
                 proj_cache[cam_name] = project_lidar_points_to_cam(non_ground_pts[:, :3], cam)
         vru_by_cam, veh_by_cam = self._collect_valid_dets(dets_by_cam, global_confidence_floor)
 
-        # Step 3b (Branch B): Camera-first VRU & barrier extraction (marks pedestrian points first)
+        # Step 3b (Branch B): Camera-first VRU & barrier extraction (marks pedestrian points first). People and
+        # bikes move, so older sweeps would smear them: this branch sees the keyframe scan only.
+        vru_proj = (
+            proj_cache if is_key is None
+            else {cn: (p2d, dz, fov & is_key) for cn, (p2d, dz, fov) in proj_cache.items()}
+        )
         vru_clusters, vru_claimed_by_cam, ped_claimed_mask = self._extract_vru_and_barrier_clusters(
-            non_ground_pts, calib, vru_by_cam, proj_cache
+            non_ground_pts, calib, vru_by_cam, vru_proj
         )
 
         # Step 3c (Branch A1): LiDAR-first rigid vehicles from 360-deg 3D components -> 6-camera consensus
@@ -2002,7 +2018,13 @@ class NuScenesFrustumPipeline:
             if fit_out is None:
                 continue
             box7, best_iou, valid_kpts, yaw_source = fit_out
-            n_pts = len(pts_c)
+            # Single-scan points from here on (gates, LQS, tracker).
+            if is_key is not None:
+                n_pts = int(np.count_nonzero(is_key[cl.point_indices]))
+                if n_pts < int(self.config.sweep_min_key_pts):
+                    continue      # only older sweeps: the trail of a moving object, or nothing the keyframe sees
+            else:
+                n_pts = len(pts_c)
 
             if math.hypot(float(box7[0]), float(box7[1])) > CLASS_MAX_RANGE_M.get(cl.cls_type, 50.0):
                 continue

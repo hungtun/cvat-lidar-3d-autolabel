@@ -534,6 +534,9 @@ def stage_eval(ds: NuScenesMini, out_dir: Path, cache_dir: Path, vru_heading_mod
     cfg = load_tuned_config()
     cfg.vru_heading_mode = vru_heading_mode
     suffix = "" if vru_heading_mode == "full" else f"_{vru_heading_mode}"
+    if ds.n_sweeps > 1:
+        # Merged sweeps: own result files, so the single-scan results are kept for comparison.
+        suffix += f"_sweeps{ds.n_sweeps}" + (f"_from{ds.sweep_min_range_m:g}m" if ds.sweep_min_range_m > 0 else "")
     det = NuScenesDetector2D(PROJECT_ROOT)
 
     for tag, tokens in (
@@ -584,9 +587,28 @@ def main() -> int:
         default="full",
         help="eval stage: pedestrian / cyclist heading from the full pose fitter or the simplified one",
     )
+    parser.add_argument(
+        "--sweeps",
+        type=int,
+        default=1,
+        help="LiDAR scans merged into each keyframe (the keyframe and the sweeps before it); > 1 also gives the "
+        "pipeline each point's age, see docs/TRACKING.md",
+    )
+    parser.add_argument(
+        "--sweep-min-range",
+        type=float,
+        default=0.0,
+        help="with --sweeps: points of the older sweeps closer than this (m) are left out",
+    )
     args = parser.parse_args()
 
-    ds = NuScenesMini(dataroot=args.dataroot, version=args.version)
+    ds = NuScenesMini(
+        dataroot=args.dataroot,
+        version=args.version,
+        n_sweeps=args.sweeps,
+        sweep_min_range_m=args.sweep_min_range,
+        points_with_age=args.sweeps > 1,
+    )
     if args.stage == "priors":
         stage_priors(ds, args.out_dir)
     elif args.stage == "cache":

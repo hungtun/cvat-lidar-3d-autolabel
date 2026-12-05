@@ -185,3 +185,89 @@ không tạo ra hộp chồng lên lần trước.
 - `evaluate_nuscenes` báo tỷ lệ lật 180° theo class, theo khoảng cách và riêng cho vật đứng yên.
 - Auto QC (`qc_rules.py`, luật `track_flip`) bắt các lần hướng nhảy hơn 150° trong cùng một track trên
   nhãn đã duyệt.
+
+## 6. Vì sao mất xe, và gộp nhiều lần quét LiDAR (2026-12-05)
+
+**Câu hỏi:** chất lượng box kém có phải do bước 2D (YOLO seg), và có nên đổi sang VLM không?
+
+**Đo trên mini_val**, chỉ tính các object GT có điểm LiDAR:
+
+- Một object được coi là YOLO "thấy" khi có bbox 2D cùng nhóm class, IoU ≥ 0,3 với box GT chiếu lên ảnh.
+- Một object được coi là pipeline "bắt được" khi có box 3D cùng nhóm, tâm cách GT dưới 2 m.
+
+| Class | YOLO thấy | Pipeline bắt được | YOLO thấy nhưng mất ở 3D |
+| --- | --- | --- | --- |
+| Tất cả | 87% | 70% | 21% |
+| car | 91% | 63% | 30% |
+| pedestrian | 85% | 87% | 4% |
+
+Như vậy phần lớn chỗ mất nằm ở bước 3D, không phải bước 2D. Đổi YOLO sang VLM gỡ lại được nhiều nhất khoảng 12
+điểm recall.
+
+**Lần theo từng car** mà YOLO thấy (1708 car):
+
+- 66,9% bắt được.
+- 27,8% không có cụm điểm nào chứa điểm của xe.
+- Các ngưỡng lọc, NMS, tracker và bước dọn cuối cộng lại chỉ làm mất khoảng 5%.
+
+Xe không có cụm vì bản quét chính có quá ít điểm trên xe: trung vị 3 điểm. Tỉ lệ mất theo số điểm trên xe:
+
+| Số điểm trên xe | Tỉ lệ mất |
+| --- | --- |
+| 1–5 | 82% |
+| 5–10 | 44% |
+| 20–50 | 12% |
+| Trên 100 | 0,3% |
+
+Theo khoảng cách: dưới 15 m mất 4%, 35–50 m mất 66%.
+
+**Gộp nhiều lần quét.** nuScenes có khoảng 9 lần quét (sweep) giữa hai keyframe, cách nhau 0,05 s.
+
+- `NuScenesMini(n_sweeps=N)` gộp keyframe với N−1 sweep trước nó. Mỗi sweep được chuyển sang khung LiDAR của
+  keyframe qua pose ego của chính sweep đó.
+- Với 10 sweep, trung vị điểm trên các car bị mất tăng từ 3 lên 36. 93% số car này đứng yên.
+
+**Gộp thẳng làm kết quả tệ hơn:**
+
+- Xe đang chạy để lại vệt trong các sweep cũ, và vệt đó thành box giả.
+- Người đi bộ bị nhoè.
+- Car có thêm 156 box đúng nhưng cũng thêm 195 box sai.
+
+Vì vậy có thêm hai cơ chế:
+
+- `sweep_min_range_m`: chỉ lấy điểm sweep cũ ở xa xe ego. Gần thì đã đủ điểm.
+- `points_with_age`: mỗi điểm mang tuổi (giây trước keyframe) ở cột thứ 5. Pipeline dùng cột này để:
+  - bỏ cụm có ít hơn `sweep_min_key_pts` (2) điểm của bản quét chính;
+  - đếm điểm (LQS, tracker) chỉ trên bản quét chính;
+  - cho nhánh người đi bộ / xe hai bánh / barrier chỉ dùng bản quét chính.
+
+Có thử thêm cách chia mọi số điểm cho N; cách này kém hơn nên đã bỏ.
+
+**Kết quả.** Chọn cấu hình trên mini_train, rồi kiểm một lần trên mini_val:
+
+| Tập | Cấu hình | P | R | F1 | NDS | mATE | car P / R |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train | 1 lần quét | 0,728 | 0,470 | 0,572 | 0,246 | 0,520 | 0,78 / 0,53 |
+| mini_train | 3 sweep, ≥ 20 m, có tuổi điểm | 0,717 | 0,482 | 0,577 | 0,247 | 0,520 | 0,75 / 0,55 |
+| mini_train | 5 sweep, ≥ 20 m, có tuổi điểm | 0,690 | 0,475 | 0,563 | 0,231 | 0,562 | 0,68 / 0,55 |
+| mini_val | 1 lần quét | 0,829 | 0,633 | 0,718 | 0,453 | 0,272 | 0,84 / 0,61 |
+| mini_val | 3 sweep, ≥ 20 m, có tuổi điểm | 0,811 | 0,653 | 0,724 | 0,453 | 0,241 | 0,82 / 0,65 |
+| mini_val | 10 sweep, gộp thẳng | 0,711 | 0,556 | 0,624 | 0,368 | 0,421 | 0,74 / 0,55 |
+
+Cũng đã thử nâng ngưỡng lọc track yếu của car (0,40 / 0,45). Cách này không giúp, kể cả với một lần quét.
+
+**Kết luận:**
+
+- Gộp sweep chỉ giúp một chút: F1 +0,005 trên mini_train và +0,006 trên mini_val, mATE trên mini_val giảm 11%.
+  Lý do: các xe thưa thêm vào thường bị đặt lệch (cách GT 2–4 m) hoặc kéo theo box giả.
+- Tính năng này mặc định **tắt** (`n_sweeps=1`).
+- Muốn bật cho task CVAT thì PCD phải mang thêm tuổi điểm; hiện PCD chỉ có x y z intensity. Nếu không có tuổi
+  điểm, pipeline coi mọi điểm là của bản quét chính, tức là gộp thẳng, và như bảng trên thì tệ hơn.
+
+**Lệnh đo:**
+
+```
+python scripts/nuscenes_tune_eval.py --stage eval --sweeps 3 --sweep-min-range 20
+```
+
+Kết quả ghi vào file riêng có hậu tố `_sweeps3_from20m`.

@@ -698,5 +698,43 @@ class NuScenesPipelineTests(unittest.TestCase):
         self.assertEqual([c for c in cands if c.cls_type == "car"], [])
 
 
+    def _car_frame(self, car_age: float, n_key: int = 0):
+        """Ground (keyframe scan) and a car whose points are ``car_age`` s old, the first ``n_key`` of them
+        from the keyframe scan (age 0). Points carry the age as a 5th column."""
+        calib = _make_synthetic_calib()
+        ground = _sample_ground_plane()
+        car = _sample_box_points(1.2, 16.0, -1.0, 2.0, 4.6, 1.6, n=120)
+        ages = np.full(len(car), car_age, dtype=np.float32)
+        ages[:n_key] = 0.0
+        points = np.vstack([
+            np.column_stack([ground, np.zeros(len(ground), dtype=np.float32)]),
+            np.column_stack([car, ages]),
+        ])
+        det = Det2D(cls_type="car", box2d=_project_box2d(car[:, :3], calib.cameras["CAM_FRONT"]),
+                    confidence=0.88, branch="seg")
+        return points, calib, {"CAM_FRONT": [det]}
+
+    def test_points_with_age_zero_give_the_same_candidates(self) -> None:
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
+        points, calib, dets = self._car_frame(0.0)
+        with_age = pipe.extract_frame_candidates(points, calib, dets)
+        without = pipe.extract_frame_candidates(points[:, :4], calib, dets)
+        self.assertEqual([(c.cls_type, c.num_pts) for c in with_age], [(c.cls_type, c.num_pts) for c in without])
+        np.testing.assert_allclose([c.box7 for c in with_age], [c.box7 for c in without])
+
+    def test_cluster_seen_only_in_older_sweeps_is_not_a_box(self) -> None:
+        # The trail a moving car leaves in the sweeps before the keyframe: no keyframe point, no box.
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
+        points, calib, dets = self._car_frame(0.2)
+        self.assertEqual([c for c in pipe.extract_frame_candidates(points, calib, dets) if c.cls_type == "car"], [])
+
+    def test_merged_sweeps_count_keyframe_points_only(self) -> None:
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
+        points, calib, dets = self._car_frame(0.1, n_key=30)
+        cars = [c for c in pipe.extract_frame_candidates(points, calib, dets) if c.cls_type == "car"]
+        self.assertEqual(len(cars), 1)
+        self.assertLessEqual(cars[0].num_pts, 30)       # the 90 older points shape the box but do not count
+
+
 if __name__ == "__main__":
     unittest.main()
