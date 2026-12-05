@@ -66,6 +66,13 @@ class GroundConfig:
     max_layers: int = 3             # road levels looked for around a box (road, kerb, pavement)
     column_tol_m: float = 0.05      # a level may sit this much above the object's lowest points ...
     touch_m: float = 0.25           # ... and "touches" the object when its lowest points are this close above
+    kerb_min_m: float = 0.10        # 3b: wheels on two levels this far apart (a kerb) tilt the box sideways ...
+    kerb_max_m: float = 0.35        # ... up to a kerb this high
+    kerb_min_width_m: float = 1.2   # only boxes this wide (vehicles) stand across a kerb
+    kerb_strip_m: float = 0.5       # wheel strip along each long side, inside the footprint
+    kerb_fit_m: float = 0.06        # a side's lowest points this close to the ground beside it stand on it
+    kerb_beside_m: float = 1.0      # ground beside a side: this wide a strip of the ring
+    kerb_min_points: int = 10
     exclude_margin_m: float = 0.10  # points within this of another object's box are that object's
     grid_band_m: float = 1.0        # L5: the plane at the box stays this close to the ego road plane
     max_rms_m: float = 0.05
@@ -490,6 +497,57 @@ def pick_level(
     return levels[best], ""
 
 
+def kerb_plane(
+    low: np.ndarray, near: np.ndarray, box9: Sequence[float], road: Plane, cfg: GroundConfig,
+) -> Optional[Tuple[Plane, str]]:
+    """3b: a vehicle with the wheels of one side on the road and the other on a kerb or pavement.
+
+    For each long side: the ground just outside it (median of the ring's lowest layer there) and the wheel
+    contact (2nd lowest point of the wheel strip inside the footprint). A side whose contact is not within
+    ``kerb_fit_m`` of the ground beside it gives no answer (wheels hidden, body sill, or the kerb edge beside the
+    car rather than under it). When both sides answer and stand ``kerb_min_m``..``kerb_max_m`` apart, the box
+    gets the plane through both wheel lines: ``road``'s slope along the heading, a roll across the width.
+    Heights are compared after removing the slope along the heading only, so a road level fitted slanted across
+    a kerb does not bias them.
+    """
+    b = np.asarray(box9, dtype=np.float64)
+    if b[4] < cfg.kerb_min_width_m or len(near) == 0 or len(low) == 0:
+        return None
+    foot = bottom_centre(b)[:2]
+    ref = b.copy()
+    ref[:2] = foot
+    c, s = math.cos(b[6]), math.sin(b[6])
+    e_u, e_v = np.array([c, s]), np.array([-s, c])
+    grad_u = float(np.dot(road[:2], e_u))
+    column = column_points(near, b, cfg.z_window_m)
+    cu, cv = local_uv(column, ref)
+    ccz = column[:, 2] - grad_u * cu
+    lu, lv = local_uv(low, ref)
+    lz = low[:, 2] - grad_u * lu
+    hw = 0.5 * b[4]
+    heights = []
+    for side in (1.0, -1.0):
+        strip = ccz[side * cv >= hw - cfg.kerb_strip_m]
+        beside = lz[(np.abs(lu) <= 0.5 * b[3]) & (side * lv >= hw + cfg.ring_gap_m)
+                    & (side * lv <= hw + cfg.ring_gap_m + cfg.kerb_beside_m)]
+        if len(strip) < 3 or len(beside) < cfg.kerb_min_points:
+            return None
+        ground_z = float(np.median(beside))
+        contact = float(np.partition(strip, 1)[1])
+        if abs(contact - ground_z) > cfg.kerb_fit_m:
+            return None
+        heights.append(ground_z)
+    step = heights[0] - heights[1]
+    if not cfg.kerb_min_m <= abs(step) <= cfg.kerb_max_m:
+        return None
+    off = hw - 0.5 * cfg.kerb_strip_m - 0.05          # the wheel lines: the middle of each strip
+    grad = grad_u * e_u + (step / (2.0 * off)) * e_v
+    z_mid = 0.5 * (heights[0] + heights[1])
+    plane = (float(grad[0]), float(grad[1]), float(z_mid - grad @ foot))
+    side_name = "left" if step > 0 else "right"
+    return plane, f"kerb: {side_name} wheels {abs(step) * 100:.0f} cm up"
+
+
 def ring_candidate(
     points: np.ndarray,
     box9: Sequence[float],
@@ -535,6 +593,9 @@ def ring_candidate(
         return None, f"road slope {plane_slope_deg(plane):.0f}°"
     if rms > cfg.max_rms_m:
         return None, f"road too uneven (RMS {rms * 100:.0f} cm)"
+    kerb = kerb_plane(low, near, b, plane, cfg)
+    if kerb is not None:
+        cand.plane, cand.detail = kerb
     return cand, ""
 
 
@@ -674,7 +735,7 @@ def fit_ground(
                 merged = np.concatenate([crop_xy(pts, b, radius), others])
                 cand, why = ring_candidate(merged, b, cfg, "L2", ref)
                 if cand is not None:
-                    cand.detail = f"{len(extra) + 1} frames"
+                    cand.detail = "; ".join(d for d in (f"{len(extra) + 1} frames", cand.detail) if d)
         elif source == "L3":
             found = anchor_plane_for(bottom_centre(b), anchors, cfg.anchor_max_m) if anchors else None
             if found is None:

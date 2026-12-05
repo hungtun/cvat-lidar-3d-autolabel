@@ -76,6 +76,37 @@ class SourceTests(unittest.TestCase):
         self.assertIn(res.source, ("L1", "L2"))
         self.assertAlmostEqual(bottom_z(res.box9), -1.8, delta=0.03)
 
+    def _kerb_scene(self, step: float):
+        """A car along +x with its left wheels (+y) on a pavement ``step`` m above the road, the edge under its middle."""
+        road = synth.road(0, 30, -10, 0.0, FLAT)
+        pavement = synth.road(0, 30, 0.0, 10, (0.0, 0.0, -1.8 + step), seed=1)
+        ground_pts = np.concatenate([road, pavement])
+        under = (np.abs(ground_pts[:, 0] - 14.0) < 2.25) & (np.abs(ground_pts[:, 1]) < 0.95)
+        roll = math.atan2(step, 1.4)
+        truth = np.array([14.0, 0.0, -1.8 + step / 2 + 0.8 * math.cos(roll), 4.5, 1.9, 1.6, 0.0, 0.0, roll])
+        wheels = []
+        for x in (14.0 - 1.6, 14.0 + 1.6):
+            for y, z in ((0.7, -1.8 + step), (-0.7, -1.8)):
+                wheels += [[x, y, z + dz] for dz in (0.01, 0.05, 0.09, 0.13)]
+        pts = np.concatenate([ground_pts[~under], synth.box_surface(truth), np.asarray(wheels)])
+        start = np.array([14.0, 0.0, -1.8 + 0.8 + 0.5, 4.5, 1.9, 1.6, 0.0, 0.0, 0.0])
+        return pts, truth, start
+
+    def test_l1_car_with_one_side_on_the_kerb_is_rolled(self) -> None:
+        pts, truth, start = self._kerb_scene(0.15)
+        res = ground.fit_ground(start, synth.cloud(pts))
+        self.assertEqual(res.source, "L1")
+        self.assertIn("kerb: left wheels 15 cm up", res.detail)
+        self.assertAlmostEqual(res.roll, truth[8], delta=math.radians(1.0))
+        self.assertAlmostEqual(res.pitch, 0.0, delta=math.radians(0.5))
+        self.assertAlmostEqual(bottom_z(res.box9), -1.8 + 0.075, delta=0.03)
+
+    def test_a_wall_is_not_a_kerb(self) -> None:
+        pts, _truth, start = self._kerb_scene(0.6)
+        res = ground.fit_ground(start, synth.cloud(pts))
+        self.assertNotIn("kerb", res.detail)
+        self.assertAlmostEqual(res.roll, 0.0, delta=math.radians(0.5))
+
     def test_l1_person_on_the_pavement(self) -> None:
         road = synth.road(0, 30, -10, 1.4, FLAT)
         pavement = synth.road(0, 30, 1.4, 12, (0.0, 0.0, -1.65), seed=1)
