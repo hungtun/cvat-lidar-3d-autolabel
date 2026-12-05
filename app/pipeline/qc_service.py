@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import zipfile
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 
@@ -45,21 +45,30 @@ def run_job_qc(
     check_ground: bool = True,
     max_ground_frames: int = DEFAULT_MAX_GROUND_FRAMES,
     cfg: Optional[QCConfig] = None,
+    annotations: Optional[Dict[str, Any]] = None,
+    labels: Optional[List[Dict[str, Any]]] = None,
+    points_for_frame: Optional[Callable[[int], Optional[np.ndarray]]] = None,
 ) -> Dict[str, Any]:
     """Fetch the job's annotations, run every QC rule and return the report.
 
     Nothing is written back to CVAT. The ground rule downloads the point cloud of each
     annotated frame, capped at ``max_ground_frames`` frames (the first ones in order).
+
+    ``annotations``, ``labels`` and ``points_for_frame`` let a caller that already has them (the QC dashboard,
+    which reads frames through the tools' point cloud cache) skip downloading them again.
     """
-    annotations = client.get_job_annotations(job_id)
-    labels = client.get_job_labels(job_id)
+    if annotations is None:
+        annotations = client.get_job_annotations(job_id)
+    if labels is None:
+        labels = client.get_job_labels(job_id)
     label_names = {int(lbl["id"]): str(lbl["name"]) for lbl in labels}
     attribute_names = {
         int(attr["id"]): str(attr["name"]) for lbl in labels for attr in lbl.get("attributes") or []
     }
     boxes = boxes_from_cvat_annotations(annotations, label_names, attribute_names)
 
-    points_for_frame: Optional[Callable[[int], Optional[np.ndarray]]] = None
+    given = points_for_frame
+    points_for_frame = None
     ground_frames: list[int] = []
     if check_ground and boxes:
         ground_frames = sorted({b.frame for b in boxes})[: max(0, int(max_ground_frames))]
@@ -67,6 +76,8 @@ def run_job_qc(
         cache: Dict[int, Optional[np.ndarray]] = {}
 
         def points_for_frame(frame: int) -> Optional[np.ndarray]:
+            if given is not None:
+                return given(frame) if frame in allowed else None
             if frame not in allowed:
                 return None
             if frame not in cache:

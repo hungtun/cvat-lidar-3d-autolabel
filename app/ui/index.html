@@ -222,6 +222,45 @@
 
         <!-- Secondary tools column: Auto QC + Review timing -->
         <aside class="tools-col" aria-label="Review tools">
+          <section id="overviewCard" class="card fold-card" aria-labelledby="overviewCardTitle">
+            <button
+              id="overviewFoldBtn"
+              class="fold-trigger"
+              type="button"
+              aria-expanded="false"
+              aria-controls="overviewFoldPanel"
+            >
+              <span class="fold-trigger-title">
+                <span class="fold-chevron" aria-hidden="true"></span>
+                <span id="overviewCardTitle" class="card-title-text">QC overview</span>
+              </span>
+              <span id="overviewSummaryBadge" class="badge muted">Not run</span>
+            </button>
+
+            <div id="overviewFoldPanel" class="fold-panel" data-open="false">
+              <div class="fold-inner">
+                <div class="fold-body">
+                  <p class="help-text">
+                    One view of the job: errors by type (CheckID's possible ID switches included), how many auto label objects were fixed, and review time. Save edits in CVAT first.
+                  </p>
+                  <div class="row-actions">
+                    <button id="runOverviewBtn" class="btn btn-secondary" type="button">Build overview</button>
+                  </div>
+                  <div id="overviewFeedback" class="alert hidden" role="status" aria-live="polite"></div>
+                  <ol id="overviewIssueList" class="qc-issues" aria-label="Errors by type"></ol>
+                  <div id="overviewStats" class="stats-grid hidden">
+                    <div class="stat"><span class="stat-label">Auto label objects</span><strong id="ovAuto">0</strong></div>
+                    <div class="stat"><span class="stat-label">Fixed after auto label</span><strong id="ovFixed">—</strong></div>
+                    <div class="stat"><span class="stat-label">Median review s/box</span><strong id="ovMedian">—</strong></div>
+                    <div class="stat"><span class="stat-label">Review time</span><strong id="ovTotal">—</strong></div>
+                  </div>
+                  <h3 id="overviewPairsTitle" class="sub-title hidden">Possible ID switches</h3>
+                  <ol id="overviewPairList" class="qc-issues" aria-labelledby="overviewPairsTitle"></ol>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section id="qcCard" class="card fold-card" aria-labelledby="qcCardTitle">
             <button
               id="qcFoldBtn"

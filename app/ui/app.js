@@ -696,9 +696,9 @@
     return Number.isFinite(fromTask) ? fromTask : null;
   }
 
-  function jumpToIssue(issue) {
+  function jumpToIssue(issue, feedbackId = "qcFeedback") {
     if (!(window.parent && window.parent !== window)) {
-      showAlert(el("qcFeedback"), `Frame ${issue.frame}: open this panel from the CVAT job to jump there.`, "info");
+      showAlert(el(feedbackId), `Frame ${issue.frame}: open this panel from the CVAT job to jump there.`, "info");
       return;
     }
     try {
@@ -884,6 +884,130 @@
     setFoldOpen("timingFoldBtn", "timingFoldPanel", !expanded);
   });
   el("refreshTimingBtn").addEventListener("click", refreshTiming);
+
+  // ---------------------------------------------------------------- QC overview (phase 8)
+  function framesText(frames) {
+    if (!frames.length) return "";
+    const shown = frames.slice(0, 8).join(", ");
+    return `Frame${frames.length > 1 ? "s" : ""} ${shown}${frames.length > 8 ? ` and ${frames.length - 8} more` : ""}`;
+  }
+
+  function overviewItem(count, title, detail, onOpen) {
+    const li = document.createElement("li");
+    li.className = `qc-issue ${Number(count) ? "qc-review" : "qc-none"}${onOpen ? "" : " qc-static"}`;
+    const sev = document.createElement("span");
+    sev.className = "qc-sev";
+    sev.textContent = String(count);
+    const where = document.createElement("span");
+    where.className = "qc-where";
+    where.textContent = title;
+    const what = document.createElement("span");
+    what.className = "qc-what";
+    what.textContent = detail;
+    li.append(sev, where, what);
+    if (onOpen) {
+      li.tabIndex = 0;
+      li.setAttribute("role", "button");
+      li.addEventListener("click", onOpen);
+      li.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      });
+    }
+    return li;
+  }
+
+  function seconds(total) {
+    if (total == null) return "—";
+    if (total < 60) return `${Math.round(total)} s`;
+    if (total < 3600) return `${Math.round(total / 60)} min`;
+    return `${(total / 3600).toFixed(1)} h`;
+  }
+
+  function renderOverview(o) {
+    const list = el("overviewIssueList");
+    list.innerHTML = "";
+    let errors = 0;
+    for (const row of o.issues) {
+      errors += row.count;
+      const open = row.frames.length
+        ? () => jumpToIssue({ frame: row.frames[0] }, "overviewFeedback")
+        : null;
+      list.appendChild(overviewItem(row.count, row.count ? framesText(row.frames) : "None", row.title, open));
+    }
+
+    const obj = o.objects;
+    el("overviewStats").classList.remove("hidden");
+    el("ovAuto").textContent = obj.from_auto_label;
+    el("ovFixed").textContent = obj.edited_share == null
+      ? "—"
+      : `${(100 * obj.edited_share).toFixed(0)}% (${obj.edited_after_auto_label})`;
+    el("ovMedian").textContent = o.review.median_s == null ? "—" : fmt(o.review.median_s);
+    el("ovTotal").textContent = seconds(o.review.total_s);
+
+    const pairs = el("overviewPairList");
+    pairs.innerHTML = "";
+    show(el("overviewPairsTitle"), o.check_id.top.length > 0);
+    for (const p of o.check_id.top) {
+      pairs.appendChild(overviewItem(
+        p.score.toFixed(2),
+        `#${p.from_id} → #${p.to_id} · ${p.label}`,
+        `Frames ${p.from_frame} → ${p.to_frame} · ${p.reason}`,
+        () => jumpToIssue({ frame: p.to_frame, track_id: p.to_server_id }, "overviewFeedback"),
+      ));
+    }
+
+    const badge = el("overviewSummaryBadge");
+    badge.textContent = errors ? `${errors} to check` : "No errors";
+    badge.className = `badge ${errors ? "badge-warn" : "badge-ok"}`;
+    const notes = o.notes && o.notes.length ? ` ${o.notes.join(" ")}` : "";
+    const ground = o.qc.ground_checked ? "" : " Ground rule skipped.";
+    showAlert(
+      el("overviewFeedback"),
+      `${o.qc.box_count} boxes, frames ${o.frames[0]}–${o.frames[1]}, built in ${fmt(o.elapsed_ms / 1000)} s.${ground}${notes}`,
+      errors ? "warn" : "ok",
+    );
+  }
+
+  async function runOverview() {
+    setFoldOpen("overviewFoldBtn", "overviewFoldPanel", true);
+    const jobId = qcJobId();
+    if (jobId == null) {
+      showAlert(el("overviewFeedback"), "Open this panel from a CVAT job (or enter a Job ID) first.", "warn");
+      return;
+    }
+    const btn = el("runOverviewBtn");
+    const prevW = btn.getBoundingClientRect().width;
+    if (prevW > 0) btn.style.minWidth = `${Math.ceil(prevW)}px`;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Building…";
+    showAlert(el("overviewFeedback"), `Checking Job #${jobId}: QC rules, CheckID and review log…`, "info");
+    try {
+      const o = await api("/api/qc/dashboard", {
+        method: "POST",
+        body: JSON.stringify({ job_id: jobId, check_ground: true }),
+      });
+      renderOverview(o);
+    } catch (err) {
+      showAlert(el("overviewFeedback"), `Could not build the overview: ${err.message}`, "err", [
+        { label: "Try again", onClick: runOverview },
+      ]);
+    } finally {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.textContent = "Build overview";
+      btn.style.removeProperty("min-width");
+    }
+  }
+
+  el("overviewFoldBtn").addEventListener("click", () => {
+    const expanded = el("overviewFoldBtn").getAttribute("aria-expanded") === "true";
+    setFoldOpen("overviewFoldBtn", "overviewFoldPanel", !expanded);
+  });
+  el("runOverviewBtn").addEventListener("click", runOverview);
 
   el("inspectTaskBtn").addEventListener("click", inspectTask);
   for (const id of ["inputTaskId", "inputJobId"]) {

@@ -253,6 +253,29 @@ def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
 
         return await run_in_threadpool(_run)
 
+    @app.post("/api/qc/dashboard")
+    async def qc_dashboard(req: QCRunRequest) -> Dict[str, Any]:
+        """QC overview of a job: errors by type (CheckID included), auto label boxes fixed, review time."""
+        from starlette.concurrency import run_in_threadpool
+
+        from app.pipeline.qc_dashboard import job_dashboard
+
+        def _run() -> Dict[str, Any]:
+            client = ctx.make_cvat_client()
+            try:
+                return job_dashboard(
+                    client,
+                    req.job_id,
+                    clouds=ctx.point_clouds,
+                    workspaces_dir=Path(ctx.settings.workspaces_dir),
+                    check_ground=req.check_ground,
+                    max_ground_frames=req.max_ground_frames,
+                )
+            finally:
+                client.close()
+
+        return await run_in_threadpool(_run)
+
     @app.post("/api/review-log")
     async def append_review_log(req: ReviewLogRequest) -> Dict[str, Any]:
         """Store cuboid review visits sent by the CVAT UI (seconds per box, edits)."""
