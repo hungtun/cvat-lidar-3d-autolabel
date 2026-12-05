@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import pickle
 import sys
 import time
 from dataclasses import dataclass
@@ -146,7 +147,8 @@ def eval_ground(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str, 
                 rows.append({
                     "scene": scene.name, "frame": f, "category": gt.category, "dist": dist,
                     "source": res.source or "none", "err": err, "shift": shift, "recovered": recovered,
-                    "why": res.why_not(),
+                    "why": res.why_not(), "kerb": "kerb" in res.detail,
+                    "roll_deg": abs(math.degrees(res.roll)),
                 })
     elapsed = time.perf_counter() - started
     errs = np.array([r["err"] for r in rows])
@@ -156,6 +158,15 @@ def eval_ground(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str, 
     print(f"  |dz bottom| < 10 cm vs GT: {pct(int(ok.sum()), len(rows))}   median {np.median(errs) * 100:.1f} cm   "
           f"p90 {np.percentile(errs, 90) * 100:.1f} cm")
     print(f"  same result as from the GT box (within 10 cm): {pct(int(rec.sum()), len(rows))}")
+    kerb = [r for r in rows if r["kerb"]]
+    if kerb:
+        ek = np.array([r["err"] for r in kerb])
+        print(f"  kerb (3b): {len(kerb)} boxes rolled, <10 cm {pct(int((ek < 0.10).sum()), len(kerb))}, "
+              f"median roll {np.median([r['roll_deg'] for r in kerb]):.1f} deg")
+        by_cat: Dict[str, int] = {}
+        for r in kerb:
+            by_cat[r["category"]] = by_cat.get(r["category"], 0) + 1
+        print("    " + ", ".join(f"{k} {n}" for k, n in sorted(by_cat.items(), key=lambda kv: -kv[1])))
     print("  by source:")
     for src in list(ground.SOURCES) + ["none"]:
         sel = [r for r in rows if r["source"] == src]
@@ -183,6 +194,7 @@ def eval_ground(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str, 
         "within_10cm": float(ok.mean()) if len(rows) else 0.0,
         "recovered": float(rec.mean()) if len(rows) else 0.0,
         "median_cm": float(np.median(errs) * 100) if len(rows) else 0.0,
+        "kerb_boxes": sum(1 for r in rows if r["kerb"]),
         "by_source": {
             src: {
                 "boxes": len(sel := [r for r in rows if r["source"] == src]),
@@ -503,6 +515,179 @@ def eval_checkid(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str,
     return out_d
 
 
+_PRED_CLASS = {"van": "car", "automobile": "car", "person": "pedestrian", "cyclist": "bicycle"}
+
+
+def _pred_class(raw: str) -> str:
+    low = str(raw).strip().lower().split(".")[-1]
+    return _PRED_CLASS.get(low, low)
+
+
+def auto_label_tracks(ds: NuScenesMini, scene: Scene) -> List[ToolBox]:
+    """The auto label pipeline's tracks on a scene, as the CVAT upload would write them (tuned config, cached
+    2D detections, the same sequence clean-up)."""
+    from app.modules.lidar_3d.nuscenes_detector2d import NuScenesDetector2D
+    from app.modules.lidar_3d.nuscenes_pipeline import NuScenesFrustumPipeline, load_tuned_config
+    from app.modules.lidar_3d.sequence_postprocess import postprocess_sequence
+
+    cache_dir = PROJECT_ROOT / "datasets" / "nuscenes_cvat" / "cache" / "det2d"
+    det = NuScenesDetector2D(PROJECT_ROOT)
+    seq = []
+    for i, tok in enumerate(ds.scene_sample_tokens(scene.name, max_samples=len(scene.clouds))):
+        cams = ds.image_paths(tok)
+        cached = all((cache_dir / f"{tok}_{cam}.pkl").is_file() for cam in cams)
+        smp = ds.load_sample(tok, load_images=not cached)
+        seq.append((i, smp.points, smp.calib, det.detect_sample(tok, smp.images, cache_dir=cache_dir,
+                                                                cameras=list(cams.keys()))))
+    pipeline = NuScenesFrustumPipeline(PROJECT_ROOT, config=load_tuned_config())
+    out = postprocess_sequence(pipeline.process_sequence(seq, global_confidence_floor=0.0))
+    boxes = []
+    for f, preds in out.items():
+        for p in preds:
+            tid = int(p.track_id)
+            boxes.append(ToolBox(tid, _pred_class(p.cls_type), int(f), [float(v) for v in p.cuboid_points[:16]],
+                                 server_id=tid))
+    return boxes
+
+
+def instance_of_tracks(scene: Scene, boxes: Sequence[ToolBox], match_m: float = 2.0) -> Dict[int, Optional[str]]:
+    """The GT instance each auto track follows: on every frame each box takes the nearest unclaimed GT box of
+    its class family within ``match_m`` (bird's-eye centre distance); a track's instance is the one it took on
+    at least half of its frames, else None."""
+    from app.modules.lidar_3d.tools.snap import family
+
+    votes: Dict[int, Dict[Optional[str], int]] = {}
+    per_frame: Dict[int, List[ToolBox]] = {}
+    for b in boxes:
+        per_frame.setdefault(b.frame, []).append(b)
+    for f, frame_boxes in per_frame.items():
+        gts = scene.gt.get(f, [])
+        pairs = []
+        for i, b in enumerate(frame_boxes):
+            for j, g in enumerate(gts):
+                if family(b.label) != family(g.category):
+                    continue
+                d = math.hypot(b.box9[0] - g.box9[0], b.box9[1] - g.box9[1])
+                if d <= match_m:
+                    pairs.append((d, i, j))
+        taken_b, taken_g, got = set(), set(), {}
+        for d, i, j in sorted(pairs):
+            if i in taken_b or j in taken_g:
+                continue
+            taken_b.add(i)
+            taken_g.add(j)
+            got[i] = gts[j].instance
+        for i, b in enumerate(frame_boxes):
+            v = votes.setdefault(b.client_id, {})
+            v[got.get(i)] = v.get(got.get(i), 0) + 1
+    out: Dict[int, Optional[str]] = {}
+    for tid, v in votes.items():
+        best = max(((k, n) for k, n in v.items() if k is not None), key=lambda kv: kv[1], default=(None, 0))
+        out[tid] = best[0] if best[1] * 2 >= sum(v.values()) else None
+    return out
+
+
+def eval_checkid_real(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str, Any]:
+    """CheckID on the auto label pipeline's own tracks: a proposed pair is right when both tracks follow the
+    same GT instance; the pairs to find are consecutive tracks of one instance at most 20 frames apart."""
+    from app.modules.lidar_3d.tools.base import by_frame, by_object
+    from app.modules.lidar_3d.tools.check_id import CheckIdConfig, check_id
+
+    from dataclasses import fields
+
+    ds = NuScenesMini(DATAROOT)
+    cfg = CheckIdConfig()
+    known = {f.name for f in fields(CheckIdConfig)}
+    for item in args.set:
+        key, value = item.split("=", 1)
+        if key in known:
+            setattr(cfg, key, type(getattr(cfg, key))(value))
+    max_gap = cfg.max_gap_frames
+    results: List[Tuple[float, bool, Dict[str, Any], str]] = []
+    kinds: Dict[str, int] = {}
+    truth_total = 0
+    tracks_total = 0
+    started = time.perf_counter()
+    for scene in scenes:
+        t0 = time.perf_counter()
+        cached = args.tracks_dir / f"{scene.name}.pkl" if args.tracks_dir else None
+        if cached is not None and cached.is_file():
+            boxes = pickle.loads(cached.read_bytes())
+        else:
+            boxes = auto_label_tracks(ds, scene)
+            if cached is not None:
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                cached.write_bytes(pickle.dumps(boxes))
+        t_pipe = time.perf_counter() - t0
+        tracks = by_object(boxes)
+        inst = instance_of_tracks(scene, boxes)
+        spans = {tid: (min(b.frame for b in tb), max(b.frame for b in tb)) for tid, tb in tracks.items()}
+        truth = set()
+        by_inst: Dict[str, List[int]] = {}
+        for tid, i in inst.items():
+            if i is not None:
+                by_inst.setdefault(i, []).append(tid)
+        for tids in by_inst.values():
+            tids.sort(key=lambda t: spans[t][0])
+            for a, b in zip(tids, tids[1:]):
+                gap = spans[b][0] - spans[a][1] - 1
+                if 0 <= gap <= max_gap:
+                    truth.add((a, b))
+        out = check_id(tracks, scene.clouds, others=by_frame(boxes), reviewed={}, dt=0.5, cfg=cfg)
+        hit = 0
+        for c in out["pairs"]:
+            a, b = c["from_id"], c["to_id"]
+            ok = inst.get(a) is not None and inst.get(a) == inst.get(b)
+            hit += ok
+            kind = ("right" if ok else "two GT objects" if inst.get(a) and inst.get(b)
+                    else "both without GT" if inst.get(a) is None and inst.get(b) is None else "one without GT")
+            kinds[kind] = kinds.get(kind, 0) + 1
+            c["kind"] = kind
+            results.append((c["score"], ok, c, scene.name))
+        matched = sum(1 for i in inst.values() if i is not None)
+        print(f"  {scene.name}: {len(tracks)} tracks ({matched} follow a GT object), {len(truth)} pairs to find, "
+              f"{len(out['pairs'])} proposed, {hit} right; pipeline {t_pipe:.0f} s")
+        truth_total += len(truth)
+        tracks_total += len(tracks)
+        for a, b in truth:
+            results.append((-1.0, True, {"from_id": a, "to_id": b, "truth_only": True}, scene.name))
+    elapsed = time.perf_counter() - started
+    proposals = sorted((r for r in results if r[0] >= 0), key=lambda r: -r[0])
+    truth_keys = {(r[3], r[2]["from_id"], r[2]["to_id"]) for r in results if r[0] < 0}
+    found = sum(1 for r in proposals if (r[3], r[2]["from_id"], r[2]["to_id"]) in truth_keys)
+    print(f"\nCheckID on auto label tracks: {tracks_total} tracks, {truth_total} pairs to find, "
+          f"{len(proposals)} proposed, {elapsed:.0f} s")
+    out_d: Dict[str, Any] = {"tracks": tracks_total, "to_find": truth_total, "proposed": len(proposals)}
+    for k in (5, 10, 20, 50, len(proposals)):
+        top = proposals[:k]
+        if not top:
+            continue
+        prec = sum(1 for r in top if r[1]) / len(top)
+        print(f"  top {k:3d}: precision {prec:.2f}")
+        out_d[f"precision_top_{k}"] = prec
+    for thr in (0.3, 0.5, 0.7):
+        sel = [r for r in proposals if r[0] >= thr]
+        prec = sum(1 for r in sel if r[1]) / max(1, len(sel))
+        rec = sum(1 for r in sel if (r[3], r[2]["from_id"], r[2]["to_id"]) in truth_keys) / max(1, truth_total)
+        print(f"  score >= {thr}: {len(sel)} pairs, precision {prec:.2f}, recall {rec:.2f}")
+        out_d[f"score_{thr}"] = {"pairs": len(sel), "precision": prec, "recall": rec}
+    print(f"  recall over all proposals: {found}/{truth_total}")
+    print("  proposals by kind: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda kv: -kv[1])))
+    # Two tracks that follow no GT object are often both false detections: precision without those pairs.
+    real = [r for r in proposals if r[2].get("kind") != "both without GT"]
+    for k in (10, 20):
+        if real[:k]:
+            print(f"  top {k:3d} without pairs of two GT-less tracks: precision "
+                  f"{sum(1 for r in real[:k] if r[1]) / len(real[:k]):.2f}")
+    out_d["kinds"] = kinds
+    out_d["seconds"] = round(elapsed, 1)
+    if args.verbose:
+        for score, ok, c, name in proposals[:30]:
+            print(f"    {'OK ' if ok else 'BAD'} {score:.2f} {name} #{c['from_id']} -> #{c['to_id']} {c['label']} "
+                  f"gap {c['gap_frames']} {c['reason']}")
+    return out_d
+
+
 # --------------------------------------------------------------------------------------
 # main
 # --------------------------------------------------------------------------------------
@@ -510,7 +695,7 @@ def eval_checkid(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str,
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=["ground", "snap", "track", "checkid"])
+    parser.add_argument("what", choices=["ground", "snap", "track", "checkid", "checkid-real"])
     parser.add_argument("--scenes", default="train", help="train, val, all, or names separated by commas")
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--min-points", type=int, default=1, help="skip GT boxes with fewer LiDAR points")
@@ -521,13 +706,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="snap, track: size scaled by up to +/- this share (track: the same on every frame)")
     parser.add_argument("--json", type=Path, default=None, help="also write the numbers to this file")
     parser.add_argument("--set", action="append", default=[], help="config override, e.g. --set ring_m=1.5")
+    parser.add_argument("--tracks-dir", type=Path, default=None,
+                        help="checkid-real: keep the auto label tracks of each scene here and reuse them")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
     ds = NuScenesMini(DATAROOT)
     scenes = [load_scene(ds, name, args.max_frames) for name in scene_names(args.scenes)]
     print(f"Scenes: {', '.join(s.name for s in scenes)} ({sum(len(s.clouds) for s in scenes)} frames)")
-    result = {"ground": eval_ground, "snap": eval_snap, "track": eval_track, "checkid": eval_checkid}[args.what](scenes, args)
+    result = {"ground": eval_ground, "snap": eval_snap, "track": eval_track, "checkid": eval_checkid,
+              "checkid-real": eval_checkid_real}[args.what](scenes, args)
     if args.json:
         args.json.write_text(json.dumps(result, indent=2))
     return 0
