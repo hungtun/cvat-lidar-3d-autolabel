@@ -281,6 +281,25 @@ class ToolsApiTests(unittest.TestCase):
         })
         self.assertEqual(too_far.status_code, 400)
 
+    def test_check_id_and_reviewed_pairs(self) -> None:
+        boxes = [
+            {"client_id": 5, "label": "car", "frame": 0, "points": self.CAR, "server_id": 77},
+            {"client_id": 6, "label": "car", "frame": 1, "points": self.CAR, "server_id": 78},
+        ]
+        first = self.tc.post("/api/tools/check-id", json={"job_id": self.JOB, "boxes": boxes})
+        self.assertEqual(first.status_code, 200, first.text)
+        pairs = first.json()["pairs"]
+        self.assertEqual([(c["from_id"], c["to_id"], c["from_server_id"], c["to_server_id"]) for c in pairs],
+                         [(5, 6, 77, 78)])
+        review = {"job_id": self.JOB, "a_server_id": 77, "b_server_id": 78, "decision": "rejected"}
+        self.assertEqual(self.tc.post("/api/tools/check-id/review", json=review).status_code, 200)
+        again = self.tc.post("/api/tools/check-id", json={"job_id": self.JOB, "boxes": boxes}).json()
+        self.assertEqual(again["pairs"], [])
+        listed = self.tc.get(f"/api/tools/check-id/{self.JOB}/reviewed").json()["reviewed"]
+        self.assertEqual([(r["a"], r["b"], r["decision"]) for r in listed], [(77, 78, "rejected")])
+        bad = dict(review, decision="maybe")
+        self.assertEqual(self.tc.post("/api/tools/check-id/review", json=bad).status_code, 422)
+
     def test_settings_change_clears_the_cache(self) -> None:
         self.tc.post("/api/tools/raise-test", json={"job_id": self.JOB, "boxes": self._boxes([0])})
         self.assertEqual(self.container.point_clouds.stats()["frames"], 1)

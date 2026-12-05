@@ -15,7 +15,8 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from app.modules.lidar_3d.tools import limits
-from app.modules.lidar_3d.tools.base import ToolBox, ToolContext, ToolInput, registered_tools
+from app.modules.lidar_3d.tools.base import ToolBox, ToolContext, ToolInput, by_frame, by_object, registered_tools
+from app.modules.lidar_3d.tools.check_id import DECISIONS, CheckIdStore, check_id
 
 if TYPE_CHECKING:
     from app.server import PlatformContainer
@@ -76,6 +77,21 @@ class ToolResponse(BaseModel):
     elapsed_ms: int
 
 
+class CheckIdRequest(BaseModel):
+    job_id: int = Field(gt=0)
+    # Every box of every track of the job (unsaved edits included).
+    boxes: List[ToolBoxModel] = Field(default_factory=list, max_length=MAX_CONTEXT_BOXES)
+    frame_dt: float = Field(default=0.5, gt=0.0, le=10.0)
+
+
+class CheckIdReview(BaseModel):
+    job_id: int = Field(gt=0)
+    a_server_id: int
+    b_server_id: int
+    decision: str = Field(description="merged, rejected, dismissed, or reopen to forget the pair")
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
 def _tool_boxes(models: List[ToolBoxModel]) -> List[ToolBox]:
     return [
         ToolBox(client_id=b.client_id, label=b.label, frame=b.frame, points=list(b.points), server_id=b.server_id)
@@ -101,6 +117,40 @@ def create_tools_router(ctx: "PlatformContainer") -> APIRouter:
     async def get_size_limits(labels: List[str] = Query(default=[])) -> Dict[str, Any]:
         """Size table per class (``[min, max]`` of l, w, h and the warning margin); ``labels`` maps names."""
         return limits.size_limits(labels)
+
+    def store() -> CheckIdStore:
+        return CheckIdStore(ctx.settings.workspaces_dir)  # settings may change at run time
+
+    @router.post("/check-id")
+    async def run_check_id(req: CheckIdRequest) -> Dict[str, Any]:
+        """Pairs of tracks that are probably one object (phase 7); reviewed pairs are left out."""
+        boxes = _tool_boxes(req.boxes)
+        started = time.perf_counter()
+
+        def work() -> Dict[str, Any]:
+            frames = sorted({b.frame for b in boxes})
+            if frames:
+                frames = list(range(frames[0], frames[-1] + 1))
+            clouds = ctx.point_clouds.get_many(req.job_id, frames) if frames else {}
+            return check_id(by_object(boxes), clouds, others=by_frame(boxes), reviewed=store().read(req.job_id),
+                            dt=req.frame_dt)
+
+        result = await run_in_threadpool(work)
+        result.update(job_id=req.job_id, elapsed_ms=int((time.perf_counter() - started) * 1000))
+        return result
+
+    @router.post("/check-id/review")
+    async def review_check_id(req: CheckIdReview) -> Dict[str, Any]:
+        """Keep a decision on a pair (``merged`` / ``rejected`` / ``dismissed``), or ``reopen`` it."""
+        if req.decision not in DECISIONS + ("reopen",):
+            raise HTTPException(status_code=422, detail=f"decision must be one of {', '.join(DECISIONS)} or reopen")
+        extra = {"note": req.note} if req.note else None
+        entry = store().record(req.job_id, req.a_server_id, req.b_server_id, req.decision, extra)
+        return {"job_id": req.job_id, "entry": entry}
+
+    @router.get("/check-id/{job_id}/reviewed")
+    async def reviewed_check_id(job_id: int) -> Dict[str, Any]:
+        return {"job_id": job_id, "reviewed": list(store().read(job_id).values())}
 
     @router.post("/{tool_id}", response_model=ToolResponse)
     async def run_tool(tool_id: str, req: ToolRequest) -> ToolResponse:
