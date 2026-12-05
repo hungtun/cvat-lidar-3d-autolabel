@@ -27,6 +27,37 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_FRAMES = 200
 DEFAULT_WORKERS = 4
+# This many missing frames or more: download whole data chunks (one zip of up to chunk_size frames) instead of
+# one request per frame. CVAT answers a chunk about as fast as a single frame (job 61: 41 frames in 2 s against
+# 0.6-1.5 s per frame).
+CHUNK_MIN_FRAMES = 3
+
+
+class _ChunkLayoutError(Exception):
+    """The job's chunks are not laid out as expected: load frame by frame instead."""
+
+
+def _job_frames(meta: Dict[str, Any]) -> List[int]:
+    """Frame numbers of a job, in order, from ``/api/jobs/{id}/data/meta``."""
+    if meta.get("included_frames"):
+        raise _ChunkLayoutError("the job lists its frames one by one")
+    step = 1
+    for part in str(meta.get("frame_filter") or "").split(","):
+        key, _, value = part.partition("=")
+        if key.strip() == "step" and value.strip().isdigit():
+            step = max(1, int(value))
+    start, stop = int(meta["start_frame"]), int(meta["stop_frame"])
+    return list(range(start, stop + 1, step))
+
+
+def _chunk_members(raw: bytes) -> List[bytes]:
+    """The PCD files of a chunk zip, in frame order."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+            names = sorted(n for n in zf.namelist() if n.lower().endswith(".pcd"))
+            return [zf.read(n) for n in names]
+    except zipfile.BadZipFile as exc:
+        raise _ChunkLayoutError(f"the chunk is not a zip ({exc})") from exc
 
 
 class FrameDataError(AutoLabelError):
@@ -104,6 +135,8 @@ class PointCloudCache:
         self._frames: "OrderedDict[Tuple[int, int], FrameCloud]" = OrderedDict()
         self._hits = 0
         self._misses = 0
+        # Jobs whose chunk layout was checked against a single-frame download (True) or found wrong (False).
+        self._chunks_ok: Dict[int, bool] = {}
 
     def _lookup(self, key: Tuple[int, int]) -> FrameCloud | None:
         with self._lock:
@@ -145,6 +178,20 @@ class PointCloudCache:
         if not missing:
             return out
 
+        if len(missing) >= CHUNK_MIN_FRAMES and self._chunks_ok.get(int(job_id), True):
+            try:
+                for cloud in self._load_chunks(int(job_id), missing):
+                    self._store(cloud)
+                    out[cloud.frame] = cloud
+            except _ChunkLayoutError as exc:
+                logger.info("Job %s: frame by frame instead of chunks (%s)", job_id, exc)
+                self._chunks_ok[int(job_id)] = False
+            except AutoLabelError as exc:
+                logger.warning("Job %s: chunk download failed, frame by frame instead (%s)", job_id, exc)
+            missing = [f for f in missing if f not in out]
+            if not missing:
+                return out
+
         # One CVAT client per worker thread: a requests session is not shared between threads.
         local = threading.local()
         clients: List[CVATClient] = []
@@ -169,9 +216,46 @@ class PointCloudCache:
                 client.close()
         return out
 
+    def _load_chunks(self, job_id: int, missing: List[int]) -> List[FrameCloud]:
+        """Clouds of ``missing`` from the job's data chunks. Raises ``_ChunkLayoutError`` when the chunks do not
+        hold the frames where expected; frames that are not the job's are left to the frame-by-frame path."""
+        client = self._client_factory()
+        try:
+            if not hasattr(client, "download_job_chunk") or not hasattr(client, "get_job_data_meta"):
+                raise _ChunkLayoutError("the client cannot download chunks")
+            meta = client.get_job_data_meta(job_id)
+            frames = _job_frames(meta)
+            size = int(meta.get("chunk_size") or 0)
+            if size <= 0:
+                raise _ChunkLayoutError("no chunk size")
+            position = {f: i for i, f in enumerate(frames)}
+            by_chunk: Dict[int, List[int]] = {}
+            for f in missing:
+                if f in position:
+                    by_chunk.setdefault(position[f] // size, []).append(f)
+            out: List[FrameCloud] = []
+            for index in sorted(by_chunk):
+                members = _chunk_members(client.download_job_chunk(job_id, index))
+                expected = min(size, len(frames) - index * size)
+                if len(members) != expected:
+                    raise _ChunkLayoutError(f"chunk {index} holds {len(members)} frames, expected {expected}")
+                for f in by_chunk[index]:
+                    out.append(parse_frame(job_id, f, members[position[f] - index * size]))
+                if job_id not in self._chunks_ok:
+                    # Once per job: the member we placed at frame f must be frame f.
+                    first = out[-len(by_chunk[index])]
+                    single = self._download(client, job_id, first.frame)
+                    if not np.allclose(single.pose, first.pose, atol=1e-6):
+                        raise _ChunkLayoutError(f"chunk {index} does not start where expected")
+                    self._chunks_ok[job_id] = True
+            return out
+        finally:
+            client.close()
+
     def clear(self) -> None:
         with self._lock:
             self._frames.clear()
+            self._chunks_ok.clear()
 
     def stats(self) -> Dict[str, int]:
         with self._lock:
