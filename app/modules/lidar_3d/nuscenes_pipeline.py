@@ -151,6 +151,18 @@ class NuScenesPipelineConfig:
     gap_fill_max_frames: int = 2
     single_frame_min_conf: float = 0.34
     max_vehicle_yaw_rate_deg: float = 25.0
+    # Walking pedestrians face where they walk: on a moving track, once the smoothed speed reaches this (m/s), the
+    # heading is turned to within ped_velocity_yaw_max_dev_deg of the velocity. 0 leaves pedestrian headings alone.
+    ped_velocity_yaw_min_speed: float = 0.0
+    ped_velocity_yaw_max_dev_deg: float = 30.0
+    # Lane rule for vehicles lying along the ego's axis: a car this far (m) or less to the oncoming side of the
+    # LiDAR still counts as going our way (left of it in right-hand traffic, right of it in left-hand traffic).
+    # None keeps the old split: 1.5 m in right-hand traffic, 0 m in left-hand traffic.
+    lane_same_dir_margin_m: Optional[float] = None
+    # Vehicles across the ego's axis: "bumper" turns the heading by the LiDAR span on each side of the centre;
+    # "face_sensor" points the front at the LiDAR. On mini_train / mini_val the bumper rule left 43 % / 42 % of
+    # these cars the right way round, facing the sensor 60 % / 71 % (parked cars mostly face the road).
+    cross_heading_rule: str = "bumper"
     track_match_dist_m: float = 3.0
     track_ema_alpha: float = 0.55
     barrier_split_len_m: float = 2.65
@@ -229,6 +241,9 @@ class NuScenesPipelineConfig:
             "gap_fill_max_frames",
             "single_frame_min_conf",
             "max_vehicle_yaw_rate_deg",
+            "ped_velocity_yaw_min_speed",
+            "ped_velocity_yaw_max_dev_deg",
+            "lane_same_dir_margin_m",
             "track_match_dist_m",
             "track_ema_alpha",
             "barrier_split_len_m",
@@ -247,6 +262,8 @@ class NuScenesPipelineConfig:
             "min_vehicle_pts",
             "sweep_min_key_pts",
         )
+        if data.get("cross_heading_rule") in ("bumper", "face_sensor"):
+            cfg.cross_heading_rule = str(data["cross_heading_rule"])
         if data.get("vru_heading_mode") in ("full", "simplified"):
             cfg.vru_heading_mode = str(data["vru_heading_mode"])
         for fld in scalar_fields:
@@ -256,7 +273,7 @@ class NuScenesPipelineConfig:
                     setattr(cfg, fld, bool(data[fld]))
                 elif isinstance(cur, int):
                     setattr(cfg, fld, int(data[fld]))
-                elif isinstance(cur, float):
+                elif isinstance(cur, float) or (cur is None and isinstance(data[fld], (int, float))):
                     setattr(cfg, fld, float(data[fld]))
         return cfg
 
@@ -1689,14 +1706,21 @@ class NuScenesFrustumPipeline:
 
         # If aligned with ego travel axis (within ~50 deg), apply lane-direction rule
         if abs(float(np.dot(u_yaw, e_fwd))) >= 0.64:
+            margin = self.config.lane_same_dir_margin_m
             if left_hand_traffic:
                 # LHT (Singapore): left lane moves WITH ego, right lane moves OPPOSITE ego
-                same_dir = lateral_right <= 0.0
+                same_dir = lateral_right <= (0.0 if margin is None else float(margin))
             else:
                 # RHT (Boston / default): right lane moves WITH ego, left lane moves OPPOSITE ego
-                same_dir = lateral_right >= -1.5
+                same_dir = lateral_right >= -(1.5 if margin is None else float(margin))
             desired = e_fwd if same_dir else -e_fwd
             if float(np.dot(u_yaw, desired)) < 0.0:
+                yaw = wrap_angle(yaw + math.pi)
+            return yaw
+
+        if self.config.cross_heading_rule == "face_sensor":
+            # Cross-street vehicle: point the front at the LiDAR (at the origin).
+            if float(np.dot(center_xy[:2], u_yaw)) > 0.0:
                 yaw = wrap_angle(yaw + math.pi)
             return yaw
 

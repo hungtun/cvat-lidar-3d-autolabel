@@ -271,3 +271,53 @@ python scripts/nuscenes_tune_eval.py --stage eval --sweeps 3 --sweep-min-range 2
 ```
 
 Kết quả ghi vào file riêng có hậu tố `_sweeps3_from20m`.
+
+## 7. Kiểm lại các giả thuyết về box ma, box lỏng và lật hướng (2026-12-05)
+
+Một bản phân tích gửi kèm nêu nhiều nguyên nhân cho chất lượng box kém. Từng điều đã được kiểm trong mã và đo
+trên mini_train (chọn), rồi kiểm lại trên mini_val (giữ riêng):
+
+| Giả thuyết | Trong mã | Đo được | Kết luận |
+| --- | --- | --- | --- |
+| Mask YOLO-seg bị tắt (`use_mask_classes: []`) | Đúng | P tăng ở cả hai tập (val 0,829 → 0,862), car ATE giảm; xe lật nhiều hơn | Bật |
+| Trọng số reproj 1,0 lấn át | Đúng | 0,5: F1, mAP, mATE nhỉnh hơn; 0,25: mAOE tệ hẳn | Dùng 0,5 |
+| Kẹp kích thước `max(obs, 0,9·prior)` làm box lỏng | Đúng | car mASE 0,28, không phải chỗ mất chính | Giữ nguyên |
+| Monocular fallback sinh box ma | Đúng | Tắt: P +0,017 nhưng R −0,016, mAP −0,013 trên train; val gần như không đổi | Giữ bật |
+| Tinh chỉnh frame neo làm trong hệ LiDAR gây nhảy | Đúng (không dùng pose toàn cục) | Tắt: không đổi trên train | Giữ nguyên |
+| Người đi bộ không được căn hướng theo vận tốc | Đúng (`nuscenes_tracker.py`) | AOE người đi bộ: train 1,149 → 0,392, val 1,392 → 0,629 | Sửa |
+| Luật làn cứng làm xe lật 180° | Đúng | Xem dưới | Sửa |
+
+**Vì sao xe con lật 180°.** Trên mini_train 24% xe khớp GT bị lật, trên mini_val 42%; phần lớn là xe đỗ.
+Hai nguồn:
+
+1. *Xe dọc trục xe ego*: luật làn quyết định hoàn toàn. Ranh giới cũ là 1,5 m (Boston) và 0 m (Singapore) về
+   phía làn ngược chiều, nên xe ở làn bên cạnh cùng chiều (đường nhiều làn, phố một chiều) đều bị lật: Singapore
+   bên phải cùng chiều 209/259, Boston bên trái cùng chiều 63/63. Đo trên GT xe đỗ, ranh giới 4 m đúng 90% (Boston)
+   và 88% (Singapore), so với 74% và 69% của ranh giới cũ.
+2. *Xe cắt ngang trục*: luật "mật độ cản xe" (so độ dài vệt điểm hai đầu) chỉ để lại đúng hướng 43% (train) và
+   42% (val), tệ hơn tung đồng xu. Quy tắc "đầu xe quay về phía cảm biến" đúng 60% và 71% (xe đỗ: 68% và 71%),
+   vì xe đỗ thường quay đầu ra đường. Đây là thống kê thói quen đỗ xe, không phải tín hiệu vật lý.
+
+**Tham số mới** (`NuScenesPipelineConfig`, giá trị mặc định giữ hành vi cũ; config đã tune bật cả):
+
+- `ped_velocity_yaw_min_speed` = 0,5 m/s, `ped_velocity_yaw_max_dev_deg` = 10: người đi bộ có tốc độ RTS ≥ 0,5 m/s
+  được xoay về trong 10° quanh hướng vận tốc.
+- `lane_same_dir_margin_m` = 4: xe dọc trục ở trong 4 m về phía làn ngược chiều vẫn coi là cùng chiều.
+- `cross_heading_rule` = `face_sensor`: xe cắt ngang quay đầu về phía LiDAR.
+
+**Kết quả** (cấu hình mặc định mới so với cũ):
+
+| Tập | Cấu hình | P | R | F1 | mAP | mATE | mAOE | NDS | xe lật | AOE xe | AOE người |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train | cũ | 0,728 | 0,470 | 0,572 | 0,184 | 0,520 | 1,256 | 0,246 | 23,9% | 0,880 | 1,149 |
+| mini_train | chỉ sửa hướng | 0,728 | 0,470 | 0,572 | 0,183 | 0,520 | 0,991 | 0,247 | 12,7% | 0,550 | 0,392 |
+| mini_train | mới (hướng + mask + reproj 0,5) | 0,741 | 0,470 | 0,575 | 0,183 | 0,502 | 0,994 | 0,248 | 13,5% | 0,533 | 0,381 |
+| mini_val | cũ | 0,829 | 0,633 | 0,718 | 0,443 | 0,272 | 1,322 | 0,453 | 41,7% | 1,455 | 1,392 |
+| mini_val | chỉ sửa hướng | 0,829 | 0,634 | 0,718 | 0,442 | 0,272 | 0,864 | 0,469 | 19,2% | 0,760 | 0,629 |
+| mini_val | mới (hướng + mask + reproj 0,5) | 0,867 | 0,633 | 0,732 | 0,440 | 0,258 | 0,892 | 0,467 | 20,9% | 0,776 | 0,660 |
+
+Mask và reproj 0,5 đổi một ít độ đúng hướng (mAOE val +0,028) lấy độ chính xác (P val +0,038) và vị trí
+(mATE val −0,014); được giữ vì box ma là lỗi người duyệt phàn nàn nhiều nhất.
+
+**Còn lại:** recall vẫn bị giới hạn bởi độ thưa LiDAR (mục 6); khoảng 20% xe vẫn lật, chủ yếu xe đỗ cắt ngang.
+Muốn tốt hơn cần một tín hiệu thật về đầu/đuôi xe (ví dụ phân loại ảnh đầu/đuôi trên crop camera).

@@ -184,6 +184,31 @@ class NuScenesPipelineTests(unittest.TestCase):
         # In Singapore (LHT), left lane moves with ego (+Y -> +pi/2)
         self.assertAlmostEqual(abs(out_lht - (math.pi / 2.0)), 0.0, places=2)
 
+    def test_lane_margin_keeps_the_next_lane_going_our_way(self) -> None:
+        yaw_fwd = math.pi / 2.0
+        for location, x in (("boston-seaport", -3.0), ("singapore-onenorth", 3.0)):
+            cal = _make_synthetic_calib(location=location, ego_forward_xy=(0.0, 1.0))
+            pts = _sample_box_points(x, 15.0, -1.0, 1.9, 4.6, 1.6, n=60)[:, :3]
+            old = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
+            new = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig(lane_same_dir_margin_m=4.0))
+            # 3 m to the oncoming side: the old split calls it oncoming, a 4 m margin keeps it going our way.
+            self.assertAlmostEqual(old._disambiguate_heading_ego_frame(yaw_fwd, np.array([x, 15.0]), pts, cal),
+                                   -math.pi / 2.0, places=2)
+            self.assertAlmostEqual(new._disambiguate_heading_ego_frame(yaw_fwd, np.array([x, 15.0]), pts, cal),
+                                   math.pi / 2.0, places=2)
+            # Further out it is oncoming either way.
+            far = np.array([2.0 * x, 15.0])
+            self.assertAlmostEqual(new._disambiguate_heading_ego_frame(yaw_fwd, far, pts, cal), -math.pi / 2.0, places=2)
+
+    def test_cross_street_car_faces_the_sensor_when_asked(self) -> None:
+        cal = _make_synthetic_calib(location="boston-seaport", ego_forward_xy=(0.0, 1.0))
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig(cross_heading_rule="face_sensor"))
+        for x, y in ((12.0, 3.0), (-12.0, 3.0), (10.0, -4.0)):
+            pts = _sample_box_points(x, y, -1.0, 4.6, 1.9, 1.6, n=60)[:, :3]
+            for yaw in (0.0, math.pi):   # across the ego's axis, either way round
+                out = pipe._disambiguate_heading_ego_frame(yaw, np.array([x, y]), pts, cal)
+                self.assertLess(math.cos(out) * x, 0.0)   # the front points back towards x = 0
+
     def test_cross_camera_merge_and_consistency_gate(self) -> None:
         pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
         calib = _make_synthetic_calib()
@@ -308,6 +333,37 @@ class NuScenesPipelineTests(unittest.TestCase):
             pred_yaw = out[f][0].cuboid_points[5]
             diff_deg = abs(math.degrees(wrap_angle(pred_yaw - true_yaw_g)))
             self.assertLess(diff_deg, 5.0)
+
+    def _walker_frames(self, yaw_seen: float) -> list:
+        """A pedestrian walking along +x at 1.4 m/s for 5 frames, its box heading always ``yaw_seen``."""
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D
+
+        frames_in = []
+        for fidx in range(5):
+            cal = _make_synthetic_calib()
+            cal.T_lidar_to_global = np.eye(4, dtype=np.float64)
+            cal.timestamp = (fidx + 1) * 500_000
+            cand = FrameCandidate3D(
+                cls_type="pedestrian",
+                box7=np.array([6.0 + 0.7 * fidx, 2.0, -0.9, 0.7, 0.65, 1.75, yaw_seen]),
+                score2d=0.8, fused_conf=0.75, reproj_iou=0.6, num_pts=40, valid_kpts=0,
+                yaw_source="pose", flag_color="GREEN", branch_attr="B_vru", camera="CAM_FRONT",
+            )
+            frames_in.append((fidx, cal, [cand]))
+        return frames_in
+
+    def test_walking_pedestrian_turns_to_its_velocity_when_asked(self) -> None:
+        from app.modules.lidar_3d.nuscenes_tracker import NuScenesGlobalTracker
+        from app.modules.lidar_3d.nuscenes_profile import wrap_angle
+
+        seen = math.pi   # the box faces backwards
+        off = NuScenesGlobalTracker(NuScenesPipelineConfig()).refine_sequence(self._walker_frames(seen))
+        self.assertLess(abs(wrap_angle(off[2][0].cuboid_points[5] - seen)), math.radians(5.0))
+
+        cfg = NuScenesPipelineConfig(ped_velocity_yaw_min_speed=0.5, ped_velocity_yaw_max_dev_deg=30.0)
+        on = NuScenesGlobalTracker(cfg).refine_sequence(self._walker_frames(seen))
+        for f in range(5):
+            self.assertLessEqual(abs(wrap_angle(on[f][0].cuboid_points[5])), math.radians(30.5))
 
     def test_moving_car_rts_smooth_and_gap_interpolation(self) -> None:
         from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker

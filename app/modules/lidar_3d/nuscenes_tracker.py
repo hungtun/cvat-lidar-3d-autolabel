@@ -322,6 +322,8 @@ class NuScenesGlobalTracker:
         self.gap_fill_max_frames = int(getattr(config, "gap_fill_max_frames", 2))
         self.single_frame_min_conf = float(getattr(config, "single_frame_min_conf", 0.34))
         self.max_vehicle_yaw_rate_deg = float(getattr(config, "max_vehicle_yaw_rate_deg", 25.0))
+        self.ped_vel_min_speed = float(getattr(config, "ped_velocity_yaw_min_speed", 0.0))
+        self.ped_vel_max_dev_deg = float(getattr(config, "ped_velocity_yaw_max_dev_deg", 30.0))
         self.include_heading_pointer = bool(getattr(config, "include_heading_pointer", False))
         self.static_first = bool(getattr(config, "tracker_static_first", True))
 
@@ -835,12 +837,18 @@ class NuScenesGlobalTracker:
             for k in range(len(obs)):
                 spd = float(np.linalg.norm(vel_sm[k]))
                 yk = float(raw_yaws[k])
-                if spd >= 0.65 and consensus_cls in RIGID_VEHICLE_CLASSES + TWO_WHEELER_CLASSES:
+                is_vehicle = consensus_cls in RIGID_VEHICLE_CLASSES + TWO_WHEELER_CLASSES
+                walking = (
+                    consensus_cls == "pedestrian"
+                    and self.ped_vel_min_speed > 0.0
+                    and spd >= self.ped_vel_min_speed
+                )
+                if (spd >= 0.65 and is_vehicle) or walking:
                     v_yaw = math.atan2(float(vel_sm[k, 1]), float(vel_sm[k, 0]))
-                    if math.cos(yk - v_yaw) < 0.0:
+                    if is_vehicle and math.cos(yk - v_yaw) < 0.0:
                         yk = wrap_angle(yk + math.pi)
                     diff = wrap_angle(yk - v_yaw)
-                    lim = math.radians(18.0)
+                    lim = math.radians(18.0 if is_vehicle else self.ped_vel_max_dev_deg)
                     yk = wrap_angle(v_yaw + float(np.clip(diff, -lim, lim)))
                 elif k > 0:
                     prev_y = float(raw_yaws[k - 1])
