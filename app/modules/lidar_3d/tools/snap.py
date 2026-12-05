@@ -82,6 +82,8 @@ class SnapConfig:
     # Snap + measure: a face is the points within this distance of it; fewer points than this: not measured.
     face_band_m: float = 0.3
     measure_min_points: int = 10
+    # Snap + measure: the roof is the top of the points with no vertical gap wider than this below it.
+    height_gap_m: float = 0.4
     # A doubtful cluster (cut by the size limit, heading far from L-Shape's, or longer than the box) holds
     # points of something else: the box then moves at most this much along an axis.
     doubtful_move_m: float = 0.4
@@ -104,6 +106,7 @@ class SnapResult:
     length_seen: bool = False
     width_seen: bool = False
     clamped: List[str] = field(default_factory=list)  # dimensions clamped to the class
+    measured: List[str] = field(default_factory=list)  # Snap + measure: dimensions read from the points
     ground: Optional[GroundResult] = None
     quality: float = 0.0
     notes: List[str] = field(default_factory=list)
@@ -200,10 +203,29 @@ def grow_cluster(
     return Cluster(points=pts[idx], cut=cut)
 
 
+def _lshape_cost(xy: np.ndarray, theta: float) -> float:
+    """The variance criterion of ``LShapeBoxFitter``: spread of each point's distance to the nearer of the
+    two sides of the L closest to the sensor (at the origin)."""
+    c, s = math.cos(theta), math.sin(theta)
+    c1 = xy @ np.array([c, s])
+    c2 = xy @ np.array([-s, c])
+    e1 = c1.min() if abs(c1.min()) < abs(c1.max()) else c1.max()
+    e2 = c2.min() if abs(c2.min()) < abs(c2.max()) else c2.max()
+    d1 = np.abs(c1 - e1)
+    d2 = np.abs(c2 - e2)
+    near1 = d1 < d2
+    v1 = float(np.var(d1[near1])) if near1.sum() > 1 else 0.0
+    v2 = float(np.var(d2[~near1])) if (~near1).sum() > 1 else 0.0
+    return v1 + v2
+
+
 def _lshape_yaw(xy: np.ndarray) -> float:
+    """L-Shape fitting (``pose_frustum``, 2° steps), refined to 0.1° around its answer."""
     from pose_frustum.box_fitting.l_shape_fitter import LShapeBoxFitter
 
-    return float(LShapeBoxFitter().estimate_yaw_l_shape(xy))
+    coarse = float(LShapeBoxFitter().estimate_yaw_l_shape(xy))
+    thetas = coarse + np.radians(np.arange(-2.0, 2.0001, 0.1))
+    return float(thetas[int(np.argmin([_lshape_cost(xy, t) for t in thetas]))])
 
 
 def nearest_axis(candidate: float, current: float) -> float:
@@ -301,18 +323,32 @@ def measure_size(
         a, z = _extent(band)
         return z - a
 
-    def better(measured: Optional[float], current: float) -> float:
+    def better(name: str, measured: Optional[float], current: float) -> float:
         if measured is None or measured < cfg.measure_min_share * current:
             return current
+        res.measured.append(name)
         return measured
 
     if res.length_seen:
-        l = better(face_span(v, u, s_v), l)
+        l = better("length", face_span(v, u, s_v), l)
     if res.width_seen:
-        w = better(face_span(u, v, s_u), w)
+        w = better("width", face_span(u, v, s_u), w)
     if len(points) >= 2 * cfg.measure_min_points:
-        h = better(float(np.percentile(points[:, 2] - plane_z(plane, points[:, 0], points[:, 1]), 98)) + 0.03, h)
+        top = connected_top(points[:, 2] - plane_z(plane, points[:, 0], points[:, 1]), cfg.height_gap_m)
+        if top is not None:
+            h = better("height", top, h)
     return l, w, h
+
+
+def connected_top(heights: np.ndarray, gap_m: float) -> Optional[float]:
+    """Top of the object from point heights above the road: the points connected to the lowest ones with no
+    vertical gap wider than ``gap_m`` (branches or a sign over a vehicle are not its roof)."""
+    z = np.sort(heights[heights > 0])
+    if len(z) == 0:
+        return None
+    wide = np.nonzero(np.diff(z) > gap_m)[0]
+    part = z[: wide[0] + 1] if len(wide) else z
+    return float(np.percentile(part, 98)) + 0.03
 
 
 def quality_of(n_points: int, fam: str, two_faces: bool, cut: bool) -> float:

@@ -74,6 +74,18 @@ def box_surface(box9: Sequence[float], step: float = 0.1, faces: str = "all", se
     return local @ rotation_matrix(yaw, pitch, roll).T + [cx, cy, cz]
 
 
+def visible_faces(box9: Sequence[float], sensor=(0.0, 0.0)) -> str:
+    """Faces of a level box the sensor sees (letters for :func:`box_surface`); the roof is always seen."""
+    cx, cy, _cz, l, w, _h, yaw = [float(v) for v in box9[:7]]
+    c, s = math.cos(yaw), math.sin(yaw)
+    dx, dy = sensor[0] - cx, sensor[1] - cy
+    u, v = dx * c + dy * s, -dx * s + dy * c
+    faces = "t"
+    faces += "f" if u > l / 2 else "b" if u < -l / 2 else ""
+    faces += "l" if v > w / 2 else "r" if v < -w / 2 else ""
+    return faces
+
+
 def wheels(box9: Sequence[float]) -> np.ndarray:
     """A few points where the four wheels touch the road (what keeps a car from sinking)."""
     cx, cy, cz, l, w, h, yaw = [float(v) for v in box9[:7]]

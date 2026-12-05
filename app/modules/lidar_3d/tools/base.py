@@ -105,7 +105,7 @@ class ToolSpec:
 
 def registered_tools() -> Dict[str, ToolSpec]:
     """Tools by id. The UI enables a menu entry only when its tool is listed here."""
-    from app.modules.lidar_3d.tools import ground_tools, heading, raise_test, snap_tools
+    from app.modules.lidar_3d.tools import ground_tools, heading, raise_test, snap_tools, track
 
     specs = [
         snap_tools.SNAP_FRAME,
@@ -115,6 +115,10 @@ def registered_tools() -> Dict[str, ToolSpec]:
         heading.ALIGN_HEADING,
         heading.CHECK_HEADING,
         ground_tools.FIT_GROUND_TRACK,
+        track.SNAP_SEQUENCE,
+        track.FIX_FLIPS,
+        track.ALIGN_HEADING_TRACK,
+        track.ANALYZE_TRACK,
         raise_test.SPEC,
     ]
     return {spec.id: spec for spec in specs}
