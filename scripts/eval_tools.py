@@ -41,6 +41,8 @@ from app.modules.lidar_3d.tools import ground  # noqa: E402
 from app.modules.lidar_3d.tools.snap import SnapConfig, snap_box  # noqa: E402
 from app.modules.lidar_3d.tools.boxes import bottom_centre  # noqa: E402
 from app.modules.lidar_3d.tools.pointcloud_cache import FrameCloud  # noqa: E402
+from app.modules.lidar_3d.tools.base import ToolBox, ToolContext, ToolInput  # noqa: E402
+from app.modules.lidar_3d.tools.boxes import box9_to_points, points_to_box9  # noqa: E402
 
 DATAROOT = PROJECT_ROOT / "datasets" / "nuscenes"
 
@@ -290,20 +292,233 @@ def eval_snap(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str, An
 
 
 # --------------------------------------------------------------------------------------
+# track: Snap the sequence, Fix 180° flips
+# --------------------------------------------------------------------------------------
+
+
+class SceneClouds:
+    """Stands in for the point cloud cache: the scene's frames are loaded already."""
+
+    def __init__(self, scene: Scene) -> None:
+        self.scene = scene
+
+    def get(self, job_id: int, frame: int) -> FrameCloud:
+        return self.scene.clouds[frame]
+
+    def get_many(self, job_id: int, frames) -> Dict[int, FrameCloud]:
+        return {int(f): self.scene.clouds[int(f)] for f in frames if int(f) in self.scene.clouds}
+
+
+def gt_tracks(scene: Scene) -> Dict[str, List[GTBox]]:
+    out: Dict[str, List[GTBox]] = {}
+    for f in sorted(scene.gt):
+        for gt in scene.gt[f]:
+            out.setdefault(gt.instance, []).append(gt)
+    return out
+
+
+def global_centres(scene: Scene, boxes: Sequence[Tuple[int, np.ndarray]]) -> np.ndarray:
+    return np.array([scene.clouds[f].to_global(np.asarray(b, dtype=np.float64)[None, :3])[0, :2] for f, b in boxes])
+
+
+def eval_track(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str, Any]:
+    from dataclasses import fields
+
+    from app.modules.lidar_3d.tools.track import SequenceConfig, plan_flips, run_snap_sequence
+
+    known = {f.name: f.type for f in fields(SequenceConfig)}
+    overrides = {}
+    for item in args.set:
+        key, value = item.split("=", 1)
+        if key in known:
+            overrides[key] = int(value) if known[key] in (int, "int") else float(value)
+    rng = np.random.default_rng(args.seed)
+    rows: List[Dict[str, Any]] = []
+    tracks_done: List[Dict[str, Any]] = []
+    flip_tp = flip_fp = flip_fn = 0
+    started = time.perf_counter()
+    for scene in scenes:
+        ctx = ToolContext(job_id=1, clouds=SceneClouds(scene))  # type: ignore[arg-type]
+        frames = sorted(scene.clouds)
+        ids = {inst: i + 1 for i, inst in enumerate(sorted({g.instance for f in scene.gt for g in scene.gt[f]}))}
+        for inst, track in gt_tracks(scene).items():
+            pts = np.median([g.n_points for g in track])
+            dist = np.median([math.hypot(g.box9[0], g.box9[1]) for g in track])
+            if len(track) < 5 or pts < args.min_points or dist > args.max_range:
+                continue
+            cid = ids[inst]
+            scale = 1.0 + rng.uniform(-args.size_damage, args.size_damage, 3)
+            starts = []
+            for g in track:
+                b = g.box9.copy()
+                b[0] += rng.uniform(-0.5, 0.5)
+                b[1] += rng.uniform(-0.5, 0.5)
+                b[6] += math.radians(rng.uniform(-10, 10))
+                bottom = b[2] - b[5] / 2
+                b[3:6] = g.box9[3:6] * scale
+                b[2] = bottom + b[5] / 2
+                starts.append(ToolBox(cid, g.category, g.frame, box9_to_points(b)))
+            context = [ToolBox(ids[o.instance], o.category, o.frame, box9_to_points(o.box9))
+                       for g in track for o in scene.gt[g.frame] if o.instance != inst]
+            req = ToolInput(job_id=1, boxes=starts, context=context, frame_range=(frames[0], frames[-1]))
+            t0 = time.perf_counter()
+            res = run_snap_sequence(ctx, req, SequenceConfig(**overrides))
+            took = time.perf_counter() - t0
+            out = {p.frame: points_to_box9(p.points) for p in res.proposals}
+            for g, st in zip(track, starts):
+                end = out.get(g.frame, st.box9)
+                rows.append({"category": g.category, "n_points": g.n_points,
+                             "before": box_errors(st.box9, g), "after": box_errors(end, g)})
+            gt_g = global_centres(scene, [(g.frame, g.box9) for g in track])
+            standing = float(np.linalg.norm(gt_g[-1] - gt_g[0])) < 0.5 and float(np.ptp(gt_g, axis=0).max()) < 0.5
+            res_g = global_centres(scene, [(g.frame, out.get(g.frame, st.box9)) for g, st in zip(track, starts)])
+            tracks_done.append({"category": track[0].category, "frames": len(track), "seconds": took,
+                                "standing": standing,
+                                "spread_gt": float(np.ptp(gt_g, axis=0).max()),
+                                "spread_after": float(np.ptp(res_g, axis=0).max()),
+                                "mean_error_after": float(np.mean(np.linalg.norm(res_g - gt_g, axis=1)))})
+            # Fix 180° flips on the GT track with two frames turned around.
+            flipped = sorted(rng.choice([g.frame for g in track], size=2, replace=False).tolist())
+            boxes = []
+            for g in track:
+                b = g.box9.copy()
+                if g.frame in flipped:
+                    b[6] += math.pi
+                boxes.append(ToolBox(cid, g.category, g.frame, box9_to_points(b)))
+            clouds = {g.frame: scene.clouds[g.frame] for g in track}
+            if g.category not in ("pedestrian", "traffic_cone", "barrier"):
+                plan = plan_flips(boxes, clouds, 0.5)
+                found = set(plan.flips)
+                flip_tp += len(found & set(flipped))
+                flip_fp += len(found - set(flipped))
+                flip_fn += len(set(flipped) - found)
+    elapsed = time.perf_counter() - started
+    print(f"\nSnap the sequence: {len(tracks_done)} tracks, {len(rows)} boxes (GT tracks with >= 5 frames, "
+          f"median >= {args.min_points} points, <= {args.max_range:.0f} m), {elapsed:.1f} s")
+
+    def line(name: str, items: List[Dict[str, Any]], key: str) -> str:
+        c = np.array([r[key]["centre"] for r in items])
+        return (f"  {name:10s} ADE {np.mean(c):.2f} m  centre<0.3 m {pct(int((c < 0.3).sum()), len(c))}  "
+                f"BEV IoU {np.mean([r[key]['iou'] for r in items]):.2f}  "
+                f"ASE {np.mean([r[key]['ase'] for r in items]):.3f}  "
+                f"AOE {np.median([r[key]['aoe'] for r in items]):4.1f}°")
+
+    for title, items in [("all", rows)] + [
+        (f"{lo}-{hi} pts", [r for r in rows if lo <= r["n_points"] < hi]) for lo, hi in ((0, 5), (5, 20), (20, 100), (100, 10**6))
+    ] + [(cat, [r for r in rows if r["category"] == cat]) for cat in sorted({r["category"] for r in rows})]:
+        if not items:
+            continue
+        print(f" {title} ({len(items)} boxes)")
+        print(line("damaged", items, "before"))
+        print(line("sequence", items, "after"))
+    standing = [t for t in tracks_done if t["standing"]]
+    if standing:
+        print(f" standing tracks: {len(standing)}; spread of the centres GT {np.median([t['spread_gt'] for t in standing]):.2f} m, "
+              f"after {np.median([t['spread_after'] for t in standing]):.2f} m (median); "
+              f"mean error after {np.median([t['mean_error_after'] for t in standing]):.2f} m")
+    secs = np.array([t["seconds"] / t["frames"] for t in tracks_done])
+    if len(secs):
+        print(f" time: {1000 * np.median(secs):.0f} ms per frame (median), longest track "
+              f"{max(t['seconds'] for t in tracks_done):.1f} s")
+    prec = flip_tp / max(1, flip_tp + flip_fp)
+    rec = flip_tp / max(1, flip_tp + flip_fn)
+    print(f" Fix 180° flips (2 frames turned per track, vehicles and two-wheelers): precision {prec:.2f}, "
+          f"recall {rec:.2f} ({flip_tp} found, {flip_fp} wrong, {flip_fn} missed)")
+    out: Dict[str, Any] = {"tracks": len(tracks_done), "boxes": len(rows)}
+    for key in ("before", "after"):
+        c = np.array([r[key]["centre"] for r in rows])
+        out[key] = {
+            "ade": float(np.mean(c)) if len(c) else 0.0,
+            "centre_within_0_3": float((c < 0.3).mean()) if len(c) else 0.0,
+            "ase": float(np.mean([r[key]["ase"] for r in rows])) if rows else 0.0,
+            "aoe_median_deg": float(np.median([r[key]["aoe"] for r in rows])) if rows else 0.0,
+        }
+    out["standing_spread_after_m"] = float(np.median([t["spread_after"] for t in standing])) if standing else None
+    out["flips"] = {"precision": prec, "recall": rec}
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# checkid: cut GT tracks, find the cuts again
+# --------------------------------------------------------------------------------------
+
+
+def eval_checkid(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str, Any]:
+    from app.modules.lidar_3d.tools.base import by_frame, by_object
+    from app.modules.lidar_3d.tools.check_id import check_id
+
+    rng = np.random.default_rng(args.seed)
+    results: List[Tuple[float, bool, Dict[str, Any]]] = []
+    true_pairs = 0
+    tracks_total = 0
+    started = time.perf_counter()
+    for scene in scenes:
+        boxes: List[ToolBox] = []
+        truth = set()
+        next_id = 1
+        for inst, track in gt_tracks(scene).items():
+            ids = [next_id] * len(track)
+            next_id += 1
+            n = len(track)
+            if n >= 15 and rng.random() < 0.5:
+                gap = int(rng.integers(5, min(20, n - 6) + 1))
+                start = int(rng.integers(3, n - gap - 3 + 1))
+                kept = list(range(start)) + list(range(start + gap, n))
+                track = [track[i] for i in kept]
+                ids = [ids[0]] * start + [next_id] * (len(track) - start)
+                truth.add((ids[0], next_id))
+                next_id += 1
+            for g, cid in zip(track, ids):
+                boxes.append(ToolBox(cid, g.category, g.frame, box9_to_points(g.box9), server_id=cid))
+        tracks = by_object(boxes)
+        tracks_total += len(tracks)
+        true_pairs += len(truth)
+        out = check_id(tracks, scene.clouds, others=by_frame(boxes), reviewed={}, dt=0.5)
+        for c in out["pairs"]:
+            results.append((c["score"], (c["from_id"], c["to_id"]) in truth, c))
+    elapsed = time.perf_counter() - started
+    results.sort(key=lambda r: -r[0])
+    found = sum(1 for r in results if r[1])
+    print(f"\nCheckID: {tracks_total} tracks, {true_pairs} cut on purpose (5-20 frames dropped), "
+          f"{len(results)} pairs proposed, {elapsed:.1f} s")
+    out_d: Dict[str, Any] = {"tracks": tracks_total, "cuts": true_pairs, "proposed": len(results)}
+    for k in (5, 10, 20, true_pairs, len(results)):
+        top = results[:k]
+        if not top:
+            continue
+        prec = sum(1 for r in top if r[1]) / len(top)
+        print(f"  top {k:3d}: precision {prec:.2f}")
+        out_d[f"precision_top_{k}"] = prec
+    for thr in (0.3, 0.5, 0.7):
+        sel = [r for r in results if r[0] >= thr]
+        prec = sum(1 for r in sel if r[1]) / max(1, len(sel))
+        rec = sum(1 for r in sel if r[1]) / max(1, true_pairs)
+        print(f"  score >= {thr}: {len(sel)} pairs, precision {prec:.2f}, recall {rec:.2f}")
+        out_d[f"score_{thr}"] = {"pairs": len(sel), "precision": prec, "recall": rec}
+    print(f"  recall over all proposals: {found}/{true_pairs}")
+    if args.verbose:
+        for score, ok, c in results[:30]:
+            print(f"    {'OK ' if ok else 'BAD'} {score:.2f} #{c['from_id']} -> #{c['to_id']} {c['label']}/{c['to_label']} "
+                  f"gap {c['gap_frames']} {c['reason']} {c['parts']}")
+    return out_d
+
+
+# --------------------------------------------------------------------------------------
 # main
 # --------------------------------------------------------------------------------------
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=["ground", "snap"])
+    parser.add_argument("what", choices=["ground", "snap", "track", "checkid"])
     parser.add_argument("--scenes", default="train", help="train, val, all, or names separated by commas")
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--min-points", type=int, default=1, help="skip GT boxes with fewer LiDAR points")
     parser.add_argument("--max-range", type=float, default=50.0)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1, help="use every n-th frame")
-    parser.add_argument("--size-damage", type=float, default=0.2, help="snap: size scaled by up to +/- this share")
+    parser.add_argument("--size-damage", type=float, default=0.2,
+                        help="snap, track: size scaled by up to +/- this share (track: the same on every frame)")
     parser.add_argument("--json", type=Path, default=None, help="also write the numbers to this file")
     parser.add_argument("--set", action="append", default=[], help="config override, e.g. --set ring_m=1.5")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -312,7 +527,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ds = NuScenesMini(DATAROOT)
     scenes = [load_scene(ds, name, args.max_frames) for name in scene_names(args.scenes)]
     print(f"Scenes: {', '.join(s.name for s in scenes)} ({sum(len(s.clouds) for s in scenes)} frames)")
-    result = {"ground": eval_ground, "snap": eval_snap}[args.what](scenes, args)
+    result = {"ground": eval_ground, "snap": eval_snap, "track": eval_track, "checkid": eval_checkid}[args.what](scenes, args)
     if args.json:
         args.json.write_text(json.dumps(result, indent=2))
     return 0
