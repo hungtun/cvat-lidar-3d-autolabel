@@ -113,7 +113,75 @@ class _FakeClient:
         self.closed = True
 
 
+class _ChunkClient(_FakeClient):
+    """A CVAT client that also serves data chunks, laid out like CVAT: frame i of the job is member
+    ``i % size`` of chunk ``i // size``, named by its place in the chunk."""
+
+    def __init__(self, frames: Dict[int, bytes], calls: List[int], meta: Dict, chunk_calls: List[int],
+                 shift: int = 0) -> None:
+        super().__init__(frames, calls)
+        self._meta = meta
+        self._chunk_calls = chunk_calls
+        self._shift = shift  # a wrongly laid out server: chunks start this many frames late
+
+    def get_job_data_meta(self, job_id: int) -> Dict:
+        return self._meta
+
+    def download_job_chunk(self, job_id: int, index: int) -> bytes:
+        self._chunk_calls.append(index)
+        step = int(str(self._meta.get("frame_filter") or "step=1").split("=")[1])
+        job = list(range(self._meta["start_frame"], self._meta["stop_frame"] + 1, step))
+        size = self._meta["chunk_size"]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for i, f in enumerate(job[index * size:(index + 1) * size]):
+                zf.writestr(f"{i:06d}.pcd", self._frames.get(f + self._shift, self._frames[f]))
+        return buf.getvalue()
+
+
 class PointCloudCacheTests(unittest.TestCase):
+    def _chunk_cache(self, start: int, stop: int, size: int, shift: int = 0, step: int = 1):
+        frames = {f: _pcd(np.full((2, 4), f, dtype=np.float32), _pose(float(f))) for f in range(start, stop + 2)}
+        meta = {"start_frame": start, "stop_frame": stop, "chunk_size": size,
+                "frame_filter": f"step={step}" if step > 1 else "", "included_frames": None}
+        calls: List[int] = []
+        chunk_calls: List[int] = []
+        cache = PointCloudCache(lambda: _ChunkClient(frames, calls, meta, chunk_calls, shift), workers=2)
+        return cache, calls, chunk_calls
+
+    def test_many_missing_frames_come_from_chunks(self) -> None:
+        cache, calls, chunk_calls = self._chunk_cache(start=10, stop=29, size=8)
+        got = cache.get_many(4, [12, 13, 20, 27])
+        self.assertEqual(sorted(chunk_calls), [0, 1, 2])  # frames 10-17, 18-25, 26-29
+        self.assertEqual(len(calls), 1)                  # one frame downloaded once to check the layout
+        for f, cloud in got.items():
+            np.testing.assert_allclose(cloud.pose[0, 3], float(f))
+            self.assertEqual(cloud.frame, f)
+        cache.get_many(4, [14, 15, 16])
+        self.assertEqual(len(calls), 1)                  # the layout is checked once per job
+        self.assertEqual(sorted(chunk_calls), [0, 0, 1, 2])
+
+    def test_a_stepped_job_maps_frames_to_chunk_places(self) -> None:
+        cache, _calls, chunk_calls = self._chunk_cache(start=0, stop=20, size=4, step=2)
+        got = cache.get_many(4, [8, 10, 12])            # job places 4, 5, 6: chunk 1
+        self.assertEqual(chunk_calls, [1])
+        self.assertEqual(sorted(got), [8, 10, 12])
+        np.testing.assert_allclose([got[f].pose[0, 3] for f in (8, 10, 12)], [8.0, 10.0, 12.0])
+
+    def test_a_wrong_chunk_layout_falls_back_to_frames(self) -> None:
+        cache, calls, chunk_calls = self._chunk_cache(start=0, stop=15, size=8, shift=1)
+        got = cache.get_many(4, [2, 3, 4])
+        np.testing.assert_allclose([got[f].pose[0, 3] for f in (2, 3, 4)], [2.0, 3.0, 4.0])
+        self.assertEqual(chunk_calls, [0])
+        cache.get_many(4, [9, 10, 11])                  # chunks are not tried again for this job
+        self.assertEqual(chunk_calls, [0])
+        self.assertIn(9, calls)
+
+    def test_few_missing_frames_are_downloaded_one_by_one(self) -> None:
+        cache, calls, chunk_calls = self._chunk_cache(start=0, stop=15, size=8)
+        cache.get_many(4, [3, 4])
+        self.assertEqual((sorted(calls), chunk_calls), ([3, 4], []))
+
     def test_parse_frame_reads_points_and_pose(self) -> None:
         pose = _pose(100.0, 50.0, 0.3)
         cloud = parse_frame(7, 3, _pcd(np.array([[1.0, 2.0, 3.0, 0.5], [np.nan, 0, 0, 0]]), pose))
@@ -280,6 +348,25 @@ class ToolsApiTests(unittest.TestCase):
             "job_id": self.JOB, "boxes": self._boxes([0]), "options": {"dz": 5},
         })
         self.assertEqual(too_far.status_code, 400)
+
+    def test_check_id_and_reviewed_pairs(self) -> None:
+        boxes = [
+            {"client_id": 5, "label": "car", "frame": 0, "points": self.CAR, "server_id": 77},
+            {"client_id": 6, "label": "car", "frame": 1, "points": self.CAR, "server_id": 78},
+        ]
+        first = self.tc.post("/api/tools/check-id", json={"job_id": self.JOB, "boxes": boxes})
+        self.assertEqual(first.status_code, 200, first.text)
+        pairs = first.json()["pairs"]
+        self.assertEqual([(c["from_id"], c["to_id"], c["from_server_id"], c["to_server_id"]) for c in pairs],
+                         [(5, 6, 77, 78)])
+        review = {"job_id": self.JOB, "a_server_id": 77, "b_server_id": 78, "decision": "rejected"}
+        self.assertEqual(self.tc.post("/api/tools/check-id/review", json=review).status_code, 200)
+        again = self.tc.post("/api/tools/check-id", json={"job_id": self.JOB, "boxes": boxes}).json()
+        self.assertEqual(again["pairs"], [])
+        listed = self.tc.get(f"/api/tools/check-id/{self.JOB}/reviewed").json()["reviewed"]
+        self.assertEqual([(r["a"], r["b"], r["decision"]) for r in listed], [(77, 78, "rejected")])
+        bad = dict(review, decision="maybe")
+        self.assertEqual(self.tc.post("/api/tools/check-id/review", json=bad).status_code, 422)
 
     def test_settings_change_clears_the_cache(self) -> None:
         self.tc.post("/api/tools/raise-test", json={"job_id": self.JOB, "boxes": self._boxes([0])})

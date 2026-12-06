@@ -52,9 +52,12 @@ class NuScenesSampleInput:
     scene_name: str
     timestamp: int
     location: str
-    points: np.ndarray  # (N, 4) float32 [x, y, z, intensity]
+    points: np.ndarray  # (N, 4) float32 [x, y, z, intensity]; (N, 5) with the age column (points_with_age)
     calib: NuScenesFrameCalib
     images: Dict[str, np.ndarray]  # BGR images keyed by CAM_*
+    # Seconds before the keyframe at which each point was measured (0 for the keyframe's own scan, > 0 for the
+    # earlier sweeps merged into ``points``). None when only the keyframe scan was loaded.
+    point_age_s: Optional[np.ndarray] = None
 
 
 def resolve_nuscenes_dataroot(dataroot: Path | str, version: str = "v1.0-mini") -> Path:
@@ -78,10 +81,22 @@ def _load_table(meta_dir: Path, name: str) -> List[Dict[str, Any]]:
 class NuScenesMini:
     """Lightweight nuScenes dataset reader backed purely by JSON tables + NumPy."""
 
-    def __init__(self, dataroot: Path | str, version: str = "v1.0-mini") -> None:
+    def __init__(
+        self, dataroot: Path | str, version: str = "v1.0-mini", *, n_sweeps: int = 1, sweep_min_range_m: float = 0.0,
+        points_with_age: bool = False,
+    ) -> None:
+        """``n_sweeps`` > 1 merges that many LIDAR_TOP scans (the keyframe and the sweeps before it, about
+        0.05 s apart) into every sample's points, moved into the keyframe's LIDAR_TOP frame with the ego poses.
+        Points of the earlier sweeps closer than ``sweep_min_range_m`` (bird's-eye) are left out: near objects have
+        points enough, and moving ones would leave a trail. With ``points_with_age`` a sample's points get a 5th
+        column, each point's age in seconds (0 = the keyframe's own scan), which the pipeline uses to tell the
+        scans apart."""
         self.root = resolve_nuscenes_dataroot(dataroot, version)
         self.version = version
         self.meta_dir = self.root / version
+        self.n_sweeps = max(1, int(n_sweeps))
+        self.sweep_min_range_m = max(0.0, float(sweep_min_range_m))
+        self.points_with_age = bool(points_with_age)
 
         self.scenes: List[Dict[str, Any]] = _load_table(self.meta_dir, "scene")
         self.scenes_by_name: Dict[str, Dict[str, Any]] = {s["name"]: s for s in self.scenes}
@@ -109,7 +124,9 @@ class NuScenesMini:
         }
 
         self.sd_by_sample_chan: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self.sd_by_tok: Dict[str, Dict[str, Any]] = {}
         for sd in _load_table(self.meta_dir, "sample_data"):
+            self.sd_by_tok[sd["token"]] = sd
             if not sd.get("is_key_frame", False):
                 continue
             cs = self.cs_by_tok.get(sd["calibrated_sensor_token"], {})
@@ -248,10 +265,50 @@ class NuScenesMini:
             timestamp=meta["timestamp"],
         )
 
+    def _sd_lidar_to_global(self, sd: Dict[str, Any]) -> np.ndarray:
+        cs = self.cs_by_tok[sd["calibrated_sensor_token"]]
+        ep = self.ep_by_tok[sd["ego_pose_token"]]
+        return make_T(quat_to_rot(ep["rotation"]), ep["translation"]) @ make_T(quat_to_rot(cs["rotation"]), cs["translation"])
+
+    def load_lidar_points(self, sample_token: str, n_sweeps: Optional[int] = None) -> Tuple[np.ndarray, np.ndarray]:
+        """Points ``(N, 4)`` [x, y, z, intensity] in the keyframe's LIDAR_TOP frame, and each point's age in seconds.
+
+        With ``n_sweeps`` > 1 the sweeps recorded before the keyframe (following ``prev`` within the scene) are
+        added after the keyframe's own points; every sweep is moved through the global frame with its own ego
+        pose, so static objects line up. Moving objects leave a trail of up to ``(n_sweeps - 1) * 0.05`` s.
+        """
+        n = self.n_sweeps if n_sweeps is None else max(1, int(n_sweeps))
+        key = self.sd_by_sample_chan.get((sample_token, "LIDAR_TOP"))
+        if key is None:
+            raise RuntimeError(f"Sample {sample_token} missing LIDAR_TOP keyframe.")
+        points = np.fromfile(str(self.root / key["filename"]), dtype=np.float32).reshape(-1, 5)[:, :4].copy()
+        if n == 1:
+            return points, np.zeros(len(points), dtype=np.float32)
+        to_key = np.linalg.inv(self._sd_lidar_to_global(key))
+        parts, ages = [points], [np.zeros(len(points), dtype=np.float32)]
+        sd = key
+        for _ in range(n - 1):
+            prev = sd.get("prev")
+            if not prev or prev not in self.sd_by_tok:
+                break
+            sd = self.sd_by_tok[prev]
+            path = self.root / sd["filename"]
+            if not path.is_file():
+                break
+            pts = np.fromfile(str(path), dtype=np.float32).reshape(-1, 5)[:, :4].copy()
+            M = to_key @ self._sd_lidar_to_global(sd)
+            pts[:, :3] = (pts[:, :3].astype(np.float64) @ M[:3, :3].T + M[:3, 3]).astype(np.float32)
+            if self.sweep_min_range_m > 0:
+                pts = pts[np.hypot(pts[:, 0], pts[:, 1]) >= self.sweep_min_range_m]
+            parts.append(pts)
+            ages.append(np.full(len(pts), (key["timestamp"] - sd["timestamp"]) * 1e-6, dtype=np.float32))
+        return np.concatenate(parts), np.concatenate(ages)
+
     def load_sample(self, sample_token: str, *, load_images: bool = True) -> NuScenesSampleInput:
         meta = self.sample_meta(sample_token)
-        bin_path = self.lidar_path(sample_token)
-        points = np.fromfile(str(bin_path), dtype=np.float32).reshape(-1, 5)[:, :4].copy()
+        points, ages = self.load_lidar_points(sample_token)
+        if self.points_with_age:
+            points = np.column_stack([points, ages]).astype(np.float32)
         calib = self.build_frame_calib(sample_token)
 
         images: Dict[str, np.ndarray] = {}
@@ -269,6 +326,7 @@ class NuScenesMini:
             points=points,
             calib=calib,
             images=images,
+            point_age_s=ages if self.n_sweeps > 1 else None,
         )
 
     def _ann_velocity(self, ann: Dict[str, Any]) -> Optional[List[float]]:

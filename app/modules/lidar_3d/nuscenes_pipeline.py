@@ -151,6 +151,40 @@ class NuScenesPipelineConfig:
     gap_fill_max_frames: int = 2
     single_frame_min_conf: float = 0.34
     max_vehicle_yaw_rate_deg: float = 25.0
+    # Walking pedestrians face where they walk: on a moving track, once the smoothed speed reaches this (m/s), the
+    # heading is turned to within ped_velocity_yaw_max_dev_deg of the velocity. 0 leaves pedestrian headings alone.
+    ped_velocity_yaw_min_speed: float = 0.0
+    ped_velocity_yaw_max_dev_deg: float = 30.0
+    # Lane rule for vehicles lying along the ego's axis: a car this far (m) or less to the oncoming side of the
+    # LiDAR still counts as going our way (left of it in right-hand traffic, right of it in left-hand traffic).
+    # None keeps the old split: 1.5 m in right-hand traffic, 0 m in left-hand traffic.
+    lane_same_dir_margin_m: Optional[float] = None
+    # Vehicles across the ego's axis: "bumper" turns the heading by the LiDAR span on each side of the centre;
+    # "face_sensor" points the front at the LiDAR. On mini_train / mini_val the bumper rule left 43 % / 42 % of
+    # these cars the right way round, facing the sensor 60 % / 71 % (parked cars mostly face the road).
+    cross_heading_rule: str = "bumper"
+    # Articulated trucks: a truck cluster this long (m) or longer that also matched a 2D trailer detection is a
+    # tractor pulling a trailer, so it becomes a truck box (the truck prior's length, at the front) and a trailer box
+    # hitched behind it (the trailer prior's length, its nose articulated_hitch_m over the tractor). 0 turns this off.
+    articulated_min_len_m: float = 0.0
+    articulated_hitch_m: float = 1.9
+    # Trailer boxes fitted from fewer LiDAR points than this are dropped: a few points stretched to the 14 m prior.
+    trailer_min_pts: int = 0
+    # Walls are not vehicles: a camera-frustum vehicle box (not a LiDAR-first cluster) with at most
+    # overhead_max_pts points is dropped when at least overhead_ratio of its cluster points (and at least 3) have a
+    # point straight over them, overhead_gap_m or more above the box roof. A car seen in a shop window lands on the
+    # facade behind the glass, which carries on upwards; a real car has sky, or at most a tree canopy, over it.
+    # 0 turns this off.
+    overhead_ratio: float = 0.0
+    overhead_gap_m: float = 0.6
+    overhead_max_pts: int = 30
+    # Classes whose length the camera may shorten: when the LiDAR extent is shorter than the size-prior floor (90 % of
+    # the prior), the fitter also tries the measured length (no shorter than the class's lower size bound) and keeps
+    # it if the box then reprojects onto the untruncated 2D boxes at least camera_size_margin better. A 7.4 m shuttle
+    # bus was drawn 9.8 m long (0.9 x the 10.9 m bus prior). The tracker then locks the track to the shortened length
+    # when the camera shortened most of the frames it could check. Empty turns this off.
+    camera_size_classes: List[str] = field(default_factory=list)
+    camera_size_margin: float = 0.0
     track_match_dist_m: float = 3.0
     track_ema_alpha: float = 0.55
     barrier_split_len_m: float = 2.65
@@ -167,6 +201,12 @@ class NuScenesPipelineConfig:
     lidar_first_voxel_res_m: float = 0.20
     lidar_first_dense_pts: int = 40
     min_vehicle_pts: int = 0
+    # When the frame's points carry their age (a 5th column, seconds before the keyframe; see
+    # NuScenesMini(n_sweeps=...)): a cluster needs this many points of the keyframe's own scan, its point count
+    # (LQS, tracker) is that keyframe count, and pedestrians / two-wheelers / barriers use the keyframe scan only.
+    # Merged sweeps then only add shape to objects the keyframe scan already sees, and the trail a moving object
+    # leaves in the older sweeps cannot become a box.
+    sweep_min_key_pts: int = 2
 
     def to_dict(self) -> Dict[str, Any]:
         raw = asdict(self)
@@ -223,6 +263,16 @@ class NuScenesPipelineConfig:
             "gap_fill_max_frames",
             "single_frame_min_conf",
             "max_vehicle_yaw_rate_deg",
+            "ped_velocity_yaw_min_speed",
+            "ped_velocity_yaw_max_dev_deg",
+            "lane_same_dir_margin_m",
+            "articulated_min_len_m",
+            "articulated_hitch_m",
+            "trailer_min_pts",
+            "overhead_ratio",
+            "overhead_gap_m",
+            "overhead_max_pts",
+            "camera_size_margin",
             "track_match_dist_m",
             "track_ema_alpha",
             "barrier_split_len_m",
@@ -239,7 +289,12 @@ class NuScenesPipelineConfig:
             "lidar_first_voxel_res_m",
             "lidar_first_dense_pts",
             "min_vehicle_pts",
+            "sweep_min_key_pts",
         )
+        if isinstance(data.get("camera_size_classes"), list):
+            cfg.camera_size_classes = [str(c) for c in data["camera_size_classes"]]
+        if data.get("cross_heading_rule") in ("bumper", "face_sensor"):
+            cfg.cross_heading_rule = str(data["cross_heading_rule"])
         if data.get("vru_heading_mode") in ("full", "simplified"):
             cfg.vru_heading_mode = str(data["vru_heading_mode"])
         for fld in scalar_fields:
@@ -249,7 +304,7 @@ class NuScenesPipelineConfig:
                     setattr(cfg, fld, bool(data[fld]))
                 elif isinstance(cur, int):
                     setattr(cfg, fld, int(data[fld]))
-                elif isinstance(cur, float):
+                elif isinstance(cur, float) or (cur is None and isinstance(data[fld], (int, float))):
                     setattr(cfg, fld, float(data[fld]))
         return cfg
 
@@ -483,6 +538,26 @@ class _LocalGroundEstimator:
         return float(np.clip(local_z, base_z - 0.45, base_z + 0.45))
 
 
+def _wall_over_cluster(
+    cluster_xyz: np.ndarray, pts_xyz: np.ndarray, roof_z: float, gap_m: float, radius_m: float = 0.3
+) -> int:
+    """How many of a cluster's points have another point straight over them (within ``radius_m`` across) from
+    ``gap_m`` above the box roof up to 6 m above it: the cluster is the foot of a wall rather than a vehicle."""
+    if len(cluster_xyz) == 0:
+        return 0
+    lo, hi = roof_z + gap_m, roof_z + 6.0
+    high = pts_xyz[(pts_xyz[:, 2] >= lo) & (pts_xyz[:, 2] < hi), :2]
+    if len(high) == 0:
+        return 0
+    c_xy = np.asarray(cluster_xyz[:, :2], dtype=np.float64)
+    box_lo, box_hi = c_xy.min(axis=0) - radius_m, c_xy.max(axis=0) + radius_m
+    high = high[np.all((high >= box_lo) & (high <= box_hi), axis=1)]
+    if len(high) == 0:
+        return 0
+    d2 = ((c_xy[:, None, :] - high[None, :, :]) ** 2).sum(axis=2)
+    return int(np.count_nonzero(d2.min(axis=1) <= radius_m * radius_m))
+
+
 @dataclass
 class _CandidateCluster:
     cls_type: str
@@ -495,6 +570,8 @@ class _CandidateCluster:
     comp_id: int = -1
     fov_partial: bool = False
     lidar_first: bool = False
+    # Best confidence of a 2D trailer detection on this cluster (any branch); 0 when none.
+    trailer_conf: float = 0.0
 
 
 @dataclass
@@ -1049,6 +1126,7 @@ class NuScenesFrustumPipeline:
                     comp_id=int(cid),
                     fov_partial=fov_partial,
                     lidar_first=True,
+                    trailer_conf=max((float(m[2].confidence) for m in matches if m[2].cls_type == "trailer"), default=0.0),
                 )
             )
             claimed_lidar_mask[clean_idx] = True
@@ -1501,12 +1579,21 @@ class NuScenesFrustumPipeline:
         cam_trunc = [self._is_det_truncated(det_obj, cam_obj) for _cn, det_obj, cam_obj in valid_cams]
         all_trunc = bool(valid_cams) and all(cam_trunc)
         cam_weights = np.array([0.15 if t else 1.0 for t in cam_trunc], dtype=np.float64)
+        # Untruncated 2D boxes show the object's whole extent; they may shorten a prior-floored length.
+        size_cams = (
+            [(det_o, cam_o) for (_cn, det_o, cam_o), t in zip(valid_cams, cam_trunc) if not t]
+            if cls_type in self.config.camera_size_classes
+            else []
+        )
 
         best_score = -1e9
         best_box: Optional[np.ndarray] = None
         best_iou = 0.0
 
         sparse = len(pts_xyz) < 12
+        # Read by extract_frame_candidates: the tracker trusts a camera-shortened length only among frames whose
+        # length the camera could check (a bus leaving the image edge cannot say it is long).
+        self._fit_size_checked = bool(size_cams) and not sparse
         heavy_cls = cls_type in ("truck", "bus", "trailer", "construction_vehicle")
         dense_large = heavy_cls and len(pts_xyz) >= 40
         dense_lf = lidar_first and len(pts_xyz) >= int(self.config.lidar_first_dense_pts)
@@ -1562,6 +1649,18 @@ class NuScenesFrustumPipeline:
             else:
                 cand_l = float(np.clip(max(obs_l, prior_l * 0.90), prior_l * lo_s, prior_l * hi_s))
                 cand_w = float(np.clip(max(obs_w, prior_w * 0.90), prior_w * lo_s, prior_w * hi_s))
+
+            if size_cams and not sparse and obs_l < cand_l - 0.5:
+                alt_l = float(max(obs_l, prior_l * lo_s))
+
+                def _cam_iou(length: float) -> float:
+                    cx_l = mn_x + 0.5 * length if abs(mn_x) < abs(mx_x) else mx_x - 0.5 * length
+                    c_l = np.array([cx_l, 0.5 * (mn_y + mx_y)], dtype=np.float64) @ R
+                    t = np.array([c_l[0], c_l[1], center_z, length, cand_w, final_h, yaw_cand], dtype=np.float64)
+                    return float(np.mean([compute_box_reprojection_iou(t, cam_o, det_o.box2d) for det_o, cam_o in size_cams]))
+
+                if _cam_iou(alt_l) >= _cam_iou(cand_l) + float(self.config.camera_size_margin):
+                    cand_l = alt_l
 
             # Sensor origin is at (0,0), so anchor the face closer to origin
             near_x = mn_x + 0.5 * cand_l if abs(mn_x) < abs(mx_x) else mx_x - 0.5 * cand_l
@@ -1662,6 +1761,31 @@ class NuScenesFrustumPipeline:
         box7[6] = float(res.yaw)
         return f"vru_{res.source}"
 
+    def _split_articulated(
+        self, box7: np.ndarray, pts_xyz: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, int, int]:
+        """Split one box over a tractor and its trailer (heading already decided) into a truck box at the front and
+        a trailer box hitched behind it. Returns (truck box7, trailer box7, truck points, trailer points)."""
+        yaw = float(box7[6])
+        u = np.array([math.cos(yaw), math.sin(yaw)], dtype=np.float64)
+        length = float(box7[3])
+        front = np.asarray(box7[:2], dtype=np.float64) + 0.5 * length * u
+        bottom = float(box7[2]) - 0.5 * float(box7[5])
+        hitch = float(self.config.articulated_hitch_m)
+        truck_l = min(float(self.config.class_priors["truck"][0]), length - 1.0)
+        tl, tw, th = (float(v) for v in self.config.class_priors["trailer"])
+        trailer_l = max(tl, length - truck_l + hitch)
+        truck = np.array(box7, dtype=np.float64)
+        truck[:2] = front - 0.5 * truck_l * u
+        truck[3] = truck_l
+        trailer_front = front - (truck_l - hitch) * u
+        c_tr = trailer_front - 0.5 * trailer_l * u
+        trailer = np.array([c_tr[0], c_tr[1], bottom + 0.5 * th, trailer_l, tw, th, yaw], dtype=np.float64)
+        along = (np.asarray(pts_xyz[:, :2], dtype=np.float64) - front) @ u   # 0 at the front, negative behind
+        n_truck = int(np.count_nonzero(along >= -truck_l))
+        n_trailer = int(np.count_nonzero(along < -(truck_l - hitch)))
+        return truck, trailer, n_truck, n_trailer
+
     def _disambiguate_heading_ego_frame(
         self,
         yaw: float,
@@ -1682,14 +1806,21 @@ class NuScenesFrustumPipeline:
 
         # If aligned with ego travel axis (within ~50 deg), apply lane-direction rule
         if abs(float(np.dot(u_yaw, e_fwd))) >= 0.64:
+            margin = self.config.lane_same_dir_margin_m
             if left_hand_traffic:
                 # LHT (Singapore): left lane moves WITH ego, right lane moves OPPOSITE ego
-                same_dir = lateral_right <= 0.0
+                same_dir = lateral_right <= (0.0 if margin is None else float(margin))
             else:
                 # RHT (Boston / default): right lane moves WITH ego, left lane moves OPPOSITE ego
-                same_dir = lateral_right >= -1.5
+                same_dir = lateral_right >= -(1.5 if margin is None else float(margin))
             desired = e_fwd if same_dir else -e_fwd
             if float(np.dot(u_yaw, desired)) < 0.0:
+                yaw = wrap_angle(yaw + math.pi)
+            return yaw
+
+        if self.config.cross_heading_rule == "face_sensor":
+            # Cross-street vehicle: point the front at the LiDAR (at the origin).
+            if float(np.dot(center_xy[:2], u_yaw)) > 0.0:
                 yaw = wrap_angle(yaw + math.pi)
             return yaw
 
@@ -1925,6 +2056,10 @@ class NuScenesFrustumPipeline:
         non_ground_pts = pts_clean[~ground_mask]
         if len(non_ground_pts) < 5:
             return []
+        # Points of merged sweeps carry their age in a 5th column: which ones are the keyframe's own scan.
+        is_key: Optional[np.ndarray] = (
+            non_ground_pts[:, 4] <= 1e-3 if non_ground_pts.ndim == 2 and non_ground_pts.shape[1] >= 5 else None
+        )
 
         # Step 2b: Global 360-deg rigid-vehicle connected components across camera seams
         pt_to_comp, comp_to_indices = self._extract_global_vehicle_components(
@@ -1939,9 +2074,14 @@ class NuScenesFrustumPipeline:
                 proj_cache[cam_name] = project_lidar_points_to_cam(non_ground_pts[:, :3], cam)
         vru_by_cam, veh_by_cam = self._collect_valid_dets(dets_by_cam, global_confidence_floor)
 
-        # Step 3b (Branch B): Camera-first VRU & barrier extraction (marks pedestrian points first)
+        # Step 3b (Branch B): Camera-first VRU & barrier extraction (marks pedestrian points first). People and
+        # bikes move, so older sweeps would smear them: this branch sees the keyframe scan only.
+        vru_proj = (
+            proj_cache if is_key is None
+            else {cn: (p2d, dz, fov & is_key) for cn, (p2d, dz, fov) in proj_cache.items()}
+        )
         vru_clusters, vru_claimed_by_cam, ped_claimed_mask = self._extract_vru_and_barrier_clusters(
-            non_ground_pts, calib, vru_by_cam, proj_cache
+            non_ground_pts, calib, vru_by_cam, vru_proj
         )
 
         # Step 3c (Branch A1): LiDAR-first rigid vehicles from 360-deg 3D components -> 6-camera consensus
@@ -1984,10 +2124,11 @@ class NuScenesFrustumPipeline:
         coupled_clusters = self._couple_riders_to_bikes(merged_clusters, non_ground_pts, calib)
 
         # Step 6: Per-class 3D fitting + 2D-3D consistency gate
-        fitted_items: List[Tuple[str, np.ndarray, float, str, float, int, int, str, bool]] = []
+        fitted_items: List[Tuple[str, np.ndarray, float, str, float, int, int, str, bool, bool]] = []
         covered_for_mono: List[Tuple[str, np.ndarray]] = []
         for cl in coupled_clusters:
             pts_c = non_ground_pts[cl.point_indices]
+            self._fit_size_checked = False
             fit_out = self._fit_oriented_box(
                 cl.cls_type,
                 pts_c[:, :3],
@@ -2002,7 +2143,14 @@ class NuScenesFrustumPipeline:
             if fit_out is None:
                 continue
             box7, best_iou, valid_kpts, yaw_source = fit_out
-            n_pts = len(pts_c)
+            size_checked = bool(self._fit_size_checked)
+            # Single-scan points from here on (gates, LQS, tracker).
+            if is_key is not None:
+                n_pts = int(np.count_nonzero(is_key[cl.point_indices]))
+                if n_pts < int(self.config.sweep_min_key_pts):
+                    continue      # only older sweeps: the trail of a moving object, or nothing the keyframe sees
+            else:
+                n_pts = len(pts_c)
 
             if math.hypot(float(box7[0]), float(box7[1])) > CLASS_MAX_RANGE_M.get(cl.cls_type, 50.0):
                 continue
@@ -2037,6 +2185,21 @@ class NuScenesFrustumPipeline:
 
             if cl.cls_type in VEHICLE_CLASSES and int(self.config.min_vehicle_pts) > 0 and n_pts < int(self.config.min_vehicle_pts):
                 continue
+            if cl.cls_type == "trailer" and n_pts < int(self.config.trailer_min_pts):
+                continue
+            if (
+                float(self.config.overhead_ratio) > 0.0
+                and cl.cls_type in VEHICLE_CLASSES
+                and not cl.lidar_first
+                and n_pts <= int(self.config.overhead_max_pts)
+            ):
+                roof_z = float(box7[2]) + 0.5 * float(box7[5])
+                n_wall = _wall_over_cluster(pts_c[:, :3], points[:, :3], roof_z, float(self.config.overhead_gap_m))
+                if n_wall >= max(3, float(self.config.overhead_ratio) * len(pts_c)):
+                    # The box stands against a wall that carries on above it. Keep the 2D detection covered, or
+                    # the monocular fallback would put the box back with no points at all.
+                    covered_for_mono.append((cl.cls_type, box7))
+                    continue
 
             if cl.cls_type in ("car", "truck", "bus") and n_pts < 10:
                 obs_span = np.ptp(pts_c[:, :2], axis=0)
@@ -2048,6 +2211,20 @@ class NuScenesFrustumPipeline:
             ):
                 box7[6] = self._disambiguate_heading_ego_frame(
                     float(box7[6]), box7[:2], pts_c[:, :3], calib
+                )
+
+            if (
+                cl.cls_type == "truck"
+                and cl.trailer_conf > 0.0
+                and float(self.config.articulated_min_len_m) > 0.0
+                and float(box7[3]) >= float(self.config.articulated_min_len_m)
+            ):
+                key_pts = pts_c[is_key[cl.point_indices], :3] if is_key is not None else pts_c[:, :3]
+                box7, trailer7, n_pts, n_trailer = self._split_articulated(box7, key_pts)
+                covered_for_mono.append(("trailer", trailer7))
+                fitted_items.append(
+                    ("trailer", trailer7, float(cl.trailer_conf), cl.primary_cam, float(best_iou), n_trailer,
+                     0, yaw_source, False, False)
                 )
 
             covered_for_mono.append((cl.cls_type, box7))
@@ -2062,6 +2239,7 @@ class NuScenesFrustumPipeline:
                     valid_kpts,
                     yaw_source,
                     False,
+                    size_checked,
                 )
             )
 
@@ -2077,11 +2255,13 @@ class NuScenesFrustumPipeline:
         for cls_type, box7, score2d, cam_name, iou, valid_kpts, y_src in mono_items:
             if cls_type in VEHICLE_CLASSES and int(self.config.min_vehicle_pts) > 0:
                 continue
-            fitted_items.append((cls_type, box7, score2d, cam_name, iou, 0, valid_kpts, y_src, True))
+            if cls_type == "trailer" and int(self.config.trailer_min_pts) > 0:
+                continue      # no LiDAR points at all
+            fitted_items.append((cls_type, box7, score2d, cam_name, iou, 0, valid_kpts, y_src, True, False))
 
         # Score & apply strict non-overlap NMS
         cands: List[FrameCandidate3D] = []
-        for cls_type, box7, score2d, cam_name, best_iou, n_pts, valid_kpts, y_src, is_mono in fitted_items:
+        for cls_type, box7, score2d, cam_name, best_iou, n_pts, valid_kpts, y_src, is_mono, size_checked in fitted_items:
             lqs_cls = "Car" if cls_type in VEHICLE_CLASSES + ("barrier",) else "Pedestrian"
             lqs_res = self._lqs_scorer.evaluate(
                 cls_type=lqs_cls,
@@ -2106,6 +2286,7 @@ class NuScenesFrustumPipeline:
                     branch_attr=branch_attr,
                     camera=cam_name,
                     is_monocular=is_mono,
+                    camera_size_checked=size_checked,
                 )
             )
 

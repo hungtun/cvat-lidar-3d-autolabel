@@ -17,6 +17,15 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from app.modules.lidar_3d.nuscenes_profile import NuScenesFrameCalib, wrap_angle
+from app.modules.lidar_3d.track_math import (
+    axis_angle_diff as _axis_angle_diff,
+    axis_offsets as _axis_offsets,
+    axis_yaw as _axis_yaw,
+    interp_angle as _interp_angle,
+    rts_smooth,
+    weighted_median as _weighted_median,
+    weighted_quantile as _weighted_quantile,
+)
 from app.modules.lidar_3d.pose_frustum_runner import (
     CuboidPrediction3D,
     box7_to_cvat_cuboid16,
@@ -61,6 +70,25 @@ class FrameCandidate3D:
     branch_attr: str
     camera: str
     is_monocular: bool = False
+    camera_size_checked: bool = False  # an untruncated 2D box could shorten the length (camera_size_classes)
+
+
+# A trailer's nose rides over the tractor's fifth wheel, so the two boxes of a hitched pair overlap by up to this much.
+HITCH_MAX_OVERLAP_M = 3.0
+
+
+def hitched_pair(cls_a: str, box_a: Sequence[float], cls_b: str, box_b: Sequence[float]) -> bool:
+    """A truck and a trailer coupled end to end (``box7``: cx, cy, cz, l, w, h, yaw): one axis within 20 deg,
+    side by side within 0.6 m, ends overlapping by at most HITCH_MAX_OVERLAP_M. Two objects, not a duplicate."""
+    if {cls_a, cls_b} != {"truck", "trailer"}:
+        return False
+    if math.degrees(_axis_angle_diff(float(box_a[6]), float(box_b[6]))) > 20.0:
+        return False
+    ux, uy = math.cos(float(box_a[6])), math.sin(float(box_a[6]))
+    dx, dy = float(box_b[0]) - float(box_a[0]), float(box_b[1]) - float(box_a[1])
+    if abs(dx * uy - dy * ux) > 0.6:
+        return False
+    return abs(dx * ux + dy * uy) >= 0.5 * (float(box_a[3]) + float(box_b[3])) - HITCH_MAX_OVERLAP_M
 
 
 def bev_oriented_overlap(b1: Sequence[float], b2: Sequence[float]) -> Tuple[float, float]:
@@ -143,6 +171,8 @@ def apply_strict_non_overlap_nms(
         for k in kept:
             k_cls = k.cls_type
             k_box = k.box7
+            if hitched_pair(c_cls, c_box, k_cls, k_box):
+                continue
             iou, ios = bev_oriented_overlap(c_box, k_box)
 
             if c_cls in RIGID_VEHICLE_CLASSES and k_cls in RIGID_VEHICLE_CLASSES:
@@ -223,29 +253,6 @@ def _obs_time_s(o: "_TrackObs") -> float:
     return float(o.timestamp) * 1e-6 if o.timestamp > 0 else 0.5 * float(o.frame_idx)
 
 
-def _axis_yaw(yaws: Sequence[float], weights: Sequence[float]) -> float:
-    """Weighted mean heading axis (mod pi) of `yaws`."""
-    w = np.asarray(weights, dtype=np.float64)
-    y = np.asarray(yaws, dtype=np.float64)
-    c2 = float(np.sum(w * np.cos(2.0 * y)))
-    s2 = float(np.sum(w * np.sin(2.0 * y)))
-    if abs(c2) + abs(s2) <= 1e-9:
-        return float(y[-1]) if len(y) else 0.0
-    return 0.5 * math.atan2(s2, c2)
-
-
-def _axis_offsets(dxy: np.ndarray, axis: float) -> Tuple[float, float]:
-    """|along|, |across| components of `dxy` relative to the axis yaw."""
-    c, s = math.cos(axis), math.sin(axis)
-    return abs(c * float(dxy[0]) + s * float(dxy[1])), abs(-s * float(dxy[0]) + c * float(dxy[1]))
-
-
-def _axis_angle_diff(a: float, b: float) -> float:
-    """Angle between two axes (mod pi), in [0, pi/2]."""
-    d = abs(wrap_angle(float(a) - float(b))) % math.pi
-    return min(d, math.pi - d)
-
-
 def box_lidar_to_global(box7: Sequence[float], T_l2g: np.ndarray) -> np.ndarray:
     """Convert `[cx, cy, cz, l, w, h, yaw]` from LIDAR_TOP to global frame."""
     c_l = np.array([float(box7[0]), float(box7[1]), float(box7[2]), 1.0], dtype=np.float64)
@@ -272,116 +279,6 @@ def box_global_to_lidar(box7_g: Sequence[float], T_g2l: np.ndarray) -> np.ndarra
         [c_l[0], c_l[1], c_l[2], float(box7_g[3]), float(box7_g[4]), float(box7_g[5]), yaw_l],
         dtype=np.float64,
     )
-
-
-def rts_smooth(
-    obs_xy: np.ndarray,
-    dt_list: Sequence[float],
-    meas_std: float = 0.35,
-    accel_std: float = 1.8,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """2D constant-velocity Kalman Filter + Rauch-Tung-Striebel backward smoother."""
-    n = len(obs_xy)
-    if n == 0:
-        return np.empty((0, 2), dtype=np.float64), np.empty((0, 2), dtype=np.float64)
-    if n == 1:
-        return obs_xy.astype(np.float64).copy(), np.zeros((1, 2), dtype=np.float64)
-
-    H = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], dtype=np.float64)
-    R = np.diag([meas_std ** 2, meas_std ** 2])
-    I4 = np.eye(4, dtype=np.float64)
-
-    dt1 = float(np.clip(dt_list[1], 0.1, 2.5))
-    vx0 = float(obs_xy[1, 0] - obs_xy[0, 0]) / dt1
-    vy0 = float(obs_xy[1, 1] - obs_xy[0, 1]) / dt1
-    x = np.array([float(obs_xy[0, 0]), float(obs_xy[0, 1]), vx0, vy0], dtype=np.float64)
-    P = np.diag([0.5, 0.5, 2.5, 2.5]).astype(np.float64)
-
-    x_filt = np.zeros((n, 4), dtype=np.float64)
-    P_filt = np.zeros((n, 4, 4), dtype=np.float64)
-    x_pred = np.zeros((n, 4), dtype=np.float64)
-    P_pred = np.zeros((n, 4, 4), dtype=np.float64)
-    F_list = np.zeros((n, 4, 4), dtype=np.float64)
-
-    x_filt[0] = x
-    P_filt[0] = P
-
-    sigma2 = accel_std ** 2
-    for k in range(1, n):
-        dt = float(np.clip(dt_list[k], 0.1, 2.5))
-        F = np.array(
-            [
-                [1.0, 0.0, dt, 0.0],
-                [0.0, 1.0, 0.0, dt],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-            dtype=np.float64,
-        )
-        G = np.array(
-            [
-                [0.5 * dt * dt, 0.0],
-                [0.0, 0.5 * dt * dt],
-                [dt, 0.0],
-                [0.0, dt],
-            ],
-            dtype=np.float64,
-        )
-        Q = G @ (sigma2 * np.eye(2, dtype=np.float64)) @ G.T
-
-        xp = F @ x
-        Pp = F @ P @ F.T + Q
-        x_pred[k] = xp
-        P_pred[k] = Pp
-        F_list[k] = F
-
-        z = obs_xy[k].astype(np.float64)
-        y_res = z - (H @ xp)
-        S = H @ Pp @ H.T + R
-        K = Pp @ H.T @ np.linalg.inv(S)
-        x = xp + K @ y_res
-        I_KH = I4 - K @ H
-        P = I_KH @ Pp @ I_KH.T + K @ R @ K.T
-
-        x_filt[k] = x
-        P_filt[k] = P
-
-    x_sm = x_filt.copy()
-    P_sm = P_filt.copy()
-    for k in range(n - 2, -1, -1):
-        F_next = F_list[k + 1]
-        C = P_filt[k] @ F_next.T @ np.linalg.inv(P_pred[k + 1])
-        x_sm[k] = x_filt[k] + C @ (x_sm[k + 1] - x_pred[k + 1])
-        P_sm[k] = P_filt[k] + C @ (P_sm[k + 1] - P_pred[k + 1]) @ C.T
-
-    return x_sm[:, :2], x_sm[:, 2:4]
-
-
-def _weighted_quantile(values: Sequence[float], weights: Sequence[float], q: float = 0.5) -> float:
-    """Return weighted quantile `q` (in [0, 1]) of `values`."""
-    arr_v = np.asarray(values, dtype=np.float64)
-    arr_w = np.asarray(weights, dtype=np.float64)
-    if len(arr_v) == 0:
-        return 0.0
-    q_clamped = float(np.clip(q, 0.0, 1.0))
-    if len(arr_v) == 1 or float(np.sum(arr_w)) <= 1e-9:
-        return float(np.quantile(arr_v, q_clamped))
-    order = np.argsort(arr_v)
-    v_s = arr_v[order]
-    w_s = np.maximum(1e-6, arr_w[order])
-    cum = np.cumsum(w_s)
-    idx = int(np.searchsorted(cum, q_clamped * float(cum[-1])))
-    idx = min(max(0, idx), len(v_s) - 1)
-    return float(v_s[idx])
-
-
-def _weighted_median(values: Sequence[float], weights: Sequence[float]) -> float:
-    return _weighted_quantile(values, weights, q=0.5)
-
-
-def _interp_angle(a0: float, a1: float, alpha: float) -> float:
-    diff = wrap_angle(float(a1) - float(a0))
-    return wrap_angle(float(a0) + float(alpha) * diff)
 
 
 @dataclass
@@ -446,6 +343,8 @@ class NuScenesGlobalTracker:
         self.gap_fill_max_frames = int(getattr(config, "gap_fill_max_frames", 2))
         self.single_frame_min_conf = float(getattr(config, "single_frame_min_conf", 0.34))
         self.max_vehicle_yaw_rate_deg = float(getattr(config, "max_vehicle_yaw_rate_deg", 25.0))
+        self.ped_vel_min_speed = float(getattr(config, "ped_velocity_yaw_min_speed", 0.0))
+        self.ped_vel_max_dev_deg = float(getattr(config, "ped_velocity_yaw_max_dev_deg", 30.0))
         self.include_heading_pointer = bool(getattr(config, "include_heading_pointer", False))
         self.static_first = bool(getattr(config, "tracker_static_first", True))
 
@@ -857,6 +756,17 @@ class NuScenesGlobalTracker:
                 for o in obs
             ]
             lock_l = _weighted_quantile(lwh_arr[:, 0], size_weights, q=0.75)
+            cam_classes = getattr(self.config, "camera_size_classes", None) or ()
+            priors = getattr(self.config, "class_priors", None) or {}
+            if consensus_cls in cam_classes and consensus_cls in priors:
+                # The fitter floors a length at 0.9 x prior unless the camera chose a shorter one: when it did so
+                # on most of the frames it could check, the object is short (a shuttle bus), not partly seen.
+                floor_l = 0.9 * float(priors[consensus_cls][0]) - 0.3
+                checked = [k for k, o in enumerate(obs) if o.cand.camera_size_checked]
+                short = [k for k in checked if lwh_arr[k, 0] < floor_l]
+                w_checked = sum(size_weights[k] for k in checked)
+                if short and w_checked > 0 and sum(size_weights[k] for k in short) >= 0.5 * w_checked:
+                    lock_l = _weighted_median(lwh_arr[short, 0], [size_weights[k] for k in short])
             lock_w = _weighted_quantile(lwh_arr[:, 1], size_weights, q=0.50)
             lock_h = _weighted_quantile(lwh_arr[:, 2], size_weights, q=0.60)
         else:
@@ -959,12 +869,18 @@ class NuScenesGlobalTracker:
             for k in range(len(obs)):
                 spd = float(np.linalg.norm(vel_sm[k]))
                 yk = float(raw_yaws[k])
-                if spd >= 0.65 and consensus_cls in RIGID_VEHICLE_CLASSES + TWO_WHEELER_CLASSES:
+                is_vehicle = consensus_cls in RIGID_VEHICLE_CLASSES + TWO_WHEELER_CLASSES
+                walking = (
+                    consensus_cls == "pedestrian"
+                    and self.ped_vel_min_speed > 0.0
+                    and spd >= self.ped_vel_min_speed
+                )
+                if (spd >= 0.65 and is_vehicle) or walking:
                     v_yaw = math.atan2(float(vel_sm[k, 1]), float(vel_sm[k, 0]))
-                    if math.cos(yk - v_yaw) < 0.0:
+                    if is_vehicle and math.cos(yk - v_yaw) < 0.0:
                         yk = wrap_angle(yk + math.pi)
                     diff = wrap_angle(yk - v_yaw)
-                    lim = math.radians(18.0)
+                    lim = math.radians(18.0 if is_vehicle else self.ped_vel_max_dev_deg)
                     yk = wrap_angle(v_yaw + float(np.clip(diff, -lim, lim)))
                 elif k > 0:
                     prev_y = float(raw_yaws[k - 1])
@@ -1080,6 +996,8 @@ class NuScenesGlobalTracker:
                 for sp in common:
                     b_tr = tr.refined_by_seqpos[sp][0]
                     b_kt = ktr.refined_by_seqpos[sp][0]
+                    if hitched_pair(tr.consensus_cls, b_tr, ktr.consensus_cls, b_kt):
+                        continue
                     _iou, ios = bev_oriented_overlap(b_tr, b_kt)
                     if ios >= 0.30 or float(np.linalg.norm(b_tr[:2] - b_kt[:2])) <= dist_thr:
                         ov_count += 1

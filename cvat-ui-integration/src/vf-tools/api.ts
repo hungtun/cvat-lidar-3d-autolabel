@@ -20,6 +20,10 @@ export interface ToolRequest {
     boxes: ToolBox[];
     frame?: number;
     frames?: number[];
+    // Boxes the tool reads but does not change, and ground anchors (app/tools_api.py).
+    context?: ToolBox[];
+    anchors?: ToolBox[];
+    frame_range?: [number, number];
     options?: Record<string, unknown>;
 }
 

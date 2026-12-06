@@ -22,7 +22,7 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
-from app.modules.lidar_3d.nuscenes_tracker import bev_oriented_overlap, point_in_obb_2d
+from app.modules.lidar_3d.nuscenes_tracker import bev_oriented_overlap, hitched_pair, point_in_obb_2d
 from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D
 from app.modules.lidar_3d.track_anchor_refiner import refine_tracks_with_anchor_frame
 
@@ -74,6 +74,8 @@ def cuboid_to_box7(pred: CuboidPrediction3D) -> np.ndarray:
 
 def boxes_conflict(cls_a: str, box_a: Sequence[float], cls_b: str, box_b: Sequence[float]) -> bool:
     """True when two cuboids in one frame cannot both be real objects."""
+    if hitched_pair(cls_a, box_a, cls_b, box_b):
+        return False
     ga, gb = _group(cls_a), _group(cls_b)
     iou, ios = bev_oriented_overlap(box_a, box_b)
     pair = tuple(sorted((ga, gb)))

@@ -185,3 +185,245 @@ không tạo ra hộp chồng lên lần trước.
 - `evaluate_nuscenes` báo tỷ lệ lật 180° theo class, theo khoảng cách và riêng cho vật đứng yên.
 - Auto QC (`qc_rules.py`, luật `track_flip`) bắt các lần hướng nhảy hơn 150° trong cùng một track trên
   nhãn đã duyệt.
+
+## 6. Vì sao mất xe, và gộp nhiều lần quét LiDAR (2026-12-05)
+
+**Câu hỏi:** chất lượng box kém có phải do bước 2D (YOLO seg), và có nên đổi sang VLM không?
+
+**Đo trên mini_val**, chỉ tính các object GT có điểm LiDAR:
+
+- Một object được coi là YOLO "thấy" khi có bbox 2D cùng nhóm class, IoU ≥ 0,3 với box GT chiếu lên ảnh.
+- Một object được coi là pipeline "bắt được" khi có box 3D cùng nhóm, tâm cách GT dưới 2 m.
+
+| Class | YOLO thấy | Pipeline bắt được | YOLO thấy nhưng mất ở 3D |
+| --- | --- | --- | --- |
+| Tất cả | 87% | 70% | 21% |
+| car | 91% | 63% | 30% |
+| pedestrian | 85% | 87% | 4% |
+
+Như vậy phần lớn chỗ mất nằm ở bước 3D, không phải bước 2D. Đổi YOLO sang VLM gỡ lại được nhiều nhất khoảng 12
+điểm recall.
+
+**Lần theo từng car** mà YOLO thấy (1708 car):
+
+- 66,9% bắt được.
+- 27,8% không có cụm điểm nào chứa điểm của xe.
+- Các ngưỡng lọc, NMS, tracker và bước dọn cuối cộng lại chỉ làm mất khoảng 5%.
+
+Xe không có cụm vì bản quét chính có quá ít điểm trên xe: trung vị 3 điểm. Tỉ lệ mất theo số điểm trên xe:
+
+| Số điểm trên xe | Tỉ lệ mất |
+| --- | --- |
+| 1–5 | 82% |
+| 5–10 | 44% |
+| 20–50 | 12% |
+| Trên 100 | 0,3% |
+
+Theo khoảng cách: dưới 15 m mất 4%, 35–50 m mất 66%.
+
+**Gộp nhiều lần quét.** nuScenes có khoảng 9 lần quét (sweep) giữa hai keyframe, cách nhau 0,05 s.
+
+- `NuScenesMini(n_sweeps=N)` gộp keyframe với N−1 sweep trước nó. Mỗi sweep được chuyển sang khung LiDAR của
+  keyframe qua pose ego của chính sweep đó.
+- Với 10 sweep, trung vị điểm trên các car bị mất tăng từ 3 lên 36. 93% số car này đứng yên.
+
+**Gộp thẳng làm kết quả tệ hơn:**
+
+- Xe đang chạy để lại vệt trong các sweep cũ, và vệt đó thành box giả.
+- Người đi bộ bị nhoè.
+- Car có thêm 156 box đúng nhưng cũng thêm 195 box sai.
+
+Vì vậy có thêm hai cơ chế:
+
+- `sweep_min_range_m`: chỉ lấy điểm sweep cũ ở xa xe ego. Gần thì đã đủ điểm.
+- `points_with_age`: mỗi điểm mang tuổi (giây trước keyframe) ở cột thứ 5. Pipeline dùng cột này để:
+  - bỏ cụm có ít hơn `sweep_min_key_pts` (2) điểm của bản quét chính;
+  - đếm điểm (LQS, tracker) chỉ trên bản quét chính;
+  - cho nhánh người đi bộ / xe hai bánh / barrier chỉ dùng bản quét chính.
+
+Có thử thêm cách chia mọi số điểm cho N; cách này kém hơn nên đã bỏ.
+
+**Kết quả.** Chọn cấu hình trên mini_train, rồi kiểm một lần trên mini_val:
+
+| Tập | Cấu hình | P | R | F1 | NDS | mATE | car P / R |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train | 1 lần quét | 0,728 | 0,470 | 0,572 | 0,246 | 0,520 | 0,78 / 0,53 |
+| mini_train | 3 sweep, ≥ 20 m, có tuổi điểm | 0,717 | 0,482 | 0,577 | 0,247 | 0,520 | 0,75 / 0,55 |
+| mini_train | 5 sweep, ≥ 20 m, có tuổi điểm | 0,690 | 0,475 | 0,563 | 0,231 | 0,562 | 0,68 / 0,55 |
+| mini_val | 1 lần quét | 0,829 | 0,633 | 0,718 | 0,453 | 0,272 | 0,84 / 0,61 |
+| mini_val | 3 sweep, ≥ 20 m, có tuổi điểm | 0,811 | 0,653 | 0,724 | 0,453 | 0,241 | 0,82 / 0,65 |
+| mini_val | 10 sweep, gộp thẳng | 0,711 | 0,556 | 0,624 | 0,368 | 0,421 | 0,74 / 0,55 |
+
+Cũng đã thử nâng ngưỡng lọc track yếu của car (0,40 / 0,45). Cách này không giúp, kể cả với một lần quét.
+
+**Kết luận:**
+
+- Gộp sweep chỉ giúp một chút: F1 +0,005 trên mini_train và +0,006 trên mini_val, mATE trên mini_val giảm 11%.
+  Lý do: các xe thưa thêm vào thường bị đặt lệch (cách GT 2–4 m) hoặc kéo theo box giả.
+- Tính năng này mặc định **tắt** (`n_sweeps=1`).
+- Muốn bật cho task CVAT thì PCD phải mang thêm tuổi điểm; hiện PCD chỉ có x y z intensity. Nếu không có tuổi
+  điểm, pipeline coi mọi điểm là của bản quét chính, tức là gộp thẳng, và như bảng trên thì tệ hơn.
+
+**Lệnh đo:**
+
+```
+python scripts/nuscenes_tune_eval.py --stage eval --sweeps 3 --sweep-min-range 20
+```
+
+Kết quả ghi vào file riêng có hậu tố `_sweeps3_from20m`.
+
+## 7. Kiểm lại các giả thuyết về box ma, box lỏng và lật hướng (2026-12-05)
+
+Một bản phân tích gửi kèm nêu nhiều nguyên nhân cho chất lượng box kém. Từng điều đã được kiểm trong mã và đo
+trên mini_train (chọn), rồi kiểm lại trên mini_val (giữ riêng):
+
+| Giả thuyết | Trong mã | Đo được | Kết luận |
+| --- | --- | --- | --- |
+| Mask YOLO-seg bị tắt (`use_mask_classes: []`) | Đúng | P tăng ở cả hai tập (val 0,829 → 0,862), car ATE giảm; xe lật nhiều hơn | Bật |
+| Trọng số reproj 1,0 lấn át | Đúng | 0,5: F1, mAP, mATE nhỉnh hơn; 0,25: mAOE tệ hẳn | Dùng 0,5 |
+| Kẹp kích thước `max(obs, 0,9·prior)` làm box lỏng | Đúng | car mASE 0,28, không phải chỗ mất chính | Giữ nguyên |
+| Monocular fallback sinh box ma | Đúng | Tắt: P +0,017 nhưng R −0,016, mAP −0,013 trên train; val gần như không đổi | Giữ bật |
+| Tinh chỉnh frame neo làm trong hệ LiDAR gây nhảy | Đúng (không dùng pose toàn cục) | Tắt: không đổi trên train | Giữ nguyên |
+| Người đi bộ không được căn hướng theo vận tốc | Đúng (`nuscenes_tracker.py`) | AOE người đi bộ: train 1,149 → 0,392, val 1,392 → 0,629 | Sửa |
+| Luật làn cứng làm xe lật 180° | Đúng | Xem dưới | Sửa |
+
+**Vì sao xe con lật 180°.** Trên mini_train 24% xe khớp GT bị lật, trên mini_val 42%; phần lớn là xe đỗ.
+Hai nguồn:
+
+1. *Xe dọc trục xe ego*: luật làn quyết định hoàn toàn. Ranh giới cũ là 1,5 m (Boston) và 0 m (Singapore) về
+   phía làn ngược chiều, nên xe ở làn bên cạnh cùng chiều (đường nhiều làn, phố một chiều) đều bị lật: Singapore
+   bên phải cùng chiều 209/259, Boston bên trái cùng chiều 63/63. Đo trên GT xe đỗ, ranh giới 4 m đúng 90% (Boston)
+   và 88% (Singapore), so với 74% và 69% của ranh giới cũ.
+2. *Xe cắt ngang trục*: luật "mật độ cản xe" (so độ dài vệt điểm hai đầu) chỉ để lại đúng hướng 43% (train) và
+   42% (val), tệ hơn tung đồng xu. Quy tắc "đầu xe quay về phía cảm biến" đúng 60% và 71% (xe đỗ: 68% và 71%),
+   vì xe đỗ thường quay đầu ra đường. Đây là thống kê thói quen đỗ xe, không phải tín hiệu vật lý.
+
+**Tham số mới** (`NuScenesPipelineConfig`, giá trị mặc định giữ hành vi cũ; config đã tune bật cả):
+
+- `ped_velocity_yaw_min_speed` = 0,5 m/s, `ped_velocity_yaw_max_dev_deg` = 10: người đi bộ có tốc độ RTS ≥ 0,5 m/s
+  được xoay về trong 10° quanh hướng vận tốc.
+- `lane_same_dir_margin_m` = 4: xe dọc trục ở trong 4 m về phía làn ngược chiều vẫn coi là cùng chiều.
+- `cross_heading_rule` = `face_sensor`: xe cắt ngang quay đầu về phía LiDAR.
+
+**Kết quả** (cấu hình mặc định mới so với cũ):
+
+| Tập | Cấu hình | P | R | F1 | mAP | mATE | mAOE | NDS | xe lật | AOE xe | AOE người |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train | cũ | 0,728 | 0,470 | 0,572 | 0,184 | 0,520 | 1,256 | 0,246 | 23,9% | 0,880 | 1,149 |
+| mini_train | chỉ sửa hướng | 0,728 | 0,470 | 0,572 | 0,183 | 0,520 | 0,991 | 0,247 | 12,7% | 0,550 | 0,392 |
+| mini_train | mới (hướng + mask + reproj 0,5) | 0,741 | 0,470 | 0,575 | 0,183 | 0,502 | 0,994 | 0,248 | 13,5% | 0,533 | 0,381 |
+| mini_val | cũ | 0,829 | 0,633 | 0,718 | 0,443 | 0,272 | 1,322 | 0,453 | 41,7% | 1,455 | 1,392 |
+| mini_val | chỉ sửa hướng | 0,829 | 0,634 | 0,718 | 0,442 | 0,272 | 0,864 | 0,469 | 19,2% | 0,760 | 0,629 |
+| mini_val | mới (hướng + mask + reproj 0,5) | 0,867 | 0,633 | 0,732 | 0,440 | 0,258 | 0,892 | 0,467 | 20,9% | 0,776 | 0,660 |
+
+Mask và reproj 0,5 đổi một ít độ đúng hướng (mAOE val +0,028) lấy độ chính xác (P val +0,038) và vị trí
+(mATE val −0,014); được giữ vì box ma là lỗi người duyệt phàn nàn nhiều nhất.
+
+**Còn lại:** recall vẫn bị giới hạn bởi độ thưa LiDAR (mục 6); khoảng 20% xe vẫn lật, chủ yếu xe đỗ cắt ngang.
+Muốn tốt hơn cần một tín hiệu thật về đầu/đuôi xe (ví dụ phân loại ảnh đầu/đuôi trên crop camera).
+
+## 8. Đầu kéo và rơ-moóc (2026-12-05)
+
+Trên task 69 (scene-0553), xe đầu kéo đi sau xe ego bị vẽ thành **một box truck dài 11,4 m**. GT có hai object: đầu
+kéo 6,4 m và rơ-moóc 14 m, gối nhau ở khớp nối. Camera sau chỉ thấy một khung 2D cho cả xe (truck 0,92, trailer 0,95
+trùng khung). Trong LiDAR, đầu kéo và rơ-moóc là một cụm liền, nên pipeline chỉ ra một box.
+
+Lớp trailer cũng gần như luôn sai: trên mini_train có 54 box trailer nhưng chỉ 1 box trúng rơ-moóc thật (39 box nằm
+trên dải barrier). Các box này ra từ nhánh frustum với 16–40 điểm, bị prior 14 m kéo dài thành 12,6 m. Rơ-moóc thật có
+khoảng 330 điểm.
+
+**Sửa** (tham số mới, mặc định tắt; config đã tune bật):
+
+- `articulated_min_len_m` = 8: cụm truck dài từ 8 m, có thêm phát hiện 2D lớp trailer trên cùng cụm, được tách thành
+  box truck (dài theo prior truck, đặt ở đầu xe theo hướng đã chọn) và box trailer (dài theo prior trailer, mũi gối
+  `articulated_hitch_m` = 1,9 m lên đầu kéo, cùng mặt đất). Không tách chỉ dựa trên độ dài, vì 19% truck thật dài
+  hơn 8 m (tới 10,2 m).
+- `hitched_pair()` (`nuscenes_tracker.py`): cặp truck–trailer cùng trục (lệch ≤ 20°), lệch ngang ≤ 0,6 m, hai đầu
+  gối nhau ≤ 3 m là hai object. NMS từng frame, bước gộp track trùng của tracker và `resolve_overlaps` không xoá
+  một trong hai.
+- `trailer_min_pts` = 60: bỏ box trailer có dưới 60 điểm LiDAR, kể cả box monocular (0 điểm).
+
+**Kết quả:**
+
+| Tập | Cấu hình | P | R | F1 | mAP | mATE | NDS | truck đúng / box / GT | trailer đúng / box / GT |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train | trước | 0,741 | 0,470 | 0,575 | 0,183 | 0,502 | 0,248 | 131 / 378 / 358 | 0 / 54 / 51 |
+| mini_train | sau | 0,756 | 0,480 | 0,587 | 0,254 | 0,434 | 0,353 | 174 / 373 / 358 | 41 / 58 / 51 |
+| mini_val | trước | 0,867 | 0,633 | 0,732 | 0,440 | 0,258 | 0,467 | 69 / 70 / 95 | 0 / 3 / 0 |
+| mini_val | sau | 0,868 | 0,633 | 0,733 | 0,440 | 0,258 | 0,467 | 69 / 70 / 95 | 0 / 0 / 0 |
+
+**Lưu ý khi đọc bảng:**
+
+- Bộ mini chỉ có **một** xe đầu kéo kéo rơ-moóc (scene-0553). mAP và NDS của mini_train tăng mạnh chủ yếu vì lớp
+  trailer đi từ AP 0 lên 0,65, và mAP lấy trung bình theo lớp. Đây là một ví dụ, chưa phải bằng chứng thống kê.
+- mini_val không có rơ-moóc. Ở đó chỉ kiểm được rằng việc tách không làm hỏng gì, và ngưỡng điểm xoá cả 3 box
+  trailer ma.
+- Nếu hướng xe bị lật, đầu kéo sẽ bị đặt nhầm sang đuôi.
+
+## 9. Xe trong gương: box dựng trên mặt tường (2026-12-05)
+
+Trên task 69 (scene-0553) có một box car ở (−24,4; −0,5) tồn tại suốt 41 frame, trong khi quanh đó 12 m không có
+xe nào trong GT. Camera sau-trái thấy một chiếc xe (YOLO 0,76) **phản chiếu trong cửa kính** tầng trệt của toà nhà
+bên đường. Nhánh frustum lấy 9 điểm LiDAR ở đúng hướng đó, đều là điểm của mặt tiền, rồi dựng một box car đứng sát
+tường.
+
+**Dấu hiệu:** xe thật có trời (hoặc tán cây) phía trên; điểm tường thì ngay phía trên chúng còn điểm tường. Cả 9/9
+điểm của box này có điểm khác thẳng phía trên (cách ngang ≤ 0,3 m, cao hơn nóc box ≥ 0,6 m); các box khác trong
+frame là 0. Lần thử đầu đếm điểm trên cả *vùng chân* box (mở rộng 0,3 m): cách này cũng bắt được xe đỗ sát tường và
+làm mất 34 xe đúng trên mini_val, nên đã đổi sang đếm theo *từng điểm của cụm*.
+
+**Tham số** (`_wall_over_cluster`, mặc định tắt; config đã tune bật):
+
+- `overhead_ratio` = 0,5: bỏ box xe của nhánh frustum (không phải cụm LiDAR-first) khi ≥ 50% điểm của cụm (và ≥ 3
+  điểm) nằm dưới một mặt đứng.
+- `overhead_max_pts` = 30: chỉ xét box có ≤ 30 điểm.
+- `overhead_gap_m` = 0,6.
+- Phát hiện 2D của box bị bỏ vẫn được đánh dấu là đã xử lý, để nhánh monocular không dựng lại một box 0 điểm.
+
+**Kết quả:**
+
+| Tập | Cấu hình | P | R | F1 | mAP | mATE | NDS | car đúng / box / GT | car AP |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train | trước | 0,756 | 0,480 | 0,587 | 0,254 | 0,434 | 0,353 | 1675 / 2042 / 3204 | 0,398 |
+| mini_train | sau | 0,772 | 0,480 | 0,592 | 0,255 | 0,422 | 0,357 | 1677 / 1934 / 3204 | 0,408 |
+| mini_val | trước | 0,868 | 0,633 | 0,733 | 0,440 | 0,258 | 0,467 | 1184 / 1325 / 1921 | 0,511 |
+| mini_val | sau | 0,887 | 0,632 | 0,738 | 0,439 | 0,258 | 0,467 | 1179 / 1264 / 1921 | 0,517 |
+
+Luật này bỏ 108 box xe trên mini_train mà không mất xe đúng nào, và bỏ 61 box trên mini_val, chỉ mất 5 xe đúng.
+
+## 10. Bus ngắn: để camera quyết định độ dài (2026-12-05)
+
+Trên task 69 (scene-0553), cả 3 track bus đều dài đúng 9,82 m, trong khi bus shuttle trong GT chỉ dài 7,41 m.
+9,82 m = 0,9 × 10,91 m, tức 90% kích thước mẫu (prior) của lớp bus. `_fit_oriented_box` lấy
+`cand_l = max(độ dài LiDAR đo được, 0,9 × prior)` để tránh box quá ngắn khi LiDAR chỉ thấy một phần xe. Bus thường
+trong nuScenes dài 9,5–14 m nên mức sàn này hợp lý, nhưng xe shuttle ngắn hơn mức sàn nên luôn bị kéo dài thêm.
+
+**Cách sửa** (mặc định tắt; config đã tune bật cho `bus`):
+
+- `camera_size_classes`: với các lớp có trong danh sách, khi độ dài LiDAR ngắn hơn mức sàn quá 0,5 m, bộ fit thử
+  thêm một box có độ dài đo được (không ngắn hơn cận dưới của lớp: 0,68 × prior). Box ngắn được giữ nếu nó chiếu
+  khớp với các box 2D **không bị cắt ở mép ảnh** hơn box dài ít nhất `camera_size_margin` (0,02) IoU.
+- Margin 0 (chọn box ngắn cả khi IoU hai box bằng nhau) làm một bus 10,9 m ở scene-1100 thành 7,4 m: bus đó nhìn từ
+  đầu/đuôi xe nên độ dài gần như không làm đổi box 2D. Margin 0,02 giữ bus đó ở 9,82.
+- Tracker: mỗi ứng viên ghi `camera_size_checked`, tức camera có kiểm được độ dài ở frame đó hay không. Xe nặng vốn
+  khoá độ dài ở phân vị 75 của các frame. Nay, với lớp trong `camera_size_classes`, nếu các frame mà camera rút ngắn
+  chiếm ≥ 50% trọng số các frame camera kiểm được, độ dài khoá là trung vị của các frame đó. Frame bus đi ngang ego
+  (box 2D bị mép ảnh cắt) không tính là bằng chứng "xe dài".
+
+**Kết quả** (so với mục 9):
+
+| Tập | F1 | mAP | mASE | NDS | bus đúng / box / GT | bus AP | bus ASE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| mini_train trước | 0,592 | 0,255 | 0,338 | 0,357 | 91 / 140 / 193 | 0,244 | 0,349 |
+| mini_train sau | 0,593 | 0,256 | 0,336 | 0,358 | 94 / 144 / 193 | 0,259 | 0,328 |
+| mini_val trước | 0,738 | 0,439 | 0,314 | 0,467 | 24 / 24 / 33 | 0,598 | 0,229 |
+| mini_val sau | 0,738 | 0,439 | 0,314 | 0,466 | 24 / 24 / 33 | 0,598 | 0,229 |
+
+- Bus shuttle scene-0553: 9,82 → 7,42 m (GT 7,41).
+- Bus 9,6 m cạnh nó: 9,82 → 8,31 m. Box 2D của bus này bị chiếc shuttle phía trước che một phần, nên camera thấy
+  nó ngắn hơn thực tế.
+- Val: AP và kích thước không đổi; ATE của bus tăng 0,445 → 0,489.
+- Bản thử bật cho cả truck (margin 0) làm ASE truck trên mini_train tăng 0,264 → 0,276, nên chỉ bật cho bus.
+
+Các bus khác có độ dài 11,62 / 12,66 m do LiDAR đo dài hơn mức sàn. Sai số của chúng (8,8 m → 11,62; 13,8 m →
+11,62) đến từ chỗ khác và chưa sửa ở đây.

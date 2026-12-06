@@ -20,6 +20,7 @@ export interface PreviewRow {
     label: string;
     proposal: ToolProposal | null;
     report: ToolReportRow | null;
+    defaultSelected?: boolean;
 }
 
 export interface PreviewData {
@@ -42,6 +43,15 @@ function pointsCell(report: ToolReportRow | null): string {
         String(report.points_before) : `${report.points_before} → ${report.points_after}`;
 }
 
+function pitchRollCell(report: ToolReportRow | null): string {
+    if (!report) return '';
+    if (typeof report.pitch_roll === 'string') return report.pitch_roll;
+    if (typeof report.pitch === 'number' && typeof report.roll === 'number') {
+        return `${report.pitch.toFixed(1)}° / ${report.roll.toFixed(1)}°`;
+    }
+    return '';
+}
+
 function has(rows: PreviewRow[], field: string): boolean {
     return rows.some((row) => row.report && row.report[field] !== undefined && row.report[field] !== null);
 }
@@ -50,8 +60,11 @@ export default function PreviewDialog(props: Props): JSX.Element {
     const {
         data, applying, onApply, onCancel,
     } = props;
-    const selectable = useMemo(() => data.rows.filter((row) => row.proposal), [data]);
-    const [selected, setSelected] = useState<React.Key[]>(() => selectable.map((row) => row.key));
+    const defaultChecked = useMemo(
+        () => data.rows.filter((row) => row.proposal && row.defaultSelected !== false),
+        [data],
+    );
+    const [selected, setSelected] = useState<React.Key[]>(() => defaultChecked.map((row) => row.key));
 
     const columns: ColumnsType<PreviewRow> = [
         {
@@ -68,6 +81,39 @@ export default function PreviewDialog(props: Props): JSX.Element {
     if (has(data.rows, 'quality')) {
         columns.push({ title: 'Quality', key: 'quality', render: (_, row) => String(row.report?.quality ?? '') });
     }
+    if (has(data.rows, 'issue')) {
+        columns.push({ title: 'Issue', key: 'issue', render: (_, row) => String(row.report?.issue ?? '') });
+    }
+    if (has(data.rows, 'ground')) {
+        columns.push({ title: 'Ground', key: 'ground', render: (_, row) => String(row.report?.ground ?? '') });
+    }
+    if (has(data.rows, 'dz')) {
+        columns.push({
+            title: 'Δz',
+            key: 'dz',
+            render: (_, row) => (typeof row.report?.dz === 'number' ? `${row.report.dz >= 0 ? '+' : ''}${row.report.dz.toFixed(2)} m` : ''),
+        });
+    }
+    if (has(data.rows, 'pitch') || has(data.rows, 'pitch_roll')) {
+        columns.push({ title: 'Pitch / roll', key: 'pitch-roll', render: (_, row) => pitchRollCell(row.report) });
+    }
+    if (has(data.rows, 'size')) {
+        columns.push({ title: 'Size', key: 'size', render: (_, row) => String(row.report?.size ?? '') });
+    }
+    if (has(data.rows, 'speed')) {
+        columns.push({
+            title: 'Speed',
+            key: 'speed',
+            render: (_, row) => (row.report?.speed !== undefined ? `${row.report.speed} m/s` : ''),
+        });
+    }
+    if (has(data.rows, 'heading_change')) {
+        columns.push({
+            title: 'Turn',
+            key: 'turn',
+            render: (_, row) => (row.report?.heading_change !== undefined ? `${row.report.heading_change}°` : ''),
+        });
+    }
     if (has(data.rows, 'note')) {
         columns.push({ title: 'Note', key: 'note', render: (_, row) => String(row.report?.note ?? '') });
     }
@@ -79,6 +125,7 @@ export default function PreviewDialog(props: Props): JSX.Element {
     return (
         <Modal
             open
+            zIndex={1040}
             width={760}
             className='vf-tools-preview'
             title={data.title}

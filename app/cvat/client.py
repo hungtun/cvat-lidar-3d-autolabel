@@ -337,6 +337,23 @@ class CVATClient:
         )
         return resp.content
 
+    def download_job_chunk(
+        self,
+        job_id: int,
+        index: int,
+        *,
+        quality: str = "original",
+        timeout: float = 120.0,
+    ) -> bytes:
+        """Download one data chunk of a job (a zip of ``chunk_size`` frames) via ``/api/jobs/{id}/data``."""
+        resp = self._request(
+            "GET",
+            f"/api/jobs/{job_id}/data",
+            params={"type": "chunk", "index": index, "quality": quality},
+            timeout=timeout,
+        )
+        return resp.content
+
     def download_context_image(
         self,
         task_id: int,

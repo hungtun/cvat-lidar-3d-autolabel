@@ -184,6 +184,85 @@ class NuScenesPipelineTests(unittest.TestCase):
         # In Singapore (LHT), left lane moves with ego (+Y -> +pi/2)
         self.assertAlmostEqual(abs(out_lht - (math.pi / 2.0)), 0.0, places=2)
 
+    def test_lane_margin_keeps_the_next_lane_going_our_way(self) -> None:
+        yaw_fwd = math.pi / 2.0
+        for location, x in (("boston-seaport", -3.0), ("singapore-onenorth", 3.0)):
+            cal = _make_synthetic_calib(location=location, ego_forward_xy=(0.0, 1.0))
+            pts = _sample_box_points(x, 15.0, -1.0, 1.9, 4.6, 1.6, n=60)[:, :3]
+            old = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
+            new = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig(lane_same_dir_margin_m=4.0))
+            # 3 m to the oncoming side: the old split calls it oncoming, a 4 m margin keeps it going our way.
+            self.assertAlmostEqual(old._disambiguate_heading_ego_frame(yaw_fwd, np.array([x, 15.0]), pts, cal),
+                                   -math.pi / 2.0, places=2)
+            self.assertAlmostEqual(new._disambiguate_heading_ego_frame(yaw_fwd, np.array([x, 15.0]), pts, cal),
+                                   math.pi / 2.0, places=2)
+            # Further out it is oncoming either way.
+            far = np.array([2.0 * x, 15.0])
+            self.assertAlmostEqual(new._disambiguate_heading_ego_frame(yaw_fwd, far, pts, cal), -math.pi / 2.0, places=2)
+
+    def test_cross_street_car_faces_the_sensor_when_asked(self) -> None:
+        cal = _make_synthetic_calib(location="boston-seaport", ego_forward_xy=(0.0, 1.0))
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig(cross_heading_rule="face_sensor"))
+        for x, y in ((12.0, 3.0), (-12.0, 3.0), (10.0, -4.0)):
+            pts = _sample_box_points(x, y, -1.0, 4.6, 1.9, 1.6, n=60)[:, :3]
+            for yaw in (0.0, math.pi):   # across the ego's axis, either way round
+                out = pipe._disambiguate_heading_ego_frame(yaw, np.array([x, y]), pts, cal)
+                self.assertLess(math.cos(out) * x, 0.0)   # the front points back towards x = 0
+
+    def test_articulated_truck_splits_into_tractor_and_trailer(self) -> None:
+        cfg = NuScenesPipelineConfig(articulated_min_len_m=8.0)
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg)
+        # One 11.3 m box over a tractor and the front of its trailer, heading +y: the front end is y = -4.65.
+        box7 = np.array([-3.25, -10.3, -0.23, 11.3, 2.28, 3.72, math.pi / 2.0])
+        pts = _sample_box_points(-3.25, -10.3, -0.23, 2.28, 11.3, 3.72, n=200)[:, :3]
+        truck, trailer, n_truck, n_trailer = pipe._split_articulated(box7, pts)
+        truck_l, trailer_l = cfg.class_priors["truck"][0], cfg.class_priors["trailer"][0]
+        self.assertAlmostEqual(truck[3], truck_l)
+        self.assertAlmostEqual(truck[1] + 0.5 * truck_l, -4.65, places=6)          # same front
+        self.assertAlmostEqual(trailer[3], trailer_l)
+        # The trailer's nose sits 1.9 m over the tractor's rear.
+        self.assertAlmostEqual(trailer[1] + 0.5 * trailer_l, -4.65 - truck_l + 1.9, places=6)
+        self.assertAlmostEqual(trailer[2] - 0.5 * trailer[5], box7[2] - 0.5 * box7[5], places=6)   # same ground
+        self.assertGreater(n_truck, 0)
+        self.assertGreater(n_trailer, 0)
+
+    def test_hitched_truck_and_trailer_survive_overlap_removal(self) -> None:
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, apply_strict_non_overlap_nms, hitched_pair
+        from app.modules.lidar_3d.sequence_postprocess import boxes_conflict
+
+        truck = np.array([-3.4, -7.9, -0.2, 6.42, 2.3, 3.7, math.pi / 2.0])
+        trailer = np.array([-3.3, -16.2, -0.1, 14.0, 2.33, 3.9, math.pi / 2.0 + 0.03])
+        self.assertTrue(hitched_pair("truck", truck, "trailer", trailer))
+        self.assertFalse(boxes_conflict("truck", truck, "trailer", trailer))
+        self.assertFalse(hitched_pair("truck", truck, "truck", trailer))           # two trucks: still a clash
+        beside = trailer.copy(); beside[0] += 1.5
+        self.assertFalse(hitched_pair("truck", truck, "trailer", beside))          # side by side, not hitched
+        inside = trailer.copy(); inside[1] = -9.0
+        self.assertFalse(hitched_pair("truck", truck, "trailer", inside))          # one on top of the other
+
+        def cand(cls, box, conf):
+            return FrameCandidate3D(cls_type=cls, box7=box, score2d=conf, fused_conf=conf, reproj_iou=0.6,
+                                    num_pts=300, valid_kpts=0, yaw_source="l_shape", flag_color="GREEN",
+                                    branch_attr="A_vehicle_lshape", camera="CAM_BACK")
+        kept, _ = apply_strict_non_overlap_nms([cand("truck", truck, 0.8), cand("trailer", trailer, 0.7)],
+                                               config=NuScenesPipelineConfig())
+        self.assertEqual(sorted(c.cls_type for c in kept), ["trailer", "truck"])
+
+    def test_wall_over_cluster_tells_a_facade_from_a_car(self) -> None:
+        from app.modules.lidar_3d.nuscenes_pipeline import _wall_over_cluster
+
+        roof = -1.0 + 0.85
+        car = _sample_box_points(-24.0, 0.0, -1.0, 3.8, 1.6, 1.7, n=20)[:, :3]
+        # A wall 1 m behind the car (a car parked against a building): nothing straight over the car's points.
+        wall_behind = np.array([[-27.0, y, z] for y in np.linspace(-2, 2, 15) for z in np.linspace(-1.5, 4.0, 12)])
+        self.assertEqual(_wall_over_cluster(car, np.vstack([car, wall_behind]), roof, gap_m=0.6), 0)
+        # Points of a facade seen through a shop window: the wall carries on straight above them.
+        foot = np.array([[-24.5, y, -0.8] for y in np.linspace(-1.5, 1.5, 9)])
+        facade = np.array([[-24.5, y, z] for y in np.linspace(-1.5, 1.5, 9) for z in np.linspace(-0.8, 4.0, 10)])
+        self.assertEqual(_wall_over_cluster(foot, facade, roof, gap_m=0.6), 9)
+        # A tree canopy 3 m over a car: the points over the roof count; overhead_ratio decides with the others.
+        self.assertEqual(_wall_over_cluster(car, car, roof, gap_m=0.6), 0)
+
     def test_cross_camera_merge_and_consistency_gate(self) -> None:
         pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
         calib = _make_synthetic_calib()
@@ -308,6 +387,65 @@ class NuScenesPipelineTests(unittest.TestCase):
             pred_yaw = out[f][0].cuboid_points[5]
             diff_deg = abs(math.degrees(wrap_angle(pred_yaw - true_yaw_g)))
             self.assertLess(diff_deg, 5.0)
+
+    def test_bus_track_takes_the_length_the_camera_checked(self) -> None:
+        # A parked shuttle bus: three frames the camera could check (7.4 m), three where its 2D box is cut by the
+        # image edge and the fitter kept the prior floor (9.8 m). The camera-checked length wins when asked.
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
+
+        def frames() -> list:
+            out = []
+            for fidx in range(6):
+                cal = _make_synthetic_calib()
+                cal.T_lidar_to_global = np.eye(4, dtype=np.float64)
+                cal.timestamp = (fidx + 1) * 500_000
+                checked = fidx < 3
+                cand = FrameCandidate3D(
+                    cls_type="bus",
+                    box7=np.array([0.0, 16.0, -0.3, 7.42 if checked else 9.82, 2.56, 3.0, 0.0]),
+                    score2d=0.85, fused_conf=0.8, reproj_iou=0.7, num_pts=200, valid_kpts=0,
+                    yaw_source="l_shape", flag_color="GREEN", branch_attr="A_vehicle_lshape", camera="CAM_FRONT",
+                    camera_size_checked=checked,
+                )
+                out.append((fidx, cal, [cand]))
+            return out
+
+        off = NuScenesGlobalTracker(NuScenesPipelineConfig()).refine_sequence(frames())
+        on = NuScenesGlobalTracker(NuScenesPipelineConfig(camera_size_classes=["bus"])).refine_sequence(frames())
+        self.assertGreater(off[0][0].cuboid_points[6], 9.5)
+        for f in range(6):
+            self.assertAlmostEqual(on[f][0].cuboid_points[6], 7.42, delta=0.05)
+
+    def _walker_frames(self, yaw_seen: float) -> list:
+        """A pedestrian walking along +x at 1.4 m/s for 5 frames, its box heading always ``yaw_seen``."""
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D
+
+        frames_in = []
+        for fidx in range(5):
+            cal = _make_synthetic_calib()
+            cal.T_lidar_to_global = np.eye(4, dtype=np.float64)
+            cal.timestamp = (fidx + 1) * 500_000
+            cand = FrameCandidate3D(
+                cls_type="pedestrian",
+                box7=np.array([6.0 + 0.7 * fidx, 2.0, -0.9, 0.7, 0.65, 1.75, yaw_seen]),
+                score2d=0.8, fused_conf=0.75, reproj_iou=0.6, num_pts=40, valid_kpts=0,
+                yaw_source="pose", flag_color="GREEN", branch_attr="B_vru", camera="CAM_FRONT",
+            )
+            frames_in.append((fidx, cal, [cand]))
+        return frames_in
+
+    def test_walking_pedestrian_turns_to_its_velocity_when_asked(self) -> None:
+        from app.modules.lidar_3d.nuscenes_tracker import NuScenesGlobalTracker
+        from app.modules.lidar_3d.nuscenes_profile import wrap_angle
+
+        seen = math.pi   # the box faces backwards
+        off = NuScenesGlobalTracker(NuScenesPipelineConfig()).refine_sequence(self._walker_frames(seen))
+        self.assertLess(abs(wrap_angle(off[2][0].cuboid_points[5] - seen)), math.radians(5.0))
+
+        cfg = NuScenesPipelineConfig(ped_velocity_yaw_min_speed=0.5, ped_velocity_yaw_max_dev_deg=30.0)
+        on = NuScenesGlobalTracker(cfg).refine_sequence(self._walker_frames(seen))
+        for f in range(5):
+            self.assertLessEqual(abs(wrap_angle(on[f][0].cuboid_points[5])), math.radians(30.5))
 
     def test_moving_car_rts_smooth_and_gap_interpolation(self) -> None:
         from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
@@ -599,6 +737,23 @@ class NuScenesPipelineTests(unittest.TestCase):
         self.assertEqual(veh_cands[0].cls_type, "truck")
         self.assertGreaterEqual(float(veh_cands[0].box7[3]), 8.5)
 
+    def test_camera_shortens_a_shuttle_bus_below_the_prior_floor(self) -> None:
+        # A 7.4 m shuttle bus crossing in front: the LiDAR and the whole 2D box both say 7.4 m, the 10.9 m bus
+        # prior floors it at 9.8 m unless the camera may decide.
+        calib = _make_synthetic_calib()
+        cam = calib.cameras["CAM_FRONT"]
+        bus_pts = _sample_box_points(0.0, 14.0, -0.3, 7.4, 2.6, 3.0, n=600)
+        points = np.vstack([_sample_ground_plane(1200), bus_pts])
+        lengths = {}
+        for name, classes in (("prior", []), ("camera", ["bus"])):
+            dets = {"CAM_FRONT": [Det2D(cls_type="bus", box2d=_project_box2d(bus_pts[:, :3], cam), confidence=0.9, branch="seg")]}
+            pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig(camera_size_classes=classes))
+            buses = [c for c in pipe.extract_frame_candidates(points, calib, dets) if c.cls_type == "bus"]
+            self.assertEqual(len(buses), 1)
+            lengths[name] = float(buses[0].box7[3])
+        self.assertGreater(lengths["prior"], 9.5)
+        self.assertLess(lengths["camera"], 8.2)
+
     def test_lidar_first_dense_truck_covers_full_cab_and_detaches_pedestrian(self) -> None:
         from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
 
@@ -696,6 +851,44 @@ class NuScenesPipelineTests(unittest.TestCase):
             {"CAM_FRONT": [Det2D(cls_type="car", box2d=det_box, confidence=0.90, branch="seg")]},
         )
         self.assertEqual([c for c in cands if c.cls_type == "car"], [])
+
+
+    def _car_frame(self, car_age: float, n_key: int = 0):
+        """Ground (keyframe scan) and a car whose points are ``car_age`` s old, the first ``n_key`` of them
+        from the keyframe scan (age 0). Points carry the age as a 5th column."""
+        calib = _make_synthetic_calib()
+        ground = _sample_ground_plane()
+        car = _sample_box_points(1.2, 16.0, -1.0, 2.0, 4.6, 1.6, n=120)
+        ages = np.full(len(car), car_age, dtype=np.float32)
+        ages[:n_key] = 0.0
+        points = np.vstack([
+            np.column_stack([ground, np.zeros(len(ground), dtype=np.float32)]),
+            np.column_stack([car, ages]),
+        ])
+        det = Det2D(cls_type="car", box2d=_project_box2d(car[:, :3], calib.cameras["CAM_FRONT"]),
+                    confidence=0.88, branch="seg")
+        return points, calib, {"CAM_FRONT": [det]}
+
+    def test_points_with_age_zero_give_the_same_candidates(self) -> None:
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
+        points, calib, dets = self._car_frame(0.0)
+        with_age = pipe.extract_frame_candidates(points, calib, dets)
+        without = pipe.extract_frame_candidates(points[:, :4], calib, dets)
+        self.assertEqual([(c.cls_type, c.num_pts) for c in with_age], [(c.cls_type, c.num_pts) for c in without])
+        np.testing.assert_allclose([c.box7 for c in with_age], [c.box7 for c in without])
+
+    def test_cluster_seen_only_in_older_sweeps_is_not_a_box(self) -> None:
+        # The trail a moving car leaves in the sweeps before the keyframe: no keyframe point, no box.
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
+        points, calib, dets = self._car_frame(0.2)
+        self.assertEqual([c for c in pipe.extract_frame_candidates(points, calib, dets) if c.cls_type == "car"], [])
+
+    def test_merged_sweeps_count_keyframe_points_only(self) -> None:
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig())
+        points, calib, dets = self._car_frame(0.1, n_key=30)
+        cars = [c for c in pipe.extract_frame_candidates(points, calib, dets) if c.cls_type == "car"]
+        self.assertEqual(len(cars), 1)
+        self.assertLessEqual(cars[0].num_pts, 30)       # the 90 older points shape the box but do not count
 
 
 if __name__ == "__main__":

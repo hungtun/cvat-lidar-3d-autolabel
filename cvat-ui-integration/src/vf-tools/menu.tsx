@@ -16,7 +16,9 @@ import {
 import CVATTooltip from 'components/common/cvat-tooltip';
 import { getCVATStore } from 'cvat-store';
 import { loadedTools } from './api';
+import { isAnchor, loadAnchors } from './anchors/store';
 import { requestTool } from './host';
+import { openMultiFrame } from './multi-frame/controller';
 import {
     GROUP_TITLES, IS_DEV_BUILD, TOOLS, ToolGroup, VfTool, isToolAvailable, toolById,
 } from './tools';
@@ -100,13 +102,13 @@ function group(groupId: ToolGroup, options: Options, extra: MenuItems = []): Men
     };
 }
 
-export function vfObjectMenuItems(options: Options): MenuItems {
-    const anchorShortcut = shortcutOf('VF_SET_GROUND_ANCHOR');
-    const sync = toolById('sync-size') as VfTool;
-    const autoGroups: MenuItems = [
-        group('frame', options),
-        group('track', options),
-        group('anchors', options, [{
+// The job's ground anchors, listed (read-only) at the top of the Ground anchors group.
+function anchorItems(anchorShortcut: string): MenuItems {
+    const store = getCVATStore().getState();
+    const job = store.annotation.job.instance;
+    const anchors = job ? loadAnchors(job.id) : [];
+    if (!anchors.length) {
+        return [{
             key: 'vf-anchors-none',
             label: (
                 <span className='vf-tools-menu-item'>
@@ -114,14 +116,47 @@ export function vfObjectMenuItems(options: Options): MenuItems {
                 </span>
             ),
             disabled: true,
-        }]),
+        }];
+    }
+    return anchors.map((anchor) => ({
+        key: `vf-anchor-${anchor.key}`,
+        label: <span className='vf-tools-menu-item'>{`⚓ #${anchor.clientID} ${anchor.label}`}</span>,
+        disabled: true,
+    }));
+}
+
+function isAnchorObject(clientID: number): boolean {
+    const store = getCVATStore().getState();
+    const job = store.annotation.job.instance;
+    const state = store.annotation.annotations.states.find((s: any) => s.clientID === clientID);
+    return Boolean(job && state && isAnchor(job.id, clientID, state.serverID ?? null));
+}
+
+export function vfObjectMenuItems(options: Options): MenuItems {
+    const anchorShortcut = shortcutOf('VF_SET_GROUND_ANCHOR');
+    const sync = toolById('sync-size') as VfTool;
+    const setAnchor = toolById('set-anchor') as VfTool;
+    const autoGroups: MenuItems = [
+        group('frame', options),
+        group('track', options),
+        group('anchors', options, anchorItems(anchorShortcut)),
     ];
     if (IS_DEV_BUILD) autoGroups.push(group('dev', options));
 
     return [
         { type: 'divider', key: 'vf-divider' },
-        topItem('multi-frame', 'Open in Multi-frame mode', <AppstoreOutlined />, NOT_YET),
-        topItem('set-anchor', 'Set as ground anchor', <AimOutlined />, NOT_YET, undefined, anchorShortcut),
+        topItem('multi-frame', 'Open in Multi-frame mode', <AppstoreOutlined />, '', () => {
+            options.closeMenu();
+            openMultiFrame(options.clientID);
+        }),
+        topItem(
+            'set-anchor',
+            isAnchorObject(options.clientID) ? 'Remove ground anchor' : 'Set as ground anchor',
+            <AimOutlined />,
+            '',
+            () => run(setAnchor, options),
+            anchorShortcut,
+        ),
         topItem('sync-size', sync.title, <ColumnWidthOutlined />, blockedReason(sync, options), () => run(sync, options)),
         {
             key: 'vf-auto',
