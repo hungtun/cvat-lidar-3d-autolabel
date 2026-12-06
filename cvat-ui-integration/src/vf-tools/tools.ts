@@ -43,16 +43,35 @@ export const TOOLS: VfTool[] = [
         id: 'align-heading-track', title: 'Align heading to motion (track)', group: 'track', scope: 'track', runsIn: 'sidecar',
     },
     { id: 'sync-size', title: 'Sync size to all', group: 'track', scope: 'track', runsIn: 'browser' },
+    {
+        id: 'sync-size-heading',
+        title: 'Apply size + heading to all',
+        group: 'track',
+        scope: 'track',
+        runsIn: 'browser',
+    },
+    {
+        id: 'apply-box-all',
+        title: 'Apply full 3D box to all (parked)',
+        group: 'track',
+        scope: 'track',
+        runsIn: 'browser',
+    },
     { id: 'analyze-track', title: 'Analyze track', group: 'track', scope: 'track', runsIn: 'sidecar' },
-    { id: 'set-anchor', title: 'Set the active box as anchor', group: 'anchors', scope: 'box', runsIn: 'browser' },
+    { id: 'set-anchor', title: 'Set / remove the active box as anchor', group: 'anchors', scope: 'box', runsIn: 'browser' },
     { id: 'anchor-settings', title: 'Settings', group: 'anchors', scope: 'box', runsIn: 'browser' },
     {
         id: 'raise-test', title: 'Raise box 10 cm (test)', group: 'dev', scope: 'track', runsIn: 'sidecar', devOnly: true,
     },
 ];
 
-// Browser tools by id; filled as the tools land (Sync size to all, anchors...).
-export const BROWSER_TOOLS: Record<string, true> = {};
+// Browser tools by id (run in host.tsx).
+export const BROWSER_TOOLS: Record<string, true> = {
+    'sync-size': true,
+    'sync-size-heading': true,
+    'apply-box-all': true,
+    'set-anchor': true,
+};
 
 export const IS_DEV_BUILD = process.env.NODE_ENV === 'development';
 

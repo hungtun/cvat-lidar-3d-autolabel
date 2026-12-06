@@ -53,3 +53,30 @@
 .vf-tools-lines {
     white-space: pre-line;
 }
+
+@media (min-width: 1280px) {
+    .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-header-multiframe-button,
+    .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-header-global-map-button {
+        width: auto;
+        min-width: 60px;
+        padding: 0 6px;
+        white-space: nowrap;
+    }
+}
+
+// Follow mode guide (anchors/follow-banner.tsx).
+.vf-follow-banner {
+    position: fixed;
+    top: 104px; // under both header bars (48 + 48 px): the frame controls stay visible
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1050;
+    max-width: min(640px, 70vw);
+    padding: 6px 14px;
+    border-radius: 6px;
+    background: rgba(22, 119, 255, 0.92);
+    color: #fff;
+    font-size: 13px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    pointer-events: none;
+}

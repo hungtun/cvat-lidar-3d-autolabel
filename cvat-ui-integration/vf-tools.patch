@@ -137,8 +137,801 @@ index 198391a..33452de 100644
          };
  
          this.frames = {
+diff --git a/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts b/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts
+index 03248e5..92af142 100644
+--- a/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts
++++ b/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts
+@@ -9,6 +9,7 @@
+ 
+ import * as THREE from 'three';
+ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
++import { InspectedPairOverlay } from 'vf-tools/check-id/types';
+ import { GlobalMapData, MapBox } from './map-builder';
+ 
+ export interface MapLayers {
+@@ -32,6 +33,7 @@ const BOX_GEOMETRY = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+ export default class GlobalMapScene {
+     public onFrameChange: (index: number) => void = () => {};
+     public onPlayingChange: (playing: boolean) => void = () => {};
++    public onBoxSelect: (clientID: number) => void = () => {};
+     public onBoxActivate: (frameIndex: number, clientID: number) => void = () => {};
+ 
+     private renderer: THREE.WebGLRenderer;
+@@ -43,16 +45,22 @@ export default class GlobalMapScene {
+     private trajectory: THREE.Line;
+     private ego: THREE.Mesh;
+     private boxes = new Map<number, BoxView>();
++    private selectedGroup = new THREE.Group();
++    private inspectGroup = new THREE.Group();
++    private inspectLabels: { element: HTMLButtonElement; position: THREE.Vector3 }[] = [];
+     private resizeObserver: ResizeObserver;
+ 
+     private time = 0;
+     private shownIndex = -1;
+     private playing = false;
++    private playEndIndex: number | null = null;
+     private fps = 2;
+     private lastTick = 0;
+     private frameRequest = 0;
+     private dirty = true;
+     private mode: CameraMode = 'free';
++    private selectedObjectID: number | null = null;
++    private inspection: InspectedPairOverlay | null = null;
+     private layers: MapLayers = {
+         map: true, scan: false, boxes: true, ids: true, trajectory: true,
+     };
+@@ -100,6 +108,8 @@ export default class GlobalMapScene {
+             new THREE.MeshBasicMaterial({ color: 0xffffff }),
+         );
+         this.scene.add(this.ego);
++        this.scene.add(this.selectedGroup);
++        this.scene.add(this.inspectGroup);
+ 
+         this.resizeObserver = new ResizeObserver(() => this.resize());
+         this.resizeObserver.observe(container);
+@@ -131,6 +141,7 @@ export default class GlobalMapScene {
+     }
+ 
+     public setPlaying(playing: boolean): void {
++        this.playEndIndex = null;
+         if (playing && this.time >= this.frameCount - 1) this.time = 0;
+         this.playing = playing && this.frameCount > 1;
+         this.lastTick = performance.now();
+@@ -138,6 +149,59 @@ export default class GlobalMapScene {
+         this.requestRender();
+     }
+ 
++    public playRange(startIndex: number, endIndex: number): void {
++        const lo = Math.max(0, Math.min(this.frameCount - 1, startIndex));
++        const hi = Math.max(lo, Math.min(this.frameCount - 1, endIndex));
++        this.setTime(lo);
++        if (lo >= hi) {
++            this.setPlaying(false);
++            return;
++        }
++        this.playEndIndex = hi;
++        this.playing = true;
++        this.lastTick = performance.now();
++        this.onPlayingChange(true);
++        this.requestRender();
++    }
++
++    public updateData(data: GlobalMapData): void {
++        this.data = data;
++        this.rebuildSelectedTrajectory();
++        this.rebuildInspectionGroup();
++        this.requestRender();
++    }
++
++    public setSelectedObject(clientID: number | null): void {
++        if (this.selectedObjectID === clientID) return;
++        this.selectedObjectID = clientID;
++        this.rebuildSelectedTrajectory();
++        this.requestRender();
++    }
++
++    public setInspection(overlay: InspectedPairOverlay | null): void {
++        this.inspection = overlay;
++        this.rebuildInspectionGroup();
++        this.requestRender();
++    }
++
++    public focusObject(clientID: number): void {
++        const pts = this.objectWorldPoints(clientID);
++        if (!pts.length) return;
++        const box3 = new THREE.Box3();
++        pts.forEach((p) => box3.expandByPoint(p));
++        this.focusBox3(box3, 18);
++    }
++
++    public focusPair(fromFrame: number, fromID: number, toFrame: number, toID: number): void {
++        const boxA = this.findBoxAtFrame(fromFrame, fromID);
++        const boxB = this.findBoxAtFrame(toFrame, toID);
++        const box3 = new THREE.Box3();
++        if (boxA) box3.expandByPoint(boxA.position);
++        if (boxB) box3.expandByPoint(boxB.position);
++        if (box3.isEmpty()) return;
++        this.focusBox3(box3, 16);
++    }
++
+     public togglePlaying(): void {
+         this.setPlaying(!this.playing);
+     }
+@@ -192,6 +256,9 @@ export default class GlobalMapScene {
+             const material = item.material as THREE.Material | undefined;
+             material?.dispose?.();
+         });
++        this.disposeGroup(this.selectedGroup);
++        this.disposeGroup(this.inspectGroup);
++        this.clearInspectLabels();
+         this.boxes.forEach((view) => view.label.remove());
+         this.renderer.dispose();
+         this.renderer.domElement.remove();
+@@ -209,9 +276,10 @@ export default class GlobalMapScene {
+         if (this.playing) {
+             const dt = Math.min(0.1, (now - this.lastTick) / 1000);
+             this.lastTick = now;
++            const limit = this.playEndIndex ?? (this.frameCount - 1);
+             const next = this.time + dt * this.fps;
+-            if (next >= this.frameCount - 1) {
+-                this.setTime(this.frameCount - 1);
++            if (next >= limit) {
++                this.setTime(limit);
+                 this.setPlaying(false);
+             } else {
+                 this.setTime(next);
+@@ -295,6 +363,7 @@ export default class GlobalMapScene {
+             label.style.setProperty('--gm-id-color', box.color);
+             label.setAttribute('aria-label', `Object ${box.clientID}${box.label ? `, ${box.label}` : ''}`);
+             label.title = `#${box.clientID} ${box.label} · double-click to open this frame`;
++            label.addEventListener('click', () => this.onBoxSelect(box.clientID));
+             label.addEventListener('dblclick', () => this.onBoxActivate(this.shownIndex, box.clientID));
+             this.labels.appendChild(label);
+             view = { lines, label, box };
+@@ -304,6 +373,143 @@ export default class GlobalMapScene {
+         return view;
+     }
+ 
++    private disposeGroup(group: THREE.Group): void {
++        group.children.forEach((obj) => {
++            const item = obj as THREE.Mesh;
++            if (item.geometry && item.geometry !== BOX_GEOMETRY) item.geometry.dispose();
++            const material = item.material as THREE.Material | undefined;
++            material?.dispose?.();
++        });
++        group.clear();
++    }
++
++    private clearInspectLabels(): void {
++        this.inspectLabels.forEach(({ element }) => element.remove());
++        this.inspectLabels = [];
++    }
++
++    private objectWorldPoints(clientID: number): THREE.Vector3[] {
++        const pts: THREE.Vector3[] = [];
++        for (const mf of this.data.frames) {
++            const box = mf.boxes.find((b) => b.clientID === clientID);
++            if (box) pts.push(box.position.clone());
++        }
++        return pts;
++    }
++
++    private findBoxAtFrame(frameNumber: number, clientID: number): MapBox | null {
++        const mf = this.data.frames.find((item) => item.frame === frameNumber);
++        return mf?.boxes.find((b) => b.clientID === clientID) ?? null;
++    }
++
++    private focusBox3(box3: THREE.Box3, minRadius: number): void {
++        const center = box3.getCenter(new THREE.Vector3());
++        const size = box3.getSize(new THREE.Vector3());
++        const radius = Math.max(minRadius, Math.hypot(size.x, size.y) * 0.9);
++        const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
++        if (dir.lengthSq() < 1) dir.set(-0.8, -0.8, 0.9);
++        dir.normalize();
++        this.controls.target.copy(center);
++        this.camera.position.copy(center).addScaledVector(dir, radius * 1.4);
++        this.controls.update();
++        this.requestRender();
++    }
++
++    private rebuildSelectedTrajectory(): void {
++        this.disposeGroup(this.selectedGroup);
++        if (this.selectedObjectID === null) return;
++        const pts = this.objectWorldPoints(this.selectedObjectID);
++        if (!pts.length) return;
++        const lifted = pts.map((p) => p.clone().setZ(p.z + 0.08));
++        if (lifted.length >= 2) {
++            const lineGeom = new THREE.BufferGeometry().setFromPoints(lifted);
++            this.selectedGroup.add(new THREE.Line(lineGeom, new THREE.LineBasicMaterial({ color: 0xff4d4f })));
++        }
++        const dotGeom = new THREE.BufferGeometry().setFromPoints(lifted);
++        this.selectedGroup.add(new THREE.Points(
++            dotGeom,
++            new THREE.PointsMaterial({ size: 0.45, sizeAttenuation: true, color: 0xff4d4f }),
++        ));
++    }
++
++    private addInspectBox(box: MapBox, colorHex: number, tagText: string, borderCss: string): void {
++        const wire = new THREE.LineSegments(BOX_GEOMETRY, new THREE.LineBasicMaterial({ color: colorHex }));
++        wire.position.copy(box.position);
++        wire.quaternion.copy(box.quaternion);
++        wire.scale.copy(box.scale);
++        this.inspectGroup.add(wire);
++
++        const el = document.createElement('button');
++        el.type = 'button';
++        el.className = 'cvat-global-map-id';
++        el.textContent = tagText;
++        el.style.setProperty('--gm-id-color', borderCss);
++        this.labels.appendChild(el);
++        const top = box.position.clone();
++        top.z += box.scale.z / 2 + 0.5;
++        this.inspectLabels.push({ element: el, position: top });
++    }
++
++    private rebuildInspectionGroup(): void {
++        this.disposeGroup(this.inspectGroup);
++        this.clearInspectLabels();
++        if (!this.inspection) return;
++        const { pair } = this.inspection;
++
++        const ptsA = this.objectWorldPoints(pair.from_id);
++        const ptsB = this.objectWorldPoints(pair.to_id);
++        if (ptsA.length >= 2) {
++            this.inspectGroup.add(new THREE.Line(
++                new THREE.BufferGeometry().setFromPoints(ptsA),
++                new THREE.LineBasicMaterial({ color: 0x22d3ee }),
++            ));
++        }
++        if (ptsB.length >= 2) {
++            this.inspectGroup.add(new THREE.Line(
++                new THREE.BufferGeometry().setFromPoints(ptsB),
++                new THREE.LineBasicMaterial({ color: 0x4ade80 }),
++            ));
++        }
++
++        const boxA = this.findBoxAtFrame(pair.from_frame, pair.from_id);
++        const boxB = this.findBoxAtFrame(pair.to_frame, pair.to_id);
++        if (boxA) {
++            this.addInspectBox(boxA, 0x22d3ee, `#${pair.from_id} (F#${pair.from_frame})`, '#22d3ee');
++        }
++        if (boxB) {
++            this.addInspectBox(boxB, 0x4ade80, `#${pair.to_id} · After (F#${pair.to_frame})`, '#4ade80');
++        }
++        if (boxA && boxB) {
++            const linkGeom = new THREE.BufferGeometry().setFromPoints([boxA.position.clone(), boxB.position.clone()]);
++            const linkLine = new THREE.Line(
++                linkGeom,
++                new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 0.7, gapSize: 0.4 }),
++            );
++            linkLine.computeLineDistances();
++            this.inspectGroup.add(linkLine);
++        }
++        if (typeof pair.occluder_id === 'number') {
++            const midFrame = Math.round((pair.from_frame + pair.to_frame) / 2);
++            const occBox = this.findBoxAtFrame(midFrame, pair.occluder_id) ??
++                this.data.frames.flatMap((f) => f.boxes).find((b) => b.clientID === pair.occluder_id) ?? null;
++            if (occBox) {
++                this.addInspectBox(occBox, 0xfaad14, `#${pair.occluder_id} Occluder`, '#faad14');
++            }
++        }
++    }
++
++    private isBoxAllowed(clientID: number): boolean {
++        if (this.inspection) {
++            const { pair, showNearby, nearbyIDs } = this.inspection;
++            if (clientID === pair.from_id || clientID === pair.to_id || clientID === pair.occluder_id) return true;
++            return showNearby && nearbyIDs.includes(clientID);
++        }
++        if (this.selectedObjectID !== null) {
++            return clientID === this.selectedObjectID;
++        }
++        return true;
++    }
++
+     private draw(): void {
+         const { position, heading } = this.egoAt(this.time);
+         this.ego.position.copy(position);
+@@ -316,6 +522,7 @@ export default class GlobalMapScene {
+         const visible = new Set<number>();
+         if (this.layers.boxes) {
+             for (const box of this.interpolatedBoxes()) {
++                if (!this.isBoxAllowed(box.clientID)) continue;
+                 const view = this.boxView(box);
+                 view.lines.position.copy(box.position);
+                 view.lines.quaternion.copy(box.quaternion);
+@@ -329,6 +536,23 @@ export default class GlobalMapScene {
+         const width = this.container.clientWidth;
+         const height = this.container.clientHeight;
+         const placed: [number, number, number, number][] = [];
++
++        // Place inspection labels first so they are never hidden behind regular labels.
++        const proj = new THREE.Vector3();
++        for (const item of this.inspectLabels) {
++            item.element.hidden = true;
++            proj.copy(item.position).project(this.camera);
++            if (proj.z > 1 || proj.x < -1.05 || proj.x > 1.05 || proj.y < -1.05 || proj.y > 1.05) continue;
++            const x = ((proj.x + 1) / 2) * width;
++            const y = ((1 - proj.y) / 2) * height;
++            const w = item.element.offsetWidth || 72;
++            const h = item.element.offsetHeight || 18;
++            const rect: [number, number, number, number] = [x - w / 2, y - h, x + w / 2, y];
++            placed.push(rect);
++            item.element.hidden = false;
++            item.element.style.transform = `translate(${rect[0]}px, ${rect[1]}px)`;
++        }
++
+         const top = new THREE.Vector3();
+         const candidates: { view: BoxView; x: number; y: number; depth: number }[] = [];
+         this.boxes.forEach((view, id) => {
+diff --git a/cvat-ui/src/components/annotation-page/global-map/global-map.tsx b/cvat-ui/src/components/annotation-page/global-map/global-map.tsx
+index 7edfd6e..a4b0c10 100644
+--- a/cvat-ui/src/components/annotation-page/global-map/global-map.tsx
++++ b/cvat-ui/src/components/annotation-page/global-map/global-map.tsx
+@@ -4,26 +4,44 @@
+ 
+ import './styles.scss';
+ import React, {
+-    useCallback, useEffect, useLayoutEffect, useRef, useState,
++    useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+ } from 'react';
+ import { createPortal } from 'react-dom';
+ import { useDispatch, useSelector } from 'react-redux';
+ import Button from 'antd/lib/button';
+ import Checkbox from 'antd/lib/checkbox';
++import message from 'antd/lib/message';
++import notification from 'antd/lib/notification';
+ import Popover from 'antd/lib/popover';
+ import Progress from 'antd/lib/progress';
+ import Segmented from 'antd/lib/segmented';
+ import Select from 'antd/lib/select';
+ import Slider from 'antd/lib/slider';
+ import {
+-    AimOutlined, AppstoreOutlined, CaretRightOutlined, CloseOutlined, PauseOutlined,
++    AimOutlined, AppstoreOutlined, CaretRightOutlined, CloseOutlined, LinkOutlined, PauseOutlined,
+     StepBackwardOutlined, StepForwardOutlined,
+ } from '@ant-design/icons';
+ 
+ import { CombinedState } from 'reducers';
+ import { Job } from 'cvat-core-wrapper';
+ import { activateObject, changeFrameAsync } from 'actions/annotation-actions';
+-import { buildGlobalMap, BuildProgress, GlobalMapData } from './map-builder';
++import {
++    loadCheckIdDecisions,
++    mergeCheckIdPair,
++    recordServerCheckIdDecision,
++    removeCheckIdDecision,
++    runCheckId,
++    saveCheckIdDecision,
++} from 'vf-tools/check-id/api';
++import { CheckIdInspectBar, CheckIdPanel } from 'vf-tools/check-id/check-id-panel';
++import {
++    CheckIdChain,
++    CheckIdDecision,
++    CheckIdPair,
++    CheckIdResult,
++    InspectedPairOverlay,
++} from 'vf-tools/check-id/types';
++import { buildGlobalMap, BuildProgress, GlobalMapData, refreshGlobalMapBoxes } from './map-builder';
+ import GlobalMapScene, { CameraMode, MapLayers } from './global-map-scene';
+ 
+ interface Props {
+@@ -59,6 +77,14 @@ function GlobalMap(props: Props): JSX.Element {
+     const [playing, setPlaying] = useState(false);
+     const [speed, setSpeed] = useState(2);
+     const [mode, setMode] = useState<CameraMode>('free');
++    const [selectedObjectID, setSelectedObjectID] = useState<number | null>(null);
++    const [checkIdOpen, setCheckIdOpen] = useState(false);
++    const [checkIdLoading, setCheckIdLoading] = useState(false);
++    const [checkIdError, setCheckIdError] = useState<string | null>(null);
++    const [checkIdResult, setCheckIdResult] = useState<CheckIdResult | null>(null);
++    const [decisions, setDecisions] = useState<Record<string, CheckIdDecision>>(() => loadCheckIdDecisions(jobInstance.id));
++    const [inspected, setInspected] = useState<InspectedPairOverlay | null>(null);
++    const [mergingId, setMergingId] = useState<string | null>(null);
+     const [layers, setLayers] = useState<MapLayers>({
+         map: true, scan: false, boxes: true, ids: true, trajectory: true,
+     });
+@@ -109,6 +135,9 @@ function GlobalMap(props: Props): JSX.Element {
+         const scene = new GlobalMapScene(viewportRef.current, labelsRef.current, data);
+         scene.onFrameChange = setIndex;
+         scene.onPlayingChange = setPlaying;
++        scene.onBoxSelect = (clientID) => {
++            setSelectedObjectID((prev) => (prev === clientID ? null : clientID));
++        };
+         scene.onBoxActivate = (frameIndex, clientID) => closeRef.current({ index: frameIndex, clientID });
+         const start = data.frames.findIndex((item) => item.frame === currentFrame);
+         scene.setTime(Math.max(0, start));
+@@ -117,17 +146,56 @@ function GlobalMap(props: Props): JSX.Element {
+             sceneRef.current = null;
+             scene.dispose();
+         };
++    }, [jobInstance.id, Boolean(data)]);
++
++    useEffect(() => {
++        if (data && sceneRef.current) {
++            sceneRef.current.updateData(data);
++        }
+     }, [data]);
+ 
+     useEffect(() => { sceneRef.current?.setLayers(layers); }, [layers, data]);
+     useEffect(() => { sceneRef.current?.setCameraMode(mode); }, [mode, data]);
+     useEffect(() => { sceneRef.current?.setSpeed(speed); }, [speed, data]);
++    useEffect(() => { sceneRef.current?.setSelectedObject(selectedObjectID); }, [selectedObjectID, data]);
++    useEffect(() => { sceneRef.current?.setInspection(inspected); }, [inspected, data]);
++
++    const runCheckIdScan = useCallback((mapData: GlobalMapData) => {
++        setCheckIdLoading(true);
++        setCheckIdError(null);
++        runCheckId(jobInstance, mapData)
++            .then((res) => {
++                setCheckIdResult(res);
++                if (res.reviewed && Object.keys(res.reviewed).length > 0) {
++                    setDecisions((prev) => {
++                        const localOnly: Record<string, CheckIdDecision> = {};
++                        Object.entries(prev).forEach(([k, v]) => {
++                            if (!k.startsWith('server:')) localOnly[k] = v;
++                        });
++                        return { ...localOnly, ...res.reviewed };
++                    });
++                }
++            })
++            .catch((err: unknown) => {
++                setCheckIdError(err instanceof Error ? err.message : String(err));
++            })
++            .finally(() => setCheckIdLoading(false));
++    }, [jobInstance]);
++
++    const initialScanDoneRef = useRef(false);
++    useEffect(() => {
++        if (data && !initialScanDoneRef.current) {
++            initialScanDoneRef.current = true;
++            runCheckIdScan(data);
++        }
++    }, [data, runCheckIdScan]);
+ 
+     // Keys pressed inside the map stay in the map: CVAT shortcuts would change the frame under it.
+-    // Portalled parts (layers popover, speed list) are stopped on the body before CVAT sees them.
++    // Portalled parts (layers popover, speed list, ID select) are stopped on the body before CVAT sees them.
+     useEffect(() => {
+         const onPortalKey = (event: KeyboardEvent): void => {
+-            if ((event.target as HTMLElement | null)?.closest('.cvat-global-map-popover, .cvat-global-map-speed')) {
++            const el = event.target as HTMLElement | null;
++            if (el?.closest('.cvat-global-map-popover, .cvat-global-map-speed, .cvat-global-map-id-select-popup')) {
+                 event.stopPropagation();
+             }
+         };
+@@ -160,6 +228,203 @@ function GlobalMap(props: Props): JSX.Element {
+     const boxCount = frames[index]?.boxes.length ?? 0;
+     const layerCount = Object.values(layers).filter(Boolean).length;
+ 
++    const objectCatalog = useMemo(() => {
++        const stats = new Map<number, { clientID: number; label: string; count: number }>();
++        frames.forEach((mf) => {
++            mf.boxes.forEach((b) => {
++                const entry = stats.get(b.clientID);
++                if (entry) {
++                    entry.count += 1;
++                } else {
++                    stats.set(b.clientID, { clientID: b.clientID, label: b.label, count: 1 });
++                }
++            });
++        });
++        return Array.from(stats.values()).sort((a, b) => a.clientID - b.clientID);
++    }, [frames]);
++
++    const toReviewCount = useMemo(
++        () => (checkIdResult?.pairs ?? []).filter((p) => !decisions[p.id]).length,
++        [checkIdResult, decisions],
++    );
++
++    const computeNearbyIDs = useCallback((pair: CheckIdPair): number[] => {
++        const radius = 15;
++        const nearby = new Set<number>();
++        const refs: { x: number; y: number }[] = [];
++        for (const mf of frames) {
++            if (mf.frame === pair.from_frame || mf.frame === pair.to_frame) {
++                for (const b of mf.boxes) {
++                    if (b.clientID === pair.from_id || b.clientID === pair.to_id) {
++                        refs.push({ x: b.position.x, y: b.position.y });
++                    }
++                }
++            }
++        }
++        for (const mf of frames) {
++            if (mf.frame < pair.from_frame || mf.frame > pair.to_frame) continue;
++            for (const b of mf.boxes) {
++                if (b.clientID === pair.from_id || b.clientID === pair.to_id || b.clientID === pair.occluder_id) continue;
++                if (refs.some((r) => Math.hypot(b.position.x - r.x, b.position.y - r.y) <= radius)) {
++                    nearby.add(b.clientID);
++                }
++            }
++        }
++        return Array.from(nearby).sort((a, b) => a - b);
++    }, [frames]);
++
++    const handleCheckPair = useCallback((pair: CheckIdPair) => {
++        const nearbyIDs = computeNearbyIDs(pair);
++        setSelectedObjectID(null);
++        setInspected({ pair, showNearby: false, nearbyIDs });
++        const fromIdx = frames.findIndex((f) => f.frame === pair.from_frame);
++        if (fromIdx >= 0) sceneRef.current?.setTime(fromIdx);
++        sceneRef.current?.focusPair(pair.from_frame, pair.from_id, pair.to_frame, pair.to_id);
++    }, [computeNearbyIDs, frames]);
++
++    const handlePlayLink = useCallback(() => {
++        const scene = sceneRef.current;
++        if (!scene || !inspected) return;
++        if (playing) {
++            scene.setPlaying(false);
++            return;
++        }
++        const idxA = frames.findIndex((f) => f.frame === inspected.pair.from_frame);
++        const idxB = frames.findIndex((f) => f.frame === inspected.pair.to_frame);
++        if (idxA < 0 || idxB < 0) return;
++        scene.playRange(Math.max(0, idxA - 2), Math.min(frames.length - 1, idxB + 2));
++    }, [inspected, playing, frames]);
++
++    const handleMergePair = useCallback(async (pair: CheckIdPair) => {
++        if (!data) return;
++        setMergingId(pair.id);
++        try {
++            const { mergedClientID } = await mergeCheckIdPair(
++                jobInstance,
++                pair.from_id,
++                pair.from_frame,
++                pair.to_id,
++                pair.to_frame,
++            );
++            const summary = `#${pair.from_id} + #${pair.to_id} → #${mergedClientID ?? pair.from_id}`;
++            const nextDecisions = saveCheckIdDecision(jobInstance.id, pair.id, {
++                status: 'merged',
++                merged_into: mergedClientID ?? undefined,
++                a_server_id: pair.from_server_id ?? undefined,
++                b_server_id: pair.to_server_id ?? undefined,
++                timestamp: Date.now(),
++                summary,
++            });
++            setDecisions(nextDecisions);
++            void recordServerCheckIdDecision(
++                jobInstance.id,
++                pair.from_server_id,
++                pair.to_server_id,
++                'merged',
++                summary,
++            );
++
++            const refreshed = await refreshGlobalMapBoxes(jobInstance, data);
++            setData(refreshed);
++
++            if (mergedClientID !== null) {
++                const remap = (id: number): number => (id === pair.from_id || id === pair.to_id ? mergedClientID : id);
++                setCheckIdResult((prev) => {
++                    if (!prev) return prev;
++                    const remappedPairs = prev.pairs
++                        .filter((p) => p.id !== pair.id)
++                        .map((p) => {
++                            const nf = remap(p.from_id);
++                            const nt = remap(p.to_id);
++                            return {
++                                ...p,
++                                id: `${nf}->${nt}`,
++                                from_id: nf,
++                                to_id: nt,
++                                occluder_id: p.occluder_id ? remap(p.occluder_id) : null,
++                            };
++                        })
++                        .filter((p) => p.from_id !== p.to_id);
++                    const remappedChains = prev.chains.map((c) => {
++                        const trackIDs = Array.from(new Set(c.track_ids.map(remap)));
++                        return {
++                            ...c,
++                            track_ids: trackIDs,
++                            pair_ids: c.pair_ids.filter((pid) => pid !== pair.id),
++                            related_ids: c.related_ids.map(remap),
++                        };
++                    });
++                    return { ...prev, pairs: remappedPairs, chains: remappedChains };
++                });
++            }
++
++            if (inspected?.pair.id === pair.id) setInspected(null);
++            message.success(`Merged #${pair.from_id} and #${pair.to_id} cleanly (1 undo step).`);
++        } catch (err: unknown) {
++            notification.error({
++                message: `Merge #${pair.from_id} ← #${pair.to_id} failed`,
++                description: err instanceof Error ? err.message : String(err),
++            });
++        } finally {
++            setMergingId(null);
++        }
++    }, [data, jobInstance, inspected]);
++
++    const handleRejectPair = useCallback((pair: CheckIdPair) => {
++        const summary = `#${pair.from_id} → #${pair.to_id}`;
++        const next = saveCheckIdDecision(jobInstance.id, pair.id, {
++            status: 'rejected',
++            a_server_id: pair.from_server_id ?? undefined,
++            b_server_id: pair.to_server_id ?? undefined,
++            timestamp: Date.now(),
++            summary,
++        });
++        setDecisions(next);
++        void recordServerCheckIdDecision(jobInstance.id, pair.from_server_id, pair.to_server_id, 'rejected', summary);
++        if (inspected?.pair.id === pair.id) setInspected(null);
++    }, [jobInstance.id, inspected]);
++
++    const handleDismissChain = useCallback((chain: CheckIdChain) => {
++        let next = saveCheckIdDecision(jobInstance.id, chain.id, {
++            status: 'dismissed',
++            timestamp: Date.now(),
++            summary: `Chain ${chain.track_ids.map((id) => `#${id}`).join(' → ')}`,
++        });
++        const pairById = new Map((checkIdResult?.pairs ?? []).map((p) => [p.id, p]));
++        chain.pair_ids.forEach((pid) => {
++            const p = pairById.get(pid);
++            const summary = pid.replace('->', ' → ');
++            next = saveCheckIdDecision(jobInstance.id, pid, {
++                status: 'dismissed',
++                a_server_id: p?.from_server_id ?? undefined,
++                b_server_id: p?.to_server_id ?? undefined,
++                timestamp: Date.now(),
++                summary,
++            });
++            if (p) {
++                void recordServerCheckIdDecision(jobInstance.id, p.from_server_id, p.to_server_id, 'dismissed', summary);
++            }
++        });
++        setDecisions(next);
++        if (inspected && chain.pair_ids.includes(inspected.pair.id)) setInspected(null);
++    }, [jobInstance.id, inspected, checkIdResult]);
++
++    const handleRestoreDecision = useCallback((key: string) => {
++        const existing = decisions[key];
++        setDecisions(removeCheckIdDecision(jobInstance.id, key));
++        if (existing && typeof existing.a_server_id === 'number' && typeof existing.b_server_id === 'number') {
++            recordServerCheckIdDecision(jobInstance.id, existing.a_server_id, existing.b_server_id, 'reopen')
++                .then(() => {
++                    if (data) runCheckIdScan(data);
++                });
++        }
++    }, [jobInstance.id, decisions, data, runCheckIdScan]);
++
++    const handleViewCamera = useCallback((targetFrame: number, clientID: number) => {
++        const idx = frames.findIndex((f) => f.frame === targetFrame);
++        closeRef.current({ index: idx >= 0 ? idx : index, clientID });
++    }, [frames, index]);
++
+     const layersPanel = (
+         <div className='cvat-global-map-layers'>
+             {LAYER_NAMES.map(([key, name]) => (
+@@ -212,6 +477,27 @@ function GlobalMap(props: Props): JSX.Element {
+                     )}
+                 </div>
+                 <div className='cvat-global-map-tools'>
++                    <Select<number>
++                        size='small'
++                        allowClear
++                        showSearch
++                        className='cvat-global-map-id-select'
++                        popupClassName='cvat-global-map-id-select-popup'
++                        placeholder='#ID filter'
++                        disabled={!data}
++                        value={selectedObjectID ?? undefined}
++                        optionFilterProp='label'
++                        onChange={(value) => {
++                            const id = value ?? null;
++                            setInspected(null);
++                            setSelectedObjectID(id);
++                            if (id !== null) sceneRef.current?.focusObject(id);
++                        }}
++                        options={objectCatalog.map((obj) => ({
++                            value: obj.clientID,
++                            label: `#${obj.clientID} ${obj.label} (${obj.count}f)`,
++                        }))}
++                    />
+                     <Popover
+                         trigger='click'
+                         placement='bottomRight'
+@@ -232,6 +518,15 @@ function GlobalMap(props: Props): JSX.Element {
+                     <Button size='small' icon={<AimOutlined />} disabled={!data} onClick={() => sceneRef.current?.fit()}>
+                         Fit
+                     </Button>
++                    <Button
++                        size='small'
++                        type={checkIdOpen ? 'primary' : 'default'}
++                        icon={<LinkOutlined />}
++                        disabled={!data}
++                        onClick={() => setCheckIdOpen((open) => !open)}
++                    >
++                        {`CheckID (${toReviewCount})`}
++                    </Button>
+                     <Button
+                         size='small'
+                         type='text'
+@@ -243,26 +538,61 @@ function GlobalMap(props: Props): JSX.Element {
+                 </div>
+             </div>
+ 
+-            <div ref={viewportRef} className='cvat-global-map-viewport'>
+-                <div ref={labelsRef} className='cvat-global-map-labels' />
+-                {!data && (
+-                    <div className='cvat-global-map-status' role='status'>
+-                        {error ? (
+-                            <>
+-                                <p>{`Could not build the map: ${error}`}</p>
+-                                <Button onClick={() => close()}>Close</Button>
+-                            </>
+-                        ) : (
+-                            <>
+-                                <p>Stacking the points of every frame</p>
+-                                <Progress
+-                                    percent={Math.round((progress.done / Math.max(1, progress.total)) * 100)}
+-                                    size='small'
+-                                    showInfo={false}
+-                                />
+-                            </>
+-                        )}
+-                    </div>
++            <div className='cvat-global-map-body'>
++                <div ref={viewportRef} className='cvat-global-map-viewport'>
++                    <div ref={labelsRef} className='cvat-global-map-labels' />
++                    {inspected && (
++                        <CheckIdInspectBar
++                            overlay={inspected}
++                            playing={playing}
++                            merging={mergingId === inspected.pair.id}
++                            onPlayLink={handlePlayLink}
++                            onToggleNearby={() => setInspected((prev) => (
++                                prev ? { ...prev, showNearby: !prev.showNearby } : prev
++                            ))}
++                            onMerge={() => { void handleMergePair(inspected.pair); }}
++                            onReject={() => handleRejectPair(inspected.pair)}
++                            onViewCamera={handleViewCamera}
++                            onClose={() => setInspected(null)}
++                        />
++                    )}
++                    {!data && (
++                        <div className='cvat-global-map-status' role='status'>
++                            {error ? (
++                                <>
++                                    <p>{`Could not build the map: ${error}`}</p>
++                                    <Button onClick={() => close()}>Close</Button>
++                                </>
++                            ) : (
++                                <>
++                                    <p>Stacking the points of every frame</p>
++                                    <Progress
++                                        percent={Math.round((progress.done / Math.max(1, progress.total)) * 100)}
++                                        size='small'
++                                        showInfo={false}
++                                    />
++                                </>
++                            )}
++                        </div>
++                    )}
++                </div>
++
++                {checkIdOpen && data && (
++                    <CheckIdPanel
++                        result={checkIdResult}
++                        loading={checkIdLoading}
++                        error={checkIdError}
++                        decisions={decisions}
++                        activePairId={inspected?.pair.id ?? null}
++                        mergingId={mergingId}
++                        onRefresh={() => runCheckIdScan(data)}
++                        onClose={() => setCheckIdOpen(false)}
++                        onCheckPair={handleCheckPair}
++                        onMergePair={(pair) => { void handleMergePair(pair); }}
++                        onRejectPair={handleRejectPair}
++                        onDismissChain={handleDismissChain}
++                        onRestoreDecision={handleRestoreDecision}
++                    />
+                 )}
+             </div>
+ 
 diff --git a/cvat-ui/src/components/annotation-page/global-map/map-builder.ts b/cvat-ui/src/components/annotation-page/global-map/map-builder.ts
-index 768fcb3..5fbf77d 100644
+index 768fcb3..69d910b 100644
 --- a/cvat-ui/src/components/annotation-page/global-map/map-builder.ts
 +++ b/cvat-ui/src/components/annotation-page/global-map/map-builder.ts
 @@ -9,8 +9,8 @@
@@ -227,6 +1020,27 @@ index 768fcb3..5fbf77d 100644
          if (poseSource === null) poseSource = headerPose ? 'header' : 'estimated';
          const frameGround = estimateGroundZ(raw);
          if (frame === start) groundZ = frameGround;
+@@ -487,3 +446,20 @@ export async function buildGlobalMap(
+         bounds,
+     };
+ }
++
++// Re-reads cuboids from CVAT annotations using existing poses (fast: no PCD reload or voxel rebuild).
++export async function refreshGlobalMapBoxes(job: Job, data: GlobalMapData): Promise<GlobalMapData> {
++    const frames: MapFrame[] = await Promise.all(
++        data.frames.map(async (item) => {
++            const states = await job.annotations.get(item.frame, false, []);
++            return {
++                ...item,
++                boxes: boxesOf(states, item.pose),
++            };
++        }),
++    );
++    return {
++        ...data,
++        frames,
++    };
++}
 diff --git a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx
 index 27a1531..1a88b89 100644
 --- a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx
@@ -299,6 +1113,128 @@ index 3e702bc..846682c 100644
          </Layout>
      );
  }
+diff --git a/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx b/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
+index 90d8fce..c71b8cc 100644
+--- a/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
++++ b/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
+@@ -27,6 +27,8 @@ import { ShortcutScope } from 'utils/enums';
+ import { subKeyMap } from 'utils/component-subkeymap';
+ import { Chapter } from 'cvat-core/src/frames';
+ import { usePlugins } from 'utils/hooks';
++import { VfTimelineBar } from 'vf-tools/timeline/timeline-bar';
++import { VfTimelineChips } from 'vf-tools/timeline/timeline-chips';
+ 
+ interface Props {
+     startFrame: number;
+@@ -235,6 +237,12 @@ function PlayerNavigation(props: Props): JSX.Element {
+                                 const ComponentToRender = Component as React.ComponentType<any>;
+                                 return <ComponentToRender key={index} targetProps={props} />;
+                             })}
++                        <VfTimelineBar
++                            startFrame={startFrame}
++                            stopFrame={stopFrame}
++                            frameNumber={frameNumber}
++                            onSelectFrame={onSliderChange}
++                        />
+                     </Col>
+                 </Row>
+                 <Row justify='center'>
+@@ -280,6 +288,7 @@ function PlayerNavigation(props: Props): JSX.Element {
+                     />
+                 </CVATTooltip>
+             </Col>
++            <VfTimelineChips frameNumber={frameNumber} onSelectFrame={onSliderChange} />
+             <Col className='cvat-player-actions'>
+                 {
+                     showSearchFrameByName && (
+diff --git a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
+index 8a0f6cf..c823035 100644
+--- a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
++++ b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
+@@ -4,8 +4,9 @@
+ // SPDX-License-Identifier: MIT
+ 
+ import React, { useEffect, useCallback, useState } from 'react';
++import { useSelector } from 'react-redux';
+ import { Col } from 'antd/lib/grid';
+-import Icon, { GlobalOutlined, InfoCircleOutlined } from '@ant-design/icons';
++import Icon, { AppstoreOutlined, GlobalOutlined, InfoCircleOutlined } from '@ant-design/icons';
+ import Select from 'antd/lib/select';
+ import Button from 'antd/lib/button';
+ import Modal from 'antd/lib/modal';
+@@ -18,7 +19,10 @@ import config from 'config';
+ import {
+     DimensionType, Job, JobStage, JobState,
+ } from 'cvat-core-wrapper';
+-import { Workspace } from 'reducers';
++import { CombinedState, Workspace } from 'reducers';
++import {
++    closeMultiFrame, onMultiFrameOpened, toggleMultiFrame, useMultiFrameState,
++} from 'vf-tools/multi-frame/controller';
+ 
+ import MDEditor from '@uiw/react-md-editor';
+ import rehypeSanitize from 'rehype-sanitize';
+@@ -45,9 +49,13 @@ function RightGroup(props: Props): JSX.Element {
+     } = props;
+ 
+     const filters = annotationFilters.length;
++    const activatedStateID = useSelector((state: CombinedState) => state.annotation.annotations.activatedStateID);
++    const multiFrameState = useMultiFrameState();
+     const [globalMapOpen, setGlobalMapOpen] = useState(false);
+     const closeGlobalMap = useCallback(() => setGlobalMapOpen(false), []);
+ 
++    useEffect(() => onMultiFrameOpened(() => setGlobalMapOpen(false)), []);
++
+     const openGuide = useCallback(() => {
+         const PADDING = Math.min(window.screen.availHeight, window.screen.availWidth) * 0.4;
+         jobInstance.guide().then((guide) => {
+@@ -118,15 +126,37 @@ function RightGroup(props: Props): JSX.Element {
+                 variant='annotation'
+             />
+             { jobInstance.dimension === DimensionType.DIMENSION_3D && (
+-                <Button
+-                    type='link'
+-                    className='cvat-annotation-header-global-map-button cvat-annotation-header-button'
+-                    aria-pressed={globalMapOpen}
+-                    onClick={(): void => setGlobalMapOpen((open) => !open)}
+-                >
+-                    <GlobalOutlined />
+-                    Global map
+-                </Button>
++                <>
++                    <Button
++                        type='link'
++                        className={`cvat-annotation-header-multiframe-button cvat-annotation-header-button ${
++                            multiFrameState.open ? 'cvat-button-active' : ''
++                        }`}
++                        aria-pressed={multiFrameState.open}
++                        onClick={(): void => {
++                            if (!multiFrameState.open) setGlobalMapOpen(false);
++                            toggleMultiFrame(activatedStateID);
++                        }}
++                    >
++                        <AppstoreOutlined />
++                        Multi-frame
++                    </Button>
++                    <Button
++                        type='link'
++                        className={`cvat-annotation-header-global-map-button cvat-annotation-header-button ${
++                            globalMapOpen ? 'cvat-button-active' : ''
++                        }`}
++                        aria-pressed={globalMapOpen}
++                        onClick={(): void => setGlobalMapOpen((open) => {
++                            const next = !open;
++                            if (next) closeMultiFrame();
++                            return next;
++                        })}
++                    >
++                        <GlobalOutlined />
++                        Global map
++                    </Button>
++                </>
+             )}
+             { globalMapOpen && <GlobalMap jobInstance={jobInstance} onClose={closeGlobalMap} /> }
+             <Button
 diff --git a/cvat-ui/src/index.tsx b/cvat-ui/src/index.tsx
 index c682eaf..11d1a17 100644
 --- a/cvat-ui/src/index.tsx
