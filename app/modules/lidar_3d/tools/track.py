@@ -172,11 +172,19 @@ def _running_median(values: np.ndarray, weights: np.ndarray, half: int) -> np.nd
     return out
 
 
+def _pinned_set(req: ToolInput) -> set[int]:
+    raw = req.options.get("pinned_frames") or []
+    if not isinstance(raw, (list, tuple, set)):
+        return set()
+    return {int(v) for v in raw if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
 def smooth_track(
     frames: List[SequenceFrame], clouds: Dict[int, FrameCloud], dt: float, cfg: SequenceConfig,
-    move_limit: float,
+    move_limit: float, pinned: Optional[set[int]] = None,
 ) -> Tuple[Dict[int, np.ndarray], bool]:
     """New box9 per frame (see the module's step 5). Returns ``(boxes, static)``."""
+    pinned_frames = pinned or set()
     times = np.array([f.box.frame * dt for f in frames])
     xy = np.zeros((len(frames), 2))
     yaw = np.zeros(len(frames))
@@ -187,6 +195,11 @@ def smooth_track(
         cloud = clouds[f.box.frame]
         own_xy = global_xy(cloud, f.box.box9)
         own_yaw = global_yaw(cloud, float(f.box.box9[6]))
+        if f.box.frame in pinned_frames:
+            xy[i], yaw[i], std[i] = own_xy, own_yaw, 0.02
+            f.how = "manual"
+            bases.append(f.box.box9.copy())
+            continue
         snapped = f.snap is not None and f.snap.box9 is not None
         if snapped:
             s_xy = global_xy(cloud, f.snap.box9)
@@ -205,7 +218,7 @@ def smooth_track(
             f.how = "from the track"
             bases.append(f.current)
     w = 1.0 / std ** 2
-    seen = np.array([f.how == "snapped" for f in frames])
+    seen = np.array([f.how in ("snapped", "manual") for f in frames])
     if seen.sum() >= 2:
         static = is_static(times[seen], xy[seen], cfg.static_spread_m)
     else:
@@ -215,14 +228,18 @@ def smooth_track(
         centre = _weighted_median_xy(xy, w)
         xy_s = np.repeat(centre[None, :], len(frames), axis=0)
         axis = axis_yaw(yaw, w)
-        # The front most of the boxes have (the annotator's choice).
-        votes = sum(math.cos(global_yaw(clouds[f.box.frame], float(f.box.box9[6])) - axis) for f in frames)
+        # Pinned manual reference frames dominate the front/back heading vote if present.
+        votes = sum(
+            (100.0 if f.box.frame in pinned_frames else 1.0)
+            * math.cos(global_yaw(clouds[f.box.frame], float(f.box.box9[6])) - axis)
+            for f in frames
+        )
         yaw_s = np.full(len(frames), axis if votes >= 0 else wrap(axis + math.pi))
     else:
         xy_s, _vel = rts_weighted(times, xy, std, cfg.accel_std)
         # A snapped frame far off the smoothed path holds something else: it falls back to the annotator's box.
         off = np.linalg.norm(xy - xy_s, axis=1) > cfg.outlier_sigmas * np.sqrt(std ** 2 + cfg.snap_std_best ** 2)
-        off &= seen
+        off &= np.array([f.how == "snapped" for f in frames])
         if off.any():
             for i in np.nonzero(off)[0]:
                 f = frames[i]
@@ -238,6 +255,9 @@ def smooth_track(
 
     out: Dict[int, np.ndarray] = {}
     for i, f in enumerate(frames):
+        if f.box.frame in pinned_frames:
+            out[f.box.frame] = f.box.box9.copy()
+            continue
         cloud = clouds[f.box.frame]
         base = bases[i]
         z_g = float(cloud.to_global(base[None, :3])[0, 2])
@@ -262,16 +282,21 @@ def snap_sequence(
     snap_cfg: Optional[SnapConfig] = None,
     gcfg: Optional[GroundConfig] = None,
     lock: bool = True,
+    pinned: Optional[set[int]] = None,
 ) -> SequenceResult:
     cfg = cfg or SequenceConfig()
     snap_cfg = snap_cfg or SnapConfig()
     gcfg = gcfg or GroundConfig()
+    pinned_frames = pinned or set()
     items = sorted(track, key=lambda b: b.frame)
     label = items[0].label
     frames = [SequenceFrame(box=b, current=b.box9.copy()) for b in items]
+    pinned_objs = [f for f in frames if f.box.frame in pinned_frames]
 
     def snap_all(measure: bool) -> None:
         for f in frames:
+            if f.box.frame in pinned_frames:
+                continue
             n = f.box.frame
             f.snap = snap_box(
                 f.current, label, clouds[n], measure=measure,
@@ -279,18 +304,24 @@ def snap_sequence(
                 cfg=snap_cfg, gcfg=gcfg,
             )
 
-    # 1-3. Measure every frame, pick the seed, lock the size.
-    snap_all(measure=lock)
+    # 1-3. Measure every frame, pick the seed, lock the size (preferring user's manually edited frame(s)).
+    snap_all(measure=lock and not pinned_objs)
     seen = [f for f in frames if f.snap is not None and f.snap.box9 is not None]
-    seed = max(seen, key=lambda f: (f.snap.quality, len(f.snap.cluster.points))) if seen else None
+    seed = pinned_objs[-1] if pinned_objs else (
+        max(seen, key=lambda f: (f.snap.quality, len(f.snap.cluster.points))) if seen else None
+    )
     if seed is not None:
         seed.seed = True
-    if lock:
+    if pinned_objs:
+        size = tuple(float(v) for v in np.median([f.box.box9[3:6] for f in pinned_objs], axis=0))
+        size_frames = len(pinned_objs)
+    elif lock:
         size, size_frames = lock_size(label, frames, cfg, snap_cfg)
     else:
         size, size_frames = tuple(float(v) for v in np.median([f.box.box9[3:6] for f in frames], axis=0)), 0
     for f in frames:
-        f.current = with_size(f.current, size)
+        if f.box.frame not in pinned_frames:
+            f.current = with_size(f.current, size)
 
     # 4-6. Snap with the locked size, smooth, repeat. A snapped box further than one Snap may move from the
     # annotator's box is a piece of something else.
@@ -299,19 +330,31 @@ def snap_sequence(
     done = 0
     for done in range(1, cfg.iterations + 1):
         snap_all(measure=False)
-        new, static = smooth_track(frames, clouds, dt, cfg, move_limit)
-        moved = max(math.hypot(new[f.box.frame][0] - f.current[0], new[f.box.frame][1] - f.current[1])
-                    for f in frames)
+        new, static = smooth_track(frames, clouds, dt, cfg, move_limit, pinned=pinned_frames)
+        non_pinned = [f for f in frames if f.box.frame not in pinned_frames]
+        moved = max(
+            (math.hypot(new[f.box.frame][0] - f.current[0], new[f.box.frame][1] - f.current[1]) for f in non_pinned),
+            default=0.0,
+        )
         for f in frames:
-            f.current = with_size(new[f.box.frame], size)
+            if f.box.frame in pinned_frames:
+                f.current = f.box.box9.copy()
+            else:
+                f.current = with_size(new[f.box.frame], size)
         if moved < cfg.converged_m:
             break
 
-    # 7. Ground for the whole track.
+    # 7. Ground for the whole track (keeping manually pinned frames untouched).
     boxes = [ToolBox(f.box.client_id, label, f.box.frame, box9_to_points(f.current, f.box.points), f.box.server_id)
              for f in frames]
-    grounded = fit_ground_track(boxes, clouds, others=others, anchors=anchors, neighbours_of=neighbours_of, cfg=gcfg)
+    grounded = fit_ground_track(
+        boxes, clouds, others=others, anchors=anchors, neighbours_of=neighbours_of, cfg=gcfg, pinned=pinned_frames,
+    )
     for f, (_box, res, note) in zip(frames, grounded):
+        if f.box.frame in pinned_frames:
+            f.current = f.box.box9.copy()
+            f.ground_note = "★ manual reference (kept)"
+            continue
         f.ground, f.ground_note = res, note
         if res.box9 is not None:
             f.current = res.box9
@@ -347,7 +390,7 @@ def _sequence_rows(res: SequenceResult, clouds: Dict[int, FrameCloud]) -> List[D
             notes.append("seed")
         if f.outlier:
             notes.append("snap off the track: from the track")
-        elif f.how != "snapped":
+        elif f.how not in ("snapped", "manual"):
             notes.append("no points: from the track")
         if f.snap is not None:
             notes += [n for n in f.snap.notes if n != "guessed (no cluster)"]
@@ -418,15 +461,18 @@ def run_snap_sequence(ctx: ToolContext, req: ToolInput, cfg: Optional[SequenceCo
     loaders = _loaders(clouds, neighbours_of, gcfg)
     others = boxes_by_frame(req)
     anchors = anchors_by_frame(req)
+    pinned_frames = _pinned_set(req)
     proposals: List[Proposal] = []
     rows: List[Dict[str, Any]] = []
     summaries: List[str] = []
     for items in by_object(req.boxes).values():
         res = snap_sequence(items, clouds, others=others, anchors=anchors, neighbours_of=neighbours_of,
-                            loaders=loaders, dt=dt, cfg=cfg, gcfg=gcfg, lock=lock)
+                            loaders=loaders, dt=dt, cfg=cfg, gcfg=gcfg, lock=lock, pinned=pinned_frames)
         track_rows = _sequence_rows(res, clouds)
         n = 0
         for f in res.frames:
+            if f.box.frame in pinned_frames:
+                continue
             if _changed(f.box.box9, f.current):
                 proposals.append(Proposal(f.box.client_id, f.box.frame, box9_to_points(f.current, f.box.points)))
                 n += 1
@@ -449,19 +495,24 @@ class FlipPlan:
 
 
 def plan_flips(
-    track: Sequence[ToolBox], clouds: Dict[int, FrameCloud], dt: float, min_speed: float = MIN_SPEED,
+    track: Sequence[ToolBox],
+    clouds: Dict[int, FrameCloud],
+    dt: float,
+    min_speed: float = MIN_SPEED,
+    pinned: Optional[set[int]] = None,
 ) -> FlipPlan:
     """Frames whose box faces the wrong way. Moving frames are judged against the motion; standing frames
     against the nearest judged frame (as fixed); an object that never moves, against the front most of its
-    boxes have."""
+    boxes have (with manually pinned frames taking precedence)."""
+    pinned_frames = pinned or set()
     items = sorted(track, key=lambda b: b.frame)
     yaw_g = {b.frame: global_yaw(clouds[b.frame], float(b.box9[6])) for b in items}
     motions = track_motions(items, clouds, dt)
     moving = [b.frame for b in items if motions.get(b.frame) is not None and motions[b.frame].speed >= min_speed]
-    fixed: Dict[int, float] = {}
+    fixed: Dict[int, float] = {b.frame: yaw_g[b.frame] for b in items if b.frame in pinned_frames}
     reason: Dict[int, str] = {}
     flips: List[int] = []
-    if moving:
+    if moving and not fixed:
         backwards = [f for f in moving if abs(wrap(yaw_g[f] - motions[f].yaw)) > math.pi / 2]
         if len(moving) >= 3 and len(backwards) >= WHOLE_TRACK_BACKWARDS * len(moving):
             return FlipPlan([], {}, "the whole track faces against its motion (reversing?): not changed, "
@@ -473,7 +524,7 @@ def plan_flips(
                 fixed[f] = wrap(yaw_g[f] + math.pi)
             else:
                 fixed[f] = yaw_g[f]
-    else:
+    elif not fixed:
         axis = axis_yaw(list(yaw_g.values()), [1.0] * len(yaw_g))
         votes = sum(math.cos(y - axis) for y in yaw_g.values())
         ref = axis if votes >= 0 else wrap(axis + math.pi)
@@ -490,11 +541,11 @@ def plan_flips(
     for f in order:
         if f in fixed:
             continue
-        judged = [g for g in fixed if g in moving]
-        nearest = min(judged, key=lambda g: (abs(g - f), g))
+        judged = [g for g in fixed if (g in pinned_frames or g in moving)]
+        nearest = min(judged, key=lambda g: (0 if g in pinned_frames else 1, abs(g - f), g))
         if abs(wrap(yaw_g[f] - fixed[nearest])) > math.pi / 2:
             flips.append(f)
-            reason[f] = f"against frame {nearest}"
+            reason[f] = f"against reference frame {nearest}" if nearest in pinned_frames else f"against frame {nearest}"
     return FlipPlan(sorted(flips), reason)
 
 
@@ -502,13 +553,22 @@ def run_fix_flips(ctx: ToolContext, req: ToolInput) -> ToolResult:
     require_boxes(req, "a track")
     dt = frame_dt(req)
     min_speed = option(req, "min_speed", MIN_SPEED, float, 0.0, 50.0)
+    pinned_frames = _pinned_set(req)
     clouds = ctx.clouds_for(sorted({b.frame for b in list(req.boxes) + list(req.context)}))
     proposals: List[Proposal] = []
     rows: List[Dict[str, Any]] = []
     summaries: List[str] = []
     for cid, items in by_object(req.boxes).items():
-        plan = plan_flips(items, clouds, dt, min_speed)
+        plan = plan_flips(items, clouds, dt, min_speed, pinned=pinned_frames)
         for b in items:
+            if b.frame in pinned_frames:
+                rows.append({
+                    "client_id": cid,
+                    "frame": b.frame,
+                    "label": b.label,
+                    "note": "★ manual reference (kept)",
+                })
+                continue
             row: Dict[str, Any] = {"client_id": cid, "frame": b.frame, "label": b.label}
             if b.frame in plan.flips:
                 new = b.box9.copy()
@@ -526,9 +586,17 @@ def run_fix_flips(ctx: ToolContext, req: ToolInput) -> ToolResult:
 
 
 def run_align_heading_track(ctx: ToolContext, req: ToolInput) -> ToolResult:
-    """Align heading to motion on every frame of the track (the boxes are their own context)."""
+    """Align heading to motion on every frame of the track (keeping manually pinned frames untouched)."""
     require_boxes(req, "a track")
-    return run_align_heading(ctx, req)
+    pinned_frames = _pinned_set(req)
+    res = run_align_heading(ctx, req)
+    if not pinned_frames:
+        return res
+    res.proposals = [p for p in res.proposals if p.frame not in pinned_frames]
+    for r in res.report:
+        if r.get("frame") in pinned_frames:
+            r["note"] = "★ manual reference (kept)"
+    return res
 
 
 # --- Analyze track (read-only) --------------------------------------------------------------------------

@@ -125,6 +125,23 @@ class SnapSequenceTests(unittest.TestCase):
         self.assertTrue(is_static(t, np.column_stack([np.full(6, 3.0), 0.1 * np.sin(t * 7)]), 1.0))
         self.assertFalse(is_static(t, np.column_stack([1.0 * t, np.zeros(6)]), 1.0))
 
+    def test_pinned_manual_frame_locks_size_and_is_never_overwritten(self) -> None:
+        clouds, truth, starts = drive(6, (8.0, 4.0), (8.0, 0.0))
+        manual_size = (4.48, 1.88, 1.56)
+        b2 = truth[2].copy()
+        b2[3:6] = manual_size
+        starts[2] = synth.tool_box(b2, client_id=7, frame=2)
+
+        res = run_snap_sequence(
+            synth.context(clouds),
+            ToolInput(job_id=1, boxes=starts, frame_range=(0, 5), options={"pinned_frames": [2]}),
+        )
+        out = proposed(res)
+        self.assertNotIn(2, out, "Manually edited frame 2 must never be overwritten")
+        self.assertEqual(set(out), {0, 1, 3, 4, 5})
+        for f, box in out.items():
+            np.testing.assert_allclose(box[3:6], manual_size, atol=1e-4, err_msg=f"frame {f} uses pinned size")
+
 
 class FlipTests(unittest.TestCase):
     def _flip(self, boxes, frames) -> List:
@@ -170,6 +187,17 @@ class FlipTests(unittest.TestCase):
         res = run_fix_flips(synth.context(clouds), ToolInput(job_id=1, boxes=boxes, frame_range=(0, 5)))
         self.assertEqual(res.proposals, [])
         self.assertIn("reversing", res.summary)
+
+    def test_pinned_manual_frame_sets_reference_heading_and_is_kept(self) -> None:
+        # Parked car where ALL 6 frames were backwards, then user manually fixed frame 4 only:
+        # Fix 180 flips must keep frame 4 untouched and flip the OTHER 5 frames to match frame 4!
+        clouds, _truth, starts = drive(6, (20.0, 5.0), (0.0, 0.0), yaw_g=0.3, start_noise=0.0)
+        boxes = self._flip(starts, [0, 1, 2, 3, 5])  # frame 4 is the only right-way-round manual frame
+        res = run_fix_flips(
+            synth.context(clouds),
+            ToolInput(job_id=1, boxes=boxes, frame_range=(0, 5), options={"pinned_frames": [4]}),
+        )
+        self.assertEqual(sorted(p.frame for p in res.proposals), [0, 1, 2, 3, 5])
 
 
 class AlignTrackTests(unittest.TestCase):

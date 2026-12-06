@@ -162,6 +162,7 @@ def fit_ground_track(
     cfg: GroundConfig,
     force: Optional[str] = None,
     tilt: bool = True,
+    pinned: Optional[set[int]] = None,
 ) -> List[Tuple[ToolBox, GroundResult, str]]:
     """Fit every frame of one object, then smooth the ground over time.
 
@@ -170,6 +171,7 @@ def fit_ground_track(
     every frame, a moving one a sliding weighted median over five frames. Frames where no source passed take
     the ground of their neighbours. Returns ``(box, result, note)`` per frame.
     """
+    pinned_frames = pinned or set()
     track = sorted(boxes, key=lambda b: b.frame)
     ref = track[0].frame
     corr = datum_corrections(clouds, ref, cfg)
@@ -177,6 +179,16 @@ def fit_ground_track(
     for box in track:
         f = box.frame
         cloud = clouds[f]
+        if f in pinned_frames:
+            res = GroundResult(box9=box.box9.copy(), source="manual", dz=0.0)
+            item = _FrameGround(box, res)
+            if f in corr:
+                b_l = bottom_centre(box.box9)
+                item.bottom_g = cloud.to_global(b_l[None, :])[0] + [0.0, 0.0, corr[f]]
+                item.normal_g = cloud.pose[:3, :3] @ (box_rotation(box.box9) @ np.array([0.0, 0.0, 1.0]))
+                item.weight = 2.0
+            items.append(item)
+            continue
         near = [g for g in neighbours_of.get(f, []) if g in clouds and g in corr and f in corr]
 
         def loader(f: int = f, near: List[int] = near) -> List[Tuple[FrameCloud, float]]:
@@ -207,6 +219,9 @@ def fit_ground_track(
     out: List[Tuple[ToolBox, GroundResult, str]] = []
     for i, it in enumerate(items):
         f = it.box.frame
+        if f in pinned_frames:
+            out.append((it.box, it.res, "★ manual reference (kept)"))
+            continue
         if f not in corr:
             out.append((it.box, it.res, "heights of this frame could not be matched to the track"))
             continue
@@ -263,16 +278,22 @@ def run_fit_ground_track(ctx: ToolContext, req: ToolInput, cfg: Optional[GroundC
     clouds = ctx.clouds_for(sorted(wanted))
     others = boxes_by_frame(req)
     anchors = anchors_by_frame(req)
+    raw_pinned = req.options.get("pinned_frames") or []
+    pinned_frames = {
+        int(v) for v in raw_pinned if isinstance(v, (int, float)) and not isinstance(v, bool)
+    } if isinstance(raw_pinned, (list, tuple, set)) else set()
     proposals: List[Proposal] = []
     rows: List[Dict[str, Any]] = []
     for items in objects.values():
         results = fit_ground_track(
             items, clouds, others=others, anchors=anchors, neighbours_of=neighbours_of,
-            cfg=cfg, force=force, tilt=tilt,
+            cfg=cfg, force=force, tilt=tilt, pinned=pinned_frames,
         )
         for box, res, note in results:
             row = _row(box, clouds[box.frame], res, note)
             rows.append(row)
+            if box.frame in pinned_frames:
+                continue
             if res.box9 is not None and _changed(box.box9, res.box9):
                 proposals.append(Proposal(box.client_id, box.frame, box9_to_points(res.box9, box.points)))
     rows.sort(key=lambda r: (r["frame"], r["client_id"]))
