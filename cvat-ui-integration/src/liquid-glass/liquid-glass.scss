@@ -243,8 +243,17 @@ html.cvat-lg .cvat-canvas-grid-root {
 // ---------------------------------------------------------------------------
 // Headers: the page colour with a hairline under it.
 // ---------------------------------------------------------------------------
-html.cvat-lg .cvat-header.ant-layout-header,
 html.cvat-lg .ant-layout-header.cvat-annotation-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 12px;
+    background: var(--lg-page);
+    box-shadow: inset 0 -1px 0 var(--lg-line);
+}
+
+html.cvat-lg .cvat-header.ant-layout-header {
     background: var(--lg-page);
     box-shadow: inset 0 -1px 0 var(--lg-line);
 }
@@ -262,6 +271,12 @@ html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn.cvat-annotation-
     background: transparent;
     box-shadow: none;
     color: var(--lg-ink);
+
+    svg,
+    svg path,
+    svg rect {
+        fill: currentColor;
+    }
 }
 
 html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn.cvat-annotation-header-menu-button:hover {
@@ -289,38 +304,68 @@ html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annota
 }
 
 // Annotation top bar: three groups. Left: Menu / Save / Undo / Redo. Centre:
-// the player. Right: Auto Label / Auto QC / Timing, the view buttons and the
-// workspace. The side groups keep their size; the player takes what is left
-// and its slider gives way first (350px down to 140px). Below 1280px the
-// header buttons drop their visible labels; the names stay for screen
-// readers and in the tooltips.
+// the player + size-timeline chips. Right: Auto Label / Auto QC / Timing /
+// Multi-frame / Global map, the view buttons and the workspace selector.
+//
+// Responsive tiers (so the centre player never overflows onto Redo or Auto Label):
+//   >= 1640px : full button labels + full "Warning over size:N" chip
+//   1440–1639 : full button labels + compact "Warn:N" chip (timeline.scss)
+//   1200–1439 : icon-only header buttons (36px) + tooltips, slider gets full room
+//   <= 1199   : tighter icon-only buttons (32px) & compact player, fits 1024px
 html.cvat-lg .cvat-annotation-header-left-group,
 html.cvat-lg .cvat-annotation-header-right-group {
+    display: flex;
+    align-items: center;
     flex: 0 0 auto;
+    flex-wrap: nowrap;
+    position: relative;
+    z-index: 2;
+}
+
+html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-header-button,
+html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-disabled-header-button,
+html.cvat-lg .ant-layout-header.cvat-annotation-header .cvat-annotation-header-left-group > .cvat-annotation-header-button.cvat-annotation-header-menu-button {
+    width: auto;
+    min-width: 48px;
+    margin: 0 1px;
+    padding: 0 5px;
+    white-space: nowrap;
 }
 
 // contain: inline-size keeps the player's content out of the page's
-// min-content width, so it fills the space instead of widening the page.
+// min-content width, and overflow-x: clip guarantees it can never paint over
+// the left or right groups while keeping vertical handles/focus rings visible.
 html.cvat-lg .cvat-annotation-header-player-group {
     display: flex;
     flex: 1 1 0;
     justify-content: center;
     min-width: 0;
     contain: inline-size;
+    overflow-x: clip;
+    overflow-y: visible;
 
-    // The row fills the group (centred), so the controls get their 350px basis
+    // The row fills the group (centred), so the controls get their flex basis
     // instead of shrinking to the filename row's width.
     > .ant-row {
         flex: 1 1 auto;
         flex-wrap: nowrap;
+        align-items: center;
         justify-content: center;
         min-width: 0;
+        max-width: 100%;
     }
 }
 
+html.cvat-lg .cvat-player-buttons,
+html.cvat-lg .cvat-player-frame-selector,
+html.cvat-lg .cvat-player-actions {
+    flex: 0 0 auto;
+}
+
 html.cvat-lg .cvat-player-controls {
-    flex: 0 1 350px;
-    min-width: 140px;
+    flex: 1 1 280px;
+    max-width: 350px;
+    min-width: 110px;
 
     > .ant-row {
         flex-wrap: nowrap;
@@ -343,17 +388,48 @@ html.cvat-lg .cvat-player-filename-wrapper {
     min-width: 0;
 }
 
-@media (max-width: 1279px) {
+html.cvat-lg .cvat-player-frame-selector.ant-col-offset-1 {
+    margin-inline-start: 8px;
+}
+
+html.cvat-lg .cvat-workspace-selector {
+    width: 144px;
+    margin-inline-start: 4px;
+}
+
+// Tier 2 (1440px–1639px, e.g. 1536px at 125% scaling and 1440px):
+// timeline.scss shortens "Warning over size:N" -> "Warn:N"; slightly tighten
+// player icon spacing and workspace selector so full labels fit cleanly.
+@media (max-width: 1639px) {
+    html.cvat-lg .cvat-player-buttons > span {
+        margin: 0 3px;
+    }
+
+    html.cvat-lg .cvat-player-frame-actions.ant-col-offset-1 {
+        margin-inline-start: 6px;
+    }
+
+    html.cvat-lg .cvat-workspace-selector {
+        width: 132px;
+    }
+}
+
+// Tier 3 (1200px–1439px, e.g. 1366px and 1280px):
+// Drop visible button labels on the annotation top bar (names remain for screen
+// readers and hover tooltips) so all 12 buttons + player + chips fit with room.
+@media (max-width: 1439px) {
     html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-header-button,
+    html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-disabled-header-button,
     html.cvat-lg .ant-layout-header.cvat-annotation-header .cvat-annotation-header-left-group > .cvat-annotation-header-button.cvat-annotation-header-menu-button {
-        width: 40px;
+        width: 36px;
         min-width: 0;
-        margin: 0 2px;
+        margin: 0 1px;
         padding: 0;
     }
 
     // Visually hidden, still the button's accessible name.
-    html.cvat-lg .ant-layout-header.cvat-annotation-header .cvat-annotation-header-button > span:not(.anticon) {
+    html.cvat-lg .ant-layout-header.cvat-annotation-header .cvat-annotation-header-button > span:not(.anticon),
+    html.cvat-lg .ant-layout-header.cvat-annotation-header .cvat-annotation-disabled-header-button > span:not(.anticon) {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -366,14 +442,49 @@ html.cvat-lg .cvat-player-filename-wrapper {
         margin: 0 2px;
     }
 
-    html.cvat-lg .cvat-player-frame-actions.ant-col-offset-1 {
-        margin-inline-start: 8px;
+    html.cvat-lg .cvat-workspace-selector {
+        width: 116px;
+    }
+}
+
+// Tier 4 (<= 1199px, down to 1024px):
+// Compact icon buttons and player controls so the bar fits cleanly at 1024px.
+@media (max-width: 1199px) {
+    html.cvat-lg .ant-layout-header.cvat-annotation-header {
+        gap: 4px;
+        padding: 0 8px;
+    }
+
+    html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-header-button,
+    html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-disabled-header-button,
+    html.cvat-lg .ant-layout-header.cvat-annotation-header .cvat-annotation-header-left-group > .cvat-annotation-header-button.cvat-annotation-header-menu-button {
+        width: 32px;
+        margin: 0 1px;
+    }
+
+    html.cvat-lg .cvat-player-buttons > span {
+        margin: 0 1px;
+        font-size: 16px;
+    }
+
+    html.cvat-lg .cvat-player-controls {
+        min-width: 84px;
+    }
+
+    html.cvat-lg .cvat-player-frame-selector.ant-col-offset-1 {
+        margin-inline-start: 4px;
+    }
+
+    html.cvat-lg .cvat-player-frame-selector .ant-input-number {
+        width: 56px;
     }
 
     html.cvat-lg .cvat-workspace-selector {
-        width: 112px;
+        width: 104px;
     }
+}
 
+@media (max-width: 1279px) {
     // Global header (every page): it needs 1100px at full size, which pushed
     // the whole page sideways at 1024. Tighter nav spacing, the user menu
     // shows only its icon (the name stays for screen readers and is in the
@@ -2032,10 +2143,10 @@ html.cvat-lg .ant-modal-root .ant-modal.cvat-saving-job-modal[class] {
     animation: lg-fade-in 150ms var(--lg-ease) 400ms both !important;
 }
 
-// Save / Saving… / Saved keep one width (labels are shown from 1280px).
-@media (min-width: 1280px) {
+// Save / Saving… / Saved keep one width when labels are shown (>= 1440px).
+@media (min-width: 1440px) {
     html.cvat-lg .ant-layout-header.cvat-annotation-header .cvat-annotation-header-save-button {
-        min-width: 104px;
+        min-width: 64px;
     }
 }
 

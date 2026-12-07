@@ -167,12 +167,26 @@
     display: none;
 }
 
-@media (max-width: 1440px) {
+@media (max-width: 1639px) {
     .vf-timeline-chip-full {
         display: none;
     }
 
     .vf-timeline-chip-short {
         display: inline;
+    }
+}
+
+@media (max-width: 1199px) {
+    .vf-timeline-chips {
+        gap: 3px;
+        margin-left: 4px;
+    }
+
+    .vf-timeline-chip {
+        height: 20px;
+        padding: 0 6px;
+        font-size: 10.5px;
+        line-height: 18px;
     }
 }
