@@ -16,6 +16,7 @@ from app.modules.lidar_3d.qc_rules import (
     check_ground,
     check_size,
     check_track_flips,
+    parse_lqs_score,
     run_qc,
     size_clamp_status,
 )
@@ -332,3 +333,97 @@ class PrelabelHintTests(unittest.TestCase):
         boxes = boxes_from_cvat_annotations(ann, {1: "car"}, {100: "lqs_score", 101: "branch"})
         self.assertEqual(boxes[1].attributes, {"branch": "B_pose_guided", "lqs_score": "0.25"})
         self.assertEqual(boxes[1].source, "auto")
+
+
+def _cuboid16(x: float, yaw: float = 0.0, l: float = 4.5) -> list:
+    return [x, 0.0, -0.9, 0, 0, yaw, l, 1.9, 1.6, 0, 0, 0, 0, 0, 0, 0]
+
+
+def _cvat_track(tid: int, keyframes) -> dict:
+    return {"id": tid, "label_id": 1, "source": "auto", "attributes": [], "shapes": [
+        {"frame": f, "type": "cuboid", "points": p, "outside": o, "attributes": []} for f, p, o in keyframes
+    ]}
+
+
+class InterpolatedTrackTests(unittest.TestCase):
+    """Sparse keyframes: QC also sees the boxes CVAT shows between keyframes."""
+
+    def test_frames_between_keyframes_are_read_too(self) -> None:
+        track = _cvat_track(5, [(0, _cuboid16(0.0), False), (4, _cuboid16(8.0), False), (5, _cuboid16(8.0), True)])
+        boxes = boxes_from_cvat_annotations({"shapes": [], "tracks": [track]}, {1: "car"})
+        self.assertEqual([(b.frame, b.keyframe) for b in boxes],
+                         [(0, True), (1, False), (2, False), (3, False), (4, True)])
+        self.assertAlmostEqual(boxes[2].box[0], 4.0)
+        self.assertEqual((boxes[2].track_id, boxes[2].source), (5, "auto"))
+
+    def test_duplicate_between_keyframes_is_found(self) -> None:
+        # Track 1 has keyframes only at frames 0 and 10; track 2 sits on it at frames 4..6.
+        t1 = _cvat_track(1, [(0, _cuboid16(0.0), False), (10, _cuboid16(20.0), False)])
+        t2 = _cvat_track(2, [(4, _cuboid16(8.0), False), (6, _cuboid16(12.0), False), (7, _cuboid16(12.0), True)])
+        report = run_qc(boxes_from_cvat_annotations({"shapes": [], "tracks": [t1, t2]}, {1: "car"})).to_dict()
+        self.assertEqual(sorted({i["frame"] for i in report["issues"] if i["rule"] == "duplicate"}), [4, 5, 6])
+
+    def test_size_problems_are_reported_on_keyframes_only(self) -> None:
+        track = _cvat_track(3, [(0, _cuboid16(0.0, l=9.5), False), (10, _cuboid16(20.0, l=9.5), False)])
+        report = run_qc(boxes_from_cvat_annotations({"shapes": [], "tracks": [track]}, {1: "car"})).to_dict()
+        self.assertEqual([i["frame"] for i in report["issues"] if i["rule"] == "size_abnormal"], [0, 10])
+        self.assertEqual((report["box_count"], report["interpolated_count"]), (11, 9))
+
+    def test_heading_flip_between_two_keyframes_is_still_reported(self) -> None:
+        track = _cvat_track(4, [(0, _cuboid16(0.0), False), (10, _cuboid16(20.0, yaw=math.pi), False)])
+        report = run_qc(boxes_from_cvat_annotations({"shapes": [], "tracks": [track]}, {1: "car"})).to_dict()
+        self.assertEqual([i["frame"] for i in report["issues"] if i["rule"] == "track_flip"], [10])
+
+    def test_interpolated_boxes_show_the_attributes_of_the_keyframe_before_them(self) -> None:
+        flag = lambda value: [{"spec_id": 100, "value": value}]  # noqa: E731
+        track = {"id": 6, "label_id": 1, "source": "auto", "attributes": [], "shapes": [
+            {"frame": 0, "type": "cuboid", "points": _cuboid16(0.0), "outside": False, "attributes": flag("OK")},
+            {"frame": 3, "type": "cuboid", "points": _cuboid16(6.0), "outside": False, "attributes": flag("POOR")},
+            {"frame": 5, "type": "cuboid", "points": _cuboid16(6.0), "outside": True, "attributes": []},
+        ]}
+        boxes = boxes_from_cvat_annotations({"shapes": [], "tracks": [track]}, {1: "car"}, {100: "lqs_flag"})
+        self.assertEqual([(b.frame, b.attributes["lqs_flag"]) for b in boxes],
+                         [(0, "OK"), (1, "OK"), (2, "OK"), (3, "POOR"), (4, "POOR")])
+
+    def test_an_open_track_is_read_up_to_the_jobs_last_frame(self) -> None:
+        ann = {"shapes": [], "tracks": [_cvat_track(7, [(2, _cuboid16(4.0), False)])]}
+        self.assertEqual([b.frame for b in boxes_from_cvat_annotations(ann, {1: "car"})], [2])
+        boxes = boxes_from_cvat_annotations(ann, {1: "car"}, last_frame=5)
+        self.assertEqual([(b.frame, b.keyframe) for b in boxes], [(2, True), (3, False), (4, False), (5, False)])
+
+    def test_a_broken_keyframe_only_stops_the_boxes_next_to_it(self) -> None:
+        track = _cvat_track(8, [(0, _cuboid16(0.0), False), (4, _cuboid16(8.0), False),
+                                (6, [], False), (8, _cuboid16(16.0), False)])
+        boxes = boxes_from_cvat_annotations({"shapes": [], "tracks": [track]}, {1: "car"})
+        self.assertEqual([b.frame for b in boxes], [0, 1, 2, 3, 4, 8])
+
+    def test_track_size_counts_the_frames_a_track_shows(self) -> None:
+        # Two keyframes, but CVAT shows the track on 30 frames, so its odd first box is checked.
+        track = _cvat_track(9, [(0, _cuboid16(0.0, l=3.4), False), (1, _cuboid16(1.5), False),
+                                (30, _cuboid16(45.0), True)])
+        report = run_qc(boxes_from_cvat_annotations({"shapes": [], "tracks": [track]}, {1: "car"}))
+        self.assertEqual([(i.frame, i.severity) for i in report.issues if i.rule == "track_size"], [(0, "REVIEW")])
+
+    def test_scores_that_are_not_numbers_are_ignored(self) -> None:
+        self.assertEqual(parse_lqs_score("0.25"), 0.25)
+        for raw in (None, "", "abc", "nan", "inf"):
+            self.assertIsNone(parse_lqs_score(raw))
+
+
+class JobLastFrameTests(unittest.TestCase):
+    class _Client:
+        def __init__(self, job) -> None:
+            self.job = job
+
+        def get_job(self, job_id: int) -> dict:
+            if isinstance(self.job, Exception):
+                raise self.job
+            return self.job
+
+    def test_reads_the_stop_frame_and_keeps_going_without_it(self) -> None:
+        from app.pipeline.qc_service import _job_last_frame
+
+        self.assertEqual(_job_last_frame(self._Client({"stop_frame": 39}), 1), 39)
+        self.assertIsNone(_job_last_frame(self._Client({}), 1))
+        with self.assertLogs("app.pipeline.qc_service", level="WARNING"):
+            self.assertIsNone(_job_last_frame(self._Client(RuntimeError("no access")), 1))

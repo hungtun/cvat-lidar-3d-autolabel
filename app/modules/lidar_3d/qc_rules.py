@@ -1,6 +1,6 @@
 """Auto QC for 3D cuboids: cheap rule checks that run on a job's current annotations.
 
-Four rules, all on geometry the annotator can see:
+Five rules, all on geometry the annotator can see:
 
 1. ``size_abnormal``   – length / width / height outside the plausible range for the class.
 2. ``floating_or_sunk`` – box bottom too far above or below the local ground (needs points).
@@ -18,6 +18,12 @@ Each issue carries a severity (``REVIEW`` or ``POOR``); a box's flag is its wors
 ``OK`` when it has none. Also exposes :func:`size_clamp_status`, which tells whether a
 prelabel's size was forced onto a class bound by the pipeline (so a reviewer knows the
 size came from the prior, not from the points).
+
+Tracks are read as CVAT shows them: the boxes it interpolates between keyframes and, given the
+job's last frame, the tail of a track left open. The ground and duplicate rules check those
+boxes too, since a box can float or overlap another object between two good keyframes, and a
+track's usual size counts them. Issues of the other rules are reported on keyframes only,
+where a fix is made.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 import numpy as np
 
+from app.cvat.track_interpolation import CUBOID, track_frame_shapes
 from app.modules.lidar_3d.nuscenes_tracker import bev_oriented_overlap
 
 Box7 = Tuple[float, float, float, float, float, float, float]  # cx, cy, cz, l, w, h, yaw
@@ -181,6 +188,7 @@ class QCCuboid:
     track_id: Optional[int] = None   # CVAT track id when the box belongs to a track
     source: Optional[str] = None     # CVAT source: "auto" until a person edits it
     attributes: Dict[str, str] = field(default_factory=dict)
+    keyframe: bool = True            # False for a box CVAT interpolates between track keyframes
 
 
 @dataclass
@@ -417,6 +425,11 @@ def check_track_flips(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]
 
 
 def check_track_sizes(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]:
+    """Keyframes much bigger or smaller than their track's usual size.
+
+    The usual size is the median over every box CVAT shows, interpolated ones included, so a
+    track counts its frames, not its keyframes; issues are reported on keyframes only.
+    """
     issues: List[QCIssue] = []
     tracks: Dict[int, List[QCCuboid]] = {}
     for b in boxes:
@@ -426,7 +439,7 @@ def check_track_sizes(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]
         if len(items) < cfg.track_size_min_frames:
             continue
         med = [float(np.median([b.box[3 + d] for b in items])) for d in range(3)]
-        for b in sorted(items, key=lambda x: x.frame):
+        for b in sorted((b for b in items if b.keyframe), key=lambda x: x.frame):
             worst, worst_txt = 0.0, ""
             for d, name in enumerate(("dài", "rộng", "cao")):
                 if med[d] <= 1e-3:
@@ -449,12 +462,29 @@ def check_track_sizes(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]
 _UNSURE_FLAGS = {"REVIEW", "POOR", "YELLOW", "RED"}
 
 
-def _score_of(b: QCCuboid) -> Optional[float]:
-    raw = {k.lower(): v for k, v in (b.attributes or {}).items()}.get("lqs_score")
+def parse_lqs_score(raw: Any) -> Optional[float]:
+    """The pipeline confidence stored in an ``lqs_score`` attribute, None when missing or not a number."""
     try:
-        return float(raw) if raw not in (None, "") else None
+        score = float(raw) if raw not in (None, "") else None
     except (TypeError, ValueError):
         return None
+    return score if score is not None and math.isfinite(score) else None
+
+
+def _score_of(b: QCCuboid) -> Optional[float]:
+    return parse_lqs_score({k.lower(): v for k, v in (b.attributes or {}).items()}.get("lqs_score"))
+
+
+def low_confidence_cut(scores: Sequence[float], cfg: QCConfig) -> float:
+    """Score below which a prelabel counts as low confidence.
+
+    Pipeline scores are relative, so the cut is the bottom ``low_confidence_share`` of
+    ``scores``, kept between ``low_confidence_floor`` and ``low_confidence_cap``.
+    """
+    if not scores:
+        return cfg.low_confidence_floor
+    q = float(np.quantile(scores, cfg.low_confidence_share))
+    return min(cfg.low_confidence_cap, max(cfg.low_confidence_floor, q))
 
 
 def check_prelabel_hints(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]:
@@ -480,11 +510,7 @@ def check_prelabel_hints(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIss
         else:
             min_scores[key] = (None, min(items, key=lambda b: b.frame))
 
-    values = [s for s, _b in min_scores.values() if s is not None]
-    cut = cfg.low_confidence_floor
-    if values:
-        q = float(np.quantile(values, cfg.low_confidence_share))
-        cut = min(cfg.low_confidence_cap, max(cfg.low_confidence_floor, q))
+    cut = low_confidence_cut([s for s, _b in min_scores.values() if s is not None], cfg)
 
     issues: List[QCIssue] = []
     for key, items in objects.items():
@@ -526,6 +552,7 @@ class QCReport:
     box_count: int = 0
     flags: Dict[str, int] = field(default_factory=lambda: {"OK": 0, "REVIEW": 0, "POOR": 0})
     ground_checked: bool = False
+    interpolated_count: int = 0   # boxes of box_count that CVAT interpolates between keyframes
 
     def to_dict(self) -> Dict[str, Any]:
         by_rule: Dict[str, int] = {}
@@ -533,6 +560,7 @@ class QCReport:
             by_rule[issue.rule] = by_rule.get(issue.rule, 0) + 1
         return {
             "box_count": self.box_count,
+            "interpolated_count": self.interpolated_count,
             "flags": dict(self.flags),
             "by_rule": by_rule,
             "ground_checked": self.ground_checked,
@@ -549,17 +577,23 @@ def run_qc(
     points_for_frame: Optional[Callable[[int], Optional[np.ndarray]]] = None,
     cfg: Optional[QCConfig] = None,
 ) -> QCReport:
-    """Run all rules; issues come back sorted by severity (POOR first), then frame."""
+    """Run all rules; issues come back sorted by severity (POOR first), then frame.
+
+    Boxes interpolated between track keyframes are checked by the ground and duplicate rules
+    and count towards a track's usual size; the other rules look at keyframes only, since an
+    interpolated box would repeat the issue of a keyframe.
+    """
     cfg = cfg or QCConfig()
+    keyframes = [b for b in boxes if b.keyframe]
     issues: List[QCIssue] = []
-    issues += check_size(boxes)
+    issues += check_size(keyframes)
     if points_for_frame is not None:
         issues += check_ground(boxes, points_for_frame, cfg)
     issues += check_duplicates(boxes, cfg)
-    issues += check_track_flips(boxes, cfg)
+    issues += check_track_flips(keyframes, cfg)
     issues += check_track_sizes(boxes, cfg)
     if cfg.prelabel_hints:
-        issues += check_prelabel_hints(boxes, cfg)
+        issues += check_prelabel_hints(keyframes, cfg)
     issues.sort(key=lambda i: (-_SEVERITY_ORDER[i.severity], i.frame, i.rule))
 
     worst: Dict[Tuple[int, Optional[int], Optional[int]], str] = {}
@@ -575,6 +609,7 @@ def run_qc(
         box_count=len(boxes),
         flags=flags,
         ground_checked=points_for_frame is not None,
+        interpolated_count=len(boxes) - len(keyframes),
     )
 
 
@@ -591,11 +626,14 @@ def boxes_from_cvat_annotations(
     annotations: Dict[str, Any],
     label_names: Dict[int, str],
     attribute_names: Optional[Dict[int, str]] = None,
+    last_frame: Optional[int] = None,
 ) -> List[QCCuboid]:
-    """Cuboids from a CVAT ``/annotations`` payload: plain shapes plus visible track keyframes.
+    """Cuboids from a CVAT ``/annotations`` payload: plain shapes, and every box CVAT shows for a
+    track (visible keyframes, then ``keyframe=False`` for the boxes it fills in).
 
     ``attribute_names`` maps attribute spec ids to names (from the job's labels); without it
-    attributes are left empty.
+    attributes are left empty. ``last_frame`` is the job's last frame: a track left open is
+    read up to it, as CVAT shows it; without it, a track ends at its last keyframe.
     """
     attr_names = attribute_names or {}
     out: List[QCCuboid] = []
@@ -628,20 +666,37 @@ def boxes_from_cvat_annotations(
         ))
     for track in annotations.get("tracks") or []:
         label = label_names.get(int(track.get("label_id", -1)), str(track.get("label_id")))
-        track_attrs = _attrs(track.get("attributes"), attr_names)
-        last_attrs: Dict[str, str] = {}
-        for shape in track.get("shapes") or []:
-            # Mutable attributes are stored on keyframes and carry over to later ones.
-            last_attrs = {**last_attrs, **_attrs(shape.get("attributes"), attr_names)}
-            if shape.get("outside") or shape.get("type") != "cuboid" or len(shape.get("points") or []) < 9:
-                continue
-            out.append(QCCuboid(
-                frame=int(shape["frame"]),
-                label=label,
-                box=cvat_cuboid_to_box7(shape["points"]),
-                shape_id=track.get("id"),
-                track_id=track.get("id"),
-                source=track.get("source"),
-                attributes={**track_attrs, **last_attrs},
-            ))
+        out.extend(_track_boxes(track, label, attr_names, last_frame))
     return out
+
+
+def _track_boxes(
+    track: Dict[str, Any], label: str, attr_names: Dict[int, str], last_frame: Optional[int],
+) -> List[QCCuboid]:
+    """Every cuboid CVAT shows for a track, with the attributes CVAT shows on that frame."""
+    shapes = [s for s in track.get("shapes") or [] if int(s.get("frame", -1)) >= 0]
+    if not shapes:
+        return []
+    track_attrs = _attrs(track.get("attributes"), attr_names)
+    # Mutable attributes are stored on keyframes and carry over to later frames.
+    carried: Dict[int, Dict[str, str]] = {}
+    last_attrs: Dict[str, str] = {}
+    for shape in sorted(shapes, key=lambda s: int(s["frame"])):
+        last_attrs = {**last_attrs, **_attrs(shape.get("attributes"), attr_names)}
+        carried[int(shape["frame"])] = {**track_attrs, **last_attrs}
+
+    end = last_frame if last_frame is not None else max(int(s["frame"]) for s in shapes)
+    return [
+        QCCuboid(
+            frame=shown.frame,
+            label=label,
+            box=cvat_cuboid_to_box7(shown.points),
+            shape_id=track.get("id"),
+            track_id=track.get("id"),
+            source=track.get("source"),
+            attributes=dict(carried[int(shown.keyframe["frame"])]),
+            keyframe=shown.is_keyframe,
+        )
+        for shown in track_frame_shapes(shapes, end)
+        if shown.kind == CUBOID and shown.points is not None and len(shown.points) >= 9
+    ]

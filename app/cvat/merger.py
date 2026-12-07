@@ -25,6 +25,7 @@ from app.core.ir import (
 )
 from app.cvat.client import CVATClient
 from app.cvat.task_service import CVATAttributeSpec, CVATLabelInfo, TaskMetadata
+from app.cvat.track_interpolation import track_frame_shapes
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,27 @@ def _cuboid16_bev_iou(pts_a: Sequence[float], pts_b: Sequence[float]) -> float:
     a1 = max(1e-6, al * aw)
     a2 = max(1e-6, bl * bw)
     return float(inter_area / max(1e-6, a1 + a2 - inter_area))
+
+
+def _last_frame_of_interest(
+    shapes: Sequence[Dict[str, Any]],
+    tracks: Sequence[Dict[str, Any]],
+    tags: Sequence[Dict[str, Any]],
+    processed_frames: Optional[Set[int]],
+) -> int:
+    """Last frame any merge decision looks at: no candidate or processed frame lies after it."""
+    frames = [int(sh["frame"]) for sh in shapes]
+    frames += [int(k["frame"]) for tr in tracks for k in tr.get("shapes") or []]
+    frames += [int(tg["frame"]) for tg in tags]
+    frames += list(processed_frames or ())
+    return max(frames, default=-1)
+
+
+def _frames_up_to_last_keyframe(track: Dict[str, Any]) -> Set[int]:
+    """Frames a track shows from its first to its last keyframe, leaving out an open tail."""
+    shapes = track.get("shapes") or []
+    last_keyframe = max((int(s.get("frame", -1)) for s in shapes), default=-1)
+    return {s.frame for s in track_frame_shapes(shapes, last_keyframe)}
 
 
 def encode_mask_to_cvat_rle(binary_mask: np.ndarray) -> Tuple[List[float], Tuple[int, int, int, int]]:
@@ -534,8 +556,16 @@ class AnnotationMerger:
         report: Optional[ValidationReport] = None,
         processed_frames: Optional[Set[int]] = None,
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, List[int]], ValidationReport]:
-        """Filter candidates against existing CVAT annotations without harming human work."""
+        """Filter candidates against existing CVAT annotations without harming human work.
+
+        A track counts on every frame CVAT shows it: its visible keyframes, the frames CVAT
+        interpolates between them and, for a track left open, the frames after its last
+        keyframe. Sparse keyframes, from this pipeline or drawn by a person, therefore get the
+        same protection as a track with a keyframe on every frame. Only the scope of
+        ``REPLACE_AUTO_ONLY``, which deletes, leaves the open tail out.
+        """
         rep = report or ValidationReport(valid=True)
+        horizon = _last_frame_of_interest(shapes, tracks, tags, processed_frames)
 
         existing_shapes = existing_annotations.get("shapes") or []
         existing_tracks = existing_annotations.get("tracks") or []
@@ -562,8 +592,8 @@ class AnnotationMerger:
             for tr in existing_tracks:
                 tr_id = tr.get("id")
                 is_auto = str(tr.get("source") or "").lower() == "auto"
-                tr_frames = {int(k.get("frame", -1)) for k in (tr.get("shapes") or [])}
-                in_scope = processed_frames is None or bool(tr_frames & processed_frames)
+                # Deleting is destructive, so the open tail of a track does not pull it into scope.
+                in_scope = processed_frames is None or bool(_frames_up_to_last_keyframe(tr) & processed_frames)
                 if is_auto and in_scope and tr_id is not None:
                     to_delete["tracks"].append(int(tr_id))
                 else:
@@ -608,19 +638,12 @@ class AnnotationMerger:
         for tr in remaining_tracks:
             is_manual = str(tr.get("source") or "").lower() != "auto"
             lbl_id = int(tr.get("label_id", -1))
-            for ksh in tr.get("shapes") or []:
-                if ksh.get("outside", False):
-                    continue
-                fr = int(ksh.get("frame", -1))
-                if fr < 0:
-                    continue
+            for fr, ksh_type, ksh_pts, _keyframe in track_frame_shapes(tr.get("shapes") or [], horizon):
                 annotated_frames.add(fr)
-                ksh_type = str(ksh.get("type") or "")
-                ksh_pts = ksh.get("points") or []
+                if ksh_pts is None:
+                    continue
                 if ksh_type == "cuboid" and len(ksh_pts) >= 9:
-                    existing_cuboids_by_frame.setdefault(fr, []).append(
-                        (lbl_id, is_manual, [float(v) for v in ksh_pts[:9]])
-                    )
+                    existing_cuboids_by_frame.setdefault(fr, []).append((lbl_id, is_manual, ksh_pts[:9]))
                 box = compute_bbox_from_shape(ksh_type, ksh_pts)
                 if box is not None:
                     existing_boxes_by_frame.setdefault(fr, []).append(
@@ -677,19 +700,16 @@ class AnnotationMerger:
                 final_shapes.append(sh)
 
         for tr in tracks:
-            kfs = tr.get("shapes") or []
-            active_kfs = [k for k in kfs if not k.get("outside", False)]
+            shown = list(track_frame_shapes(tr.get("shapes") or [], horizon))
             if merge_mode == MergeMode.SKIP_ANNOTATED_FRAMES:
-                if any(int(k["frame"]) in annotated_frames for k in active_kfs):
+                if any(s.frame in annotated_frames for s in shown):
                     manual_skipped += 1
                     continue
 
-            # Check average/first overlap against existing tracks/shapes
+            # Check overlap on the first frames the track shows against existing tracks/shapes
             matched_existing = False
-            for k in active_kfs[:5]:
-                fr = int(k["frame"])
-                k_type = str(k.get("type") or "")
-                k_pts = k.get("points") or []
+            with_points = [(s.frame, s.kind, s.points) for s in shown if s.points is not None]
+            for fr, k_type, k_pts in with_points[:5]:
                 if k_type == "cuboid":
                     for ex_lbl, is_manual, ex_pts in existing_cuboids_by_frame.get(fr, []):
                         iou3d = _cuboid16_bev_iou(k_pts, ex_pts)
