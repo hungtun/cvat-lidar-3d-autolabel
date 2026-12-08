@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, FrozenSet, List, Optional, Sequence
 
 import numpy as np
 
@@ -51,6 +51,9 @@ class SequenceCleanupConfig:
     track_min_mean_conf: Dict[str, float] = field(
         default_factory=lambda: dict(DEFAULT_TRACK_MIN_MEAN_CONF)
     )
+    # Classes whose track is judged by its observed boxes only. Gap-filled boxes have a lowered confidence, so a
+    # guideline that asks for longer gaps could otherwise push the whole track under the floor.
+    observed_only: FrozenSet[str] = frozenset()
 
 
 def _group(cls_type: str) -> str:
@@ -100,11 +103,13 @@ def boxes_conflict(cls_a: str, box_a: Sequence[float], cls_b: str, box_b: Sequen
     return False
 
 
-def _track_stats(preds_by_frame: Dict[int, List[CuboidPrediction3D]]) -> Dict[int, Dict[str, float]]:
+def _track_stats(
+    preds_by_frame: Dict[int, List[CuboidPrediction3D]], observed_only: FrozenSet[str]
+) -> Dict[int, Dict[str, float]]:
     confs: Dict[int, List[float]] = {}
     for preds in preds_by_frame.values():
         for p in preds:
-            if p.track_id > 0:
+            if p.track_id > 0 and not (p.interpolated and p.cls_type in observed_only):
                 confs.setdefault(int(p.track_id), []).append(float(p.confidence))
     return {tid: {"n": len(v), "mean_conf": float(np.mean(v))} for tid, v in confs.items()}
 
@@ -115,7 +120,7 @@ def filter_weak_tracks(
 ) -> Dict[int, List[CuboidPrediction3D]]:
     """Drop tracks (or untracked boxes) whose mean confidence is under the class floor."""
     cfg = config or SequenceCleanupConfig()
-    stats = _track_stats(preds_by_frame)
+    stats = _track_stats(preds_by_frame, cfg.observed_only)
     out: Dict[int, List[CuboidPrediction3D]] = {}
     for fidx, preds in preds_by_frame.items():
         kept: List[CuboidPrediction3D] = []
@@ -130,13 +135,14 @@ def filter_weak_tracks(
 
 def resolve_overlaps(
     preds_by_frame: Dict[int, List[CuboidPrediction3D]],
+    config: Optional[SequenceCleanupConfig] = None,
 ) -> Dict[int, List[CuboidPrediction3D]]:
     """Per frame, keep the stronger of every pair of physically colliding cuboids.
 
     Strength: boxes with LiDAR points first, then the track's mean confidence (+0.15 for tracks
     of 3+ frames), then the box's own confidence.
     """
-    stats = _track_stats(preds_by_frame)
+    stats = _track_stats(preds_by_frame, (config or SequenceCleanupConfig()).observed_only)
     out: Dict[int, List[CuboidPrediction3D]] = {}
     for fidx, preds in preds_by_frame.items():
         boxes = [cuboid_to_box7(p) for p in preds]
@@ -169,4 +175,4 @@ def postprocess_sequence(
         out = refine_tracks_with_anchor_frame(out)
     if filter_tracks:
         out = filter_weak_tracks(out, config)
-    return resolve_overlaps(out)
+    return resolve_overlaps(out, config)

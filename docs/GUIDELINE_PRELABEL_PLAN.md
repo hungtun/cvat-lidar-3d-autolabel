@@ -23,13 +23,15 @@ VLM đọc guideline rồi chỉnh pre-label làm theo. Guideline đổi thì VL
 
 Người gán hộp là pipeline, nên VLM chỉ chỉnh được những gì pipeline có chỗ để chỉnh. Bản đầu có năm thông số, chọn theo những gì guideline hay quy định. Khi gặp thay đổi mới trong guideline thật thì thêm dòng vào bảng này.
 
-| Thông số | Ví dụ trong guideline | Hiện trạng trong code | Cần làm |
+| Thông số | Ví dụ trong guideline | Khi guideline không nói | Khi guideline quy định |
 |---|---|---|---|
-| Khoảng cách gán tối đa theo lớp | "Rào chắn gán đến 40 m" | Viết cứng, trùng lặp ở `nuscenes_pipeline.py` và `nuscenes_tracker.py` | Gộp về một chỗ trong cấu hình. Tối đa 60 m, vì pipeline bỏ điểm LiDAR xa hơn |
-| Số frame được nội suy theo lớp | "Xe con mất dấu tối đa 3 frame thì vẫn giữ hộp" | `gap_fill_max_frames` = 2, dùng chung mọi lớp | Cho đặt riêng từng lớp, tối đa 6. Trên 3 frame thì tracker cũng phải chờ lâu hơn, vì hiện nó đóng track của xe đang chạy khi mất quá 3 frame |
-| Tên lớp trong guideline | "Two_wheels: xe máy, xe đạp" | Pipeline chỉ khớp tên giống sẵn. Task dùng lớp `Two_wheels` thì mọi xe máy và xe đạp bị bỏ, không báo gì | Đổi tên lớp của pipeline sang tên trong guideline |
-| Bỏ một lớp | "Không gán cọc tiêu" | Chưa có | Bỏ lớp đó khỏi nhãn xuất ra |
-| Người ngồi trên xe hai bánh | "Người lái và xe là một hộp" | `enable_rider_coupling`, đang bật | Dùng luôn |
+| Khoảng cách gán tối đa theo lớp, 1–60 m | "Rào chắn gán đến 40 m" | 50 m cho xe, 40 m cho người, xe hai bánh và cọc tiêu, 30 m cho rào chắn | Gán đến đúng khoảng cách đó. Không quá 60 m, vì pipeline bỏ điểm LiDAR xa hơn |
+| Số frame được nội suy theo lớp, 0–6 | "Xe con mất dấu tối đa 3 frame thì vẫn giữ hộp" | Tối đa 2 frame | Lấp đủ số frame đó. Tracker chờ lâu hơn khi cần, và hộp nội suy không làm cả track bị lọc mất |
+| Tên lớp trong guideline | "Two_wheels: xe máy, xe đạp" | Chỉ khớp tên giống sẵn. Task dùng lớp `Two_wheels` thì mọi xe máy và xe đạp bị bỏ, không báo gì | Dùng tên trong guideline. Task không có tên đó thì khớp tên như cũ, và bước kiểm trước khi chạy có cảnh báo |
+| Bỏ một lớp | "Không gán cọc tiêu" | Gán mọi lớp có trong task | Không xuất hộp của lớp đó |
+| Người ngồi trên xe hai bánh | "Người lái và xe là một hộp" | Một hộp chung | Một hộp chung, hoặc hộp riêng cho người |
+
+Adapter nhận các thông số này qua `params["guideline"]`, dạng `{thông số: {lớp: giá trị}}`.
 
 Các lớp pipeline biết: `car`, `truck`, `bus`, `trailer`, `construction_vehicle`, `pedestrian`, `motorcycle`, `bicycle`, `traffic_cone`, `barrier`.
 
@@ -116,7 +118,7 @@ Soạn hai guideline giả lập v1 và v2, chạy cùng dữ liệu và cùng k
 | Thấy xe A ở 10 rồi xe B ở 14 | Không nối | Không nối |
 | Cùng xe ở 10 và 14, độ tin cậy sát ngưỡng lọc | Giữ track | Giữ track, có hộp ở 11–13 |
 
-Dòng cuối là một lỗi cần sửa. Hộp nội suy có độ tin cậy thấp hơn hộp thật và đang được tính vào trung bình của track, nên thêm hộp nội suy có thể làm cả track bị lọc mất. Cách sửa là không tính hộp nội suy vào trung bình đó.
+Dòng cuối là một lỗi đã gặp: hộp nội suy có độ tin cậy thấp hơn hộp thật, nên lấp nhiều frame có thể kéo trung bình của track xuống dưới ngưỡng lọc. Với lớp được guideline quy định số frame, trung bình giờ chỉ tính trên hộp thật.
 
 **Ca đối chứng.** Các lớp không được nhắc tới giữ nguyên nhãn. Guideline chỉ sửa câu chữ cho ra cùng thông số. Câu mơ hồ nằm ở mục "chưa làm theo được".
 
@@ -127,6 +129,24 @@ Dòng cuối là một lỗi cần sửa. Hộp nội suy có độ tin cậy th
 
 Theo ghi chú của bản thử, scene-0061 của nuScenes mini có 46 rào chắn ở khoảng 30–40 m, dùng được cho ca 1. Pipeline bắt được bao nhiêu trong số đó thì chưa đo.
 
+### Đo trên scene-0916 (2026-12-08)
+
+Một cảnh thật, 41 frame, 8 tên lớp như guideline của nhóm. Hộp đúng là hộp cách đáp án cùng lớp dưới 2 m. Thông số được điền tay, chưa qua VLM.
+
+| Lớp | Không có guideline | Có guideline: tên lớp, nội suy tối đa 6 frame |
+|---|---|---|
+| Two_wheels | 0 hộp | 78 hộp, 64 đúng |
+| Car | 779 hộp, 721 đúng | 851 hộp, 787 đúng |
+| Pedestrian | 336 hộp, 301 đúng | 342 hộp, 304 đúng |
+| Truck | 56 hộp, 55 đúng | 56 hộp, 55 đúng |
+| Bus | 24 hộp, 24 đúng | 24 hộp, 24 đúng |
+| Barrier | 9 hộp, 0 đúng | 11 hộp, 0 đúng |
+| **Tất cả** | 1204 hộp, 1101 đúng | 1362 hộp, 1234 đúng |
+
+- Thêm 133 hộp đúng và 25 hộp sai. 14 trong 25 hộp sai thuộc `Two_wheels`, lớp trước đó không có hộp nào.
+- Không truyền guideline thì kết quả giống hệt bản trước khi sửa, từng byte.
+- Đây là một cảnh, không có rào chắn thật, nên ca 1 mới chỉ được kiểm bằng dữ liệu giả lập.
+
 ## Thứ tự làm
 
 Xong mỗi việc thì dừng để duyệt rồi mới làm tiếp.
@@ -134,7 +154,7 @@ Xong mỗi việc thì dừng để duyệt rồi mới làm tiếp.
 | Việc | Nội dung | Xong khi | Trạng thái |
 |---|---|---|---|
 | 1 | Guideline giả lập, bộ đọc Word, gọi VLM, bảng thông số | Câu trả lời VLM soạn sẵn cho ra đúng thông số của v1 và v2 | Xong. Còn sửa sau: hỏi VLM từng dòng để không sót, đọc hai lần rồi so |
-| 2 | Pipeline nhận năm thông số | Ca 1, ca 2 và ca đối chứng đạt. Không chọn guideline thì nhãn y như trước | Chưa làm |
+| 2 | Pipeline nhận năm thông số | Ca 1, ca 2 và ca đối chứng đạt. Không chọn guideline thì nhãn y như trước | Xong |
 | 3 | Thử VLM thật trên guideline giả lập và guideline thật | Có số điều khoản đọc đúng. Làm sớm vì cả ý tưởng phụ thuộc vào bước này | Chờ `GEMINI_API_KEY` |
 | 4 | Kiểm tra đăng nhập cho sidecar | Gọi API khi chưa đăng nhập bị từ chối | Chưa làm |
 | 5 | API và khối Guideline trên dashboard | Tải lên, xem VLM hiểu gì, chạy và thấy đúng nhãn trong CVAT | Chưa làm |

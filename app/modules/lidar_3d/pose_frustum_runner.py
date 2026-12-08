@@ -210,6 +210,7 @@ class CuboidPrediction3D:
     attributes: Dict[str, str]
     num_pts: int = 0
     fit_quality: float = -1.0
+    interpolated: bool = False          # fills a gap between two observations
 
 
 def box7_to_cvat_cuboid16(box_3d: np.ndarray) -> List[float]:

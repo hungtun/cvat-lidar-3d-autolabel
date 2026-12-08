@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -37,10 +38,13 @@ from app.modules.lidar_3d.pose_frustum_runner import (
     load_pointcloud_and_calib,
 )
 from app.modules.lidar_3d.ego_motion import bev_keypoints, estimate_sequence_poses
-from app.modules.lidar_3d.sequence_postprocess import postprocess_sequence
+from app.modules.lidar_3d.sequence_postprocess import SequenceCleanupConfig, postprocess_sequence
 from app.modules.lidar_3d.qc_rules import cvat_cuboid_to_box7, size_clamp_status
 
 logger = logging.getLogger(__name__)
+
+# What the labeling guideline asks for: {setting: {class: value}} (app.guideline.settings.Understanding.by_class).
+GuidelineRules = Dict[str, Dict[str, Any]]
 
 _CLASS_SYNONYMS: Dict[str, List[str]] = {
     "car": ["car", "vehicle", "automobile", "sedan", "suv", "van", "truck"],
@@ -90,6 +94,29 @@ def _resolve_3d_label(raw_cls: str, labels: List[CVATLabelInfo]) -> Optional[str
     if key.endswith("s") and key[:-1] in exact_map:
         return exact_map[key[:-1]]
     return None
+
+
+def _guideline(params: Dict[str, Any]) -> GuidelineRules:
+    return params.get("guideline") or {}
+
+
+def _guideline_label(raw_cls: str, labels: List[CVATLabelInfo], rules: GuidelineRules) -> Optional[str]:
+    """CVAT label for a class under the guideline's class names; None if the class gets no box."""
+    key = _norm_name(raw_cls)
+    if rules.get("skip", {}).get(key):
+        return None
+    wanted = rules.get("label_name", {}).get(key)
+    if wanted is not None:
+        for lbl in labels:
+            if _norm_name(lbl.name) == _norm_name(wanted):
+                return lbl.name
+    return _resolve_3d_label(raw_cls, labels)
+
+
+def _within_guideline_range(pred: CuboidPrediction3D, rules: GuidelineRules) -> bool:
+    """Checked on the finished box: its class and centre still change after the pipeline's own range check."""
+    limit = rules.get("max_distance_m", {}).get(_norm_name(pred.cls_type))
+    return limit is None or math.hypot(pred.cuboid_points[0], pred.cuboid_points[1]) <= limit
 
 
 def _prelabel_attributes(pred: CuboidPrediction3D) -> Dict[str, str]:
@@ -333,9 +360,11 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             return PreflightReport(
                 compatible=True,
                 matched_labels=[lbl.name for lbl in task_meta.labels],
+                warnings=["The isolated worker does not follow the labeling guideline."] if _guideline(params) else [],
                 summary="Isolated 3D LiDAR worker environment verified.",
             )
 
+        rules = _guideline(params)
         canonical_classes = [
             "Car", "Van", "Truck", "Bus", "Pedestrian", "Cyclist",
             "Bicycle", "Motorcycle", "Traffic Cone", "Barrier",
@@ -344,10 +373,15 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             {
                 m
                 for cls_name in canonical_classes
-                if (m := _resolve_3d_label(cls_name, task_meta.labels)) is not None
+                if (m := _guideline_label(cls_name, task_meta.labels, rules)) is not None
             }
         )
-        warnings: List[str] = []
+        task_names = {_norm_name(lbl.name) for lbl in task_meta.labels}
+        warnings: List[str] = [
+            f"The guideline's class {name!r} is not a label of this task."
+            for name in sorted(set(rules.get("label_name", {}).values()))
+            if _norm_name(name) not in task_names
+        ]
         if not matched:
             warnings.append(
                 "Task labels do not match standard 3D driving classes (Car, Van, Truck, Bus, Pedestrian, Cyclist, nuScenes classes). "
@@ -484,6 +518,12 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             cfg.include_heading_pointer = bool(params["include_heading_pointer"])
         if "min_vehicle_points" in params:
             cfg.min_vehicle_pts = max(0, int(params.get("min_vehicle_points") or 0))
+        rules = _guideline(params)
+        for cls_type, limit in rules.get("max_distance_m", {}).items():
+            # A lower limit only cuts the finished boxes (_within_guideline_range): tracking needs the ones beyond it.
+            cfg.class_max_range_m[cls_type] = max(cfg.class_max_range_m[cls_type], float(limit))
+        cfg.gap_fill_by_class.update(rules.get("max_gap_frames", {}))
+        cfg.separate_rider_classes = [c for c, shared in rules.get("rider_in_box", {}).items() if not shared]
 
         det2d = NuScenesDetector2D(
             project_root,
@@ -498,10 +538,13 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         frame_idx: int,
         preds: List[CuboidPrediction3D],
         task_meta: TaskMetadata,
+        rules: GuidelineRules,
     ) -> List[IRRecord]:
         records: List[IRRecord] = []
         for idx, pred in enumerate(preds, start=1):
-            matched_label = _resolve_3d_label(pred.cls_type, task_meta.labels)
+            if not _within_guideline_range(pred, rules):
+                continue
+            matched_label = _guideline_label(pred.cls_type, task_meta.labels, rules)
             if matched_label is None:
                 continue
             records.append(
@@ -598,7 +641,7 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         preds = self._predict_nuscenes_frame(
             frame_idx, image_path, task_meta, params, local_models, nusc_bundle
         )
-        return self._predictions_to_shapes(frame_idx, preds, task_meta)
+        return self._predictions_to_shapes(frame_idx, preds, task_meta, _guideline(params))
 
     def predict_sequence(
         self,
@@ -626,6 +669,7 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             return all_recs
 
         output_mode = str(params.get("output_mode") or "tracks")
+        rules = _guideline(params)
         det2d, pipeline = nusc_bundle = self._build_nuscenes_pipeline(params, local_models)
         pipeline.reset()
 
@@ -705,19 +749,22 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             preds_by_frame,
             anchor_refine=bool(params.get("track_anchor_refine", True)),
             filter_tracks=True,
+            config=SequenceCleanupConfig(observed_only=frozenset(rules.get("max_gap_frames", {}))),
         )
 
         for fidx, _fpath in frames:
             preds = preds_by_frame.get(fidx, [])
             if output_mode == "tracks":
                 for pred in preds:
-                    matched_label = _resolve_3d_label(pred.cls_type, task_meta.labels)
+                    if not _within_guideline_range(pred, rules):
+                        continue
+                    matched_label = _guideline_label(pred.cls_type, task_meta.labels, rules)
                     if matched_label is None:
                         continue
                     tid = pred.track_id if pred.track_id > 0 else -(len(tracks_by_id) + 1)
                     tracks_by_id.setdefault(tid, []).append((fidx, matched_label, pred))
             else:
-                all_shape_recs.extend(self._predictions_to_shapes(fidx, preds, task_meta))
+                all_shape_recs.extend(self._predictions_to_shapes(fidx, preds, task_meta, rules))
 
         if output_mode != "tracks":
             return all_shape_recs

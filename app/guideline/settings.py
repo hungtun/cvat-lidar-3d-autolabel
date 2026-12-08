@@ -84,6 +84,13 @@ class Understanding(_Record):
     applied: List[Applied]
     not_applied: List[NotApplied]
 
+    def by_class(self) -> Dict[str, Dict[str, Value]]:
+        """{setting: {class: value}}, the form the adapter takes as ``params["guideline"]``."""
+        out: Dict[str, Dict[str, Value]] = {}
+        for a in self.applied:
+            out.setdefault(a.setting, {}).update({c: a.value for c in a.classes})
+        return out
+
 
 def _object(**properties: Any) -> Dict[str, Any]:
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}

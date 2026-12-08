@@ -28,6 +28,7 @@ from app.modules.lidar_3d.nuscenes_profile import (
 )
 from app.modules.lidar_3d.vru_heading import simplified_vru_heading
 from app.modules.lidar_3d.nuscenes_tracker import (
+    CLASS_RANGE_LIMIT_M,
     FrameCandidate3D,
     NuScenesGlobalTracker,
     apply_strict_non_overlap_nms,
@@ -46,18 +47,6 @@ TUNED_CONFIG_PATH = Path(__file__).resolve().with_name("nuscenes_tuned_config.js
 VEHICLE_CLASSES = ("car", "truck", "bus", "trailer", "construction_vehicle")
 TWO_WHEELER_CLASSES = ("bicycle", "motorcycle")
 VRU_CLASSES = ("pedestrian", "bicycle", "motorcycle", "traffic_cone")
-CLASS_MAX_RANGE_M: Dict[str, float] = {
-    "car": 50.0,
-    "truck": 50.0,
-    "bus": 50.0,
-    "trailer": 50.0,
-    "construction_vehicle": 50.0,
-    "pedestrian": 40.0,
-    "motorcycle": 40.0,
-    "bicycle": 40.0,
-    "traffic_cone": 40.0,
-    "barrier": 30.0,
-}
 
 DEFAULT_CLASS_PRIORS: Dict[str, List[float]] = {
     "car": [4.62, 1.98, 1.64],
@@ -201,6 +190,10 @@ class NuScenesPipelineConfig:
     lidar_first_voxel_res_m: float = 0.20
     lidar_first_dense_pts: int = 40
     min_vehicle_pts: int = 0
+    # Set per run from the labeling guideline (app/guideline), never tuned: to_dict and from_dict leave them out.
+    class_max_range_m: Dict[str, float] = field(default_factory=lambda: dict(CLASS_RANGE_LIMIT_M))
+    gap_fill_by_class: Dict[str, int] = field(default_factory=dict)  # other classes: gap_fill_max_frames
+    separate_rider_classes: List[str] = field(default_factory=list)  # two-wheelers whose rider gets an own box
     # When the frame's points carry their age (a 5th column, seconds before the keyframe; see
     # NuScenesMini(n_sweeps=...)): a cluster needs this many points of the keyframe's own scan, its point count
     # (LQS, tracker) is that keyframe count, and pedestrians / two-wheelers / barriers use the keyframe scan only.
@@ -210,6 +203,8 @@ class NuScenesPipelineConfig:
 
     def to_dict(self) -> Dict[str, Any]:
         raw = asdict(self)
+        for per_run in ("class_max_range_m", "gap_fill_by_class", "separate_rider_classes"):
+            del raw[per_run]
         raw["size_bounds"] = {k: [float(v[0]), float(v[1])] for k, v in self.size_bounds.items()}
         return raw
 
@@ -1380,7 +1375,10 @@ class NuScenesFrustumPipeline:
         if not self.config.enable_rider_coupling or not clusters:
             return clusters
 
-        bike_indices = [i for i, c in enumerate(clusters) if c.cls_type in TWO_WHEELER_CLASSES]
+        bike_indices = [
+            i for i, c in enumerate(clusters)
+            if c.cls_type in TWO_WHEELER_CLASSES and c.cls_type not in self.config.separate_rider_classes
+        ]
         ped_indices = [i for i, c in enumerate(clusters) if c.cls_type == "pedestrian"]
         if not bike_indices or not ped_indices:
             return clusters
@@ -1987,7 +1985,7 @@ class NuScenesFrustumPipeline:
                         break
                     pt = cam_origin_l + t * ray_l
                     dist = math.hypot(float(pt[0]), float(pt[1]))
-                    max_r = CLASS_MAX_RANGE_M.get(det.cls_type, 45.0)
+                    max_r = self.config.class_max_range_m.get(det.cls_type, 45.0)
                     if dist < 2.0 or dist > max_r:
                         hit_xy = None
                         break
@@ -2152,7 +2150,7 @@ class NuScenesFrustumPipeline:
             else:
                 n_pts = len(pts_c)
 
-            if math.hypot(float(box7[0]), float(box7[1])) > CLASS_MAX_RANGE_M.get(cl.cls_type, 50.0):
+            if math.hypot(float(box7[0]), float(box7[1])) > self.config.class_max_range_m.get(cl.cls_type, 50.0):
                 continue
 
             gate = (

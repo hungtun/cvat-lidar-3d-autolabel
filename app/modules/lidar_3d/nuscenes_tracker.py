@@ -341,6 +341,10 @@ class NuScenesGlobalTracker:
         self.static_disp_thresh_m = float(getattr(config, "static_disp_thresh_m", 0.80))
         self.static_speed_thresh_mps = float(getattr(config, "static_speed_thresh_mps", 0.45))
         self.gap_fill_max_frames = int(getattr(config, "gap_fill_max_frames", 2))
+        self.gap_fill_by_class: Dict[str, int] = dict(getattr(config, "gap_fill_by_class", None) or {})
+        self.class_max_range_m: Dict[str, float] = getattr(config, "class_max_range_m", None) or CLASS_RANGE_LIMIT_M
+        # Longest time between two observations: a 6-frame gap at 2 Hz is 3.5 s.
+        self.max_dt_s = max(3.0, 0.5 * (max(self.gap_fill_by_class.values(), default=0) + 1))
         self.single_frame_min_conf = float(getattr(config, "single_frame_min_conf", 0.34))
         self.max_vehicle_yaw_rate_deg = float(getattr(config, "max_vehicle_yaw_rate_deg", 25.0))
         self.ped_vel_min_speed = float(getattr(config, "ped_velocity_yaw_min_speed", 0.0))
@@ -369,11 +373,16 @@ class NuScenesGlobalTracker:
             w *= 0.25
         return max(0.05, float(w))
 
-    @staticmethod
-    def _dt_seconds(t_prev: int, t_curr: int, f_prev: int, f_curr: int) -> float:
+    def _dt_seconds(self, t_prev: int, t_curr: int, f_prev: int, f_curr: int) -> float:
         if t_prev > 0 and t_curr > t_prev:
-            return float(np.clip((t_curr - t_prev) * 1e-6, 0.1, 3.0))
-        return float(np.clip(0.5 * max(1, f_curr - f_prev), 0.1, 3.0))
+            return float(np.clip((t_curr - t_prev) * 1e-6, 0.1, self.max_dt_s))
+        return float(np.clip(0.5 * max(1, f_curr - f_prev), 0.1, self.max_dt_s))
+
+    def _base_age(self, tr: _TrackRecord) -> int:
+        """Missed frames a track survives without a guideline's gap limit."""
+        # A settled static track keeps its anchor through longer occlusions: its gate does not
+        # grow, so waiting costs nothing.
+        return self.max_track_age * (2 if tr.mode == "static" and len(tr.obs) >= 3 else 1)
 
     def _associate_sequence(
         self,
@@ -432,6 +441,11 @@ class NuScenesGlobalTracker:
                         [active[i] for i in tr_indices], det_indices, det_boxes_g, ts, fidx, grp
                     )
                 for tr, dj in pairs:
+                    # Only kept this long for a guideline's gap: a truck must not join a car's track.
+                    if tr.missed_frames > self._base_age(tr) and cands[dj].cls_type not in {
+                        o.cand.cls_type for o in tr.obs
+                    }:
+                        continue
                     self._append_obs(tr, seq_pos, fidx, ts, det_boxes_g[dj], cands[dj])
                     matched_det_indices.add(dj)
                     matched_tr_ids.add(tr.track_id)
@@ -442,11 +456,10 @@ class NuScenesGlobalTracker:
                     still_active.append(tr)
                     continue
                 tr.missed_frames += 1
-                # A settled static track keeps its anchor through longer occlusions: its gate
-                # does not grow, so waiting costs nothing.
-                max_age = self.max_track_age
-                if tr.mode == "static" and len(tr.obs) >= 3:
-                    max_age *= 2
+                # A gap can only be filled if the track is still there when the object comes back.
+                max_age = max(
+                    self._base_age(tr), *(self.gap_fill_by_class.get(o.cand.cls_type, 0) for o in tr.obs)
+                )
                 if tr.missed_frames <= max_age:
                     still_active.append(tr)
                 else:
@@ -926,11 +939,12 @@ class NuScenesGlobalTracker:
             tr.refined_by_seqpos[o.seq_pos] = (b_g, cand_updated, False)
 
         # T3: Short-gap occlusion interpolation between consecutive hits
-        if len(obs) >= 2 and self.gap_fill_max_frames > 0:
+        max_gap = self.gap_fill_by_class.get(consensus_cls, self.gap_fill_max_frames)
+        if len(obs) >= 2 and max_gap > 0:
             for k in range(len(obs) - 1):
                 sp0, sp1 = obs[k].seq_pos, obs[k + 1].seq_pos
                 gap = sp1 - sp0 - 1
-                if 1 <= gap <= self.gap_fill_max_frames:
+                if 1 <= gap <= max_gap:
                     b0 = refined_boxes_g[k]
                     b1 = refined_boxes_g[k + 1]
                     interp_conf = round(
@@ -1028,7 +1042,7 @@ class NuScenesGlobalTracker:
                     else np.eye(4, dtype=np.float64)
                 )
                 b_l = box_global_to_lidar(b_g, np.linalg.inv(T_l2g))
-                max_r = CLASS_RANGE_LIMIT_M.get(base_cand.cls_type, 50.0)
+                max_r = self.class_max_range_m.get(base_cand.cls_type, 50.0)
                 if math.hypot(float(b_l[0]), float(b_l[1])) > max_r:
                     continue
                 cand_frame = FrameCandidate3D(
@@ -1090,6 +1104,7 @@ class NuScenesGlobalTracker:
                             if int(cand.num_pts) > 0
                             else 0.0
                         ),
+                        interpolated=bool(items[orig_i][2]),
                     )
                 )
             out_by_frame[fidx] = preds_sp
