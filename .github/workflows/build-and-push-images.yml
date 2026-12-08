@@ -7,6 +7,8 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**.md'
+      - 'landing/**'
+      - '.github/workflows/deploy-landing.yml'
   workflow_dispatch:
     inputs:
       build_gpu:
