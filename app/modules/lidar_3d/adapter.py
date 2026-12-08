@@ -377,11 +377,10 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             }
         )
         task_names = {_norm_name(lbl.name) for lbl in task_meta.labels}
-        warnings: List[str] = [
-            f"The guideline's class {name!r} is not a label of this task."
-            for name in sorted(set(rules.get("label_name", {}).values()))
-            if _norm_name(name) not in task_names
-        ]
+        missing = sorted({n for n in rules.get("label_name", {}).values() if _norm_name(n) not in task_names})
+        warnings: List[str] = []
+        if missing:
+            warnings.append(f"This task has no label for these classes of the guideline: {', '.join(missing)}.")
         if not matched:
             warnings.append(
                 "Task labels do not match standard 3D driving classes (Car, Van, Truck, Bus, Pedestrian, Cyclist, nuScenes classes). "

@@ -125,6 +125,20 @@
                 </div>
               </div>
 
+              <div class="guideline">
+                <div class="guideline-row">
+                  <label class="inline-field guideline-choice">
+                    <span>Labeling guideline</span>
+                    <select id="guidelineSelect" disabled></select>
+                  </label>
+                  <button id="guidelineUploadBtn" class="btn btn-secondary" type="button">Upload guideline</button>
+                  <input id="guidelineFile" type="file" accept=".docx,.pdf,.html,.htm,.md,.markdown" class="hidden" tabindex="-1" aria-hidden="true" />
+                </div>
+                <div id="guidelineNotice" class="alert hidden" role="status" aria-live="polite"></div>
+                <div id="guidelineTaskNotice" class="alert hidden" role="status" aria-live="polite"></div>
+                <div id="guidelineResult" class="guideline-result hidden"></div>
+              </div>
+
               <div class="row-actions">
                 <button id="startJobBtn" class="btn btn-primary btn-lg" type="button" disabled>Start auto-labeling</button>
                 <button id="stopJobBtn" class="btn btn-danger-outline hidden" type="button">Stop</button>
@@ -407,6 +421,7 @@
     </div>
   </dialog>
 
+  <script src="static/guideline.js"></script>
   <script src="static/app.js"></script>
 </body>
 </html>

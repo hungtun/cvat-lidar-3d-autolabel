@@ -1,6 +1,6 @@
 # Workflow: pre-label theo guideline
 
-Đây là luồng theo thiết kế, phần "thêm mới" chưa có code. Chi tiết ở [GUIDELINE_PRELABEL_PLAN.md](GUIDELINE_PRELABEL_PLAN.md).
+Chi tiết và tiến độ ở [GUIDELINE_PRELABEL_PLAN.md](GUIDELINE_PRELABEL_PLAN.md).
 
 **Nói ngắn gọn:** VLM đọc guideline rồi chỉnh pre-label làm theo. Guideline đổi thì VLM đọc lại, chỉnh lại, chạy lại.
 
@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart TD
-    A["1. Tải guideline lên<br/>(file Word)"] --> B["2. VLM đọc toàn bộ<br/>chữ, bảng, ảnh"]
+    A["1. Tải guideline lên<br/>(Word, PDF, HTML, Markdown)"] --> B["2. VLM đọc toàn bộ<br/>chữ, bảng, ảnh"]
     B --> C["3. Đổi thành thông số pre-label<br/>code kiểm lại giá trị và câu gốc"]
     C --> D["4. Hiện VLM hiểu gì<br/>và điều chưa làm theo được"]
     D --> E["5. Bấm Start, chạy pre-label 3D<br/>không gọi VLM nữa"]
@@ -22,7 +22,7 @@ flowchart TD
     class E,F,G cu
 ```
 
-Màu xanh là phần thêm mới, màu xám là phần đã có. Bước 5 đã có nhưng cần sửa để nhận thông số từ guideline.
+Màu xanh là phần thêm mới, màu xám là phần đã có. Bước 5 đã được sửa để nhận thông số từ guideline.
 
 ## Các phần trao đổi với nhau
 

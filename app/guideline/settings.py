@@ -116,21 +116,26 @@ def _norm(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", IMAGE_MARK.sub(" ", text)).casefold().split())
 
 
+def _flat(text: str) -> str:
+    """Text without any spaces: text taken from a PDF lacks some that a person, or the VLM, sees."""
+    return _norm(text).replace(" ", "")
+
+
 def _sections(document: Document) -> List[Tuple[str, List[str]]]:
     """(heading, lines with the heading first) for each part of the guideline that has something under its heading."""
     out: List[Tuple[str, List[str]]] = [("(before the first heading)", [""])]
     for line in document.text.splitlines():
         if line.startswith("## "):
-            out.append((IMAGE_MARK.sub("", line[3:]).strip(), [_norm(line[3:])]))
+            out.append((IMAGE_MARK.sub("", line[3:]).strip(), [_flat(line[3:])]))
         else:
-            out[-1][1].append(_norm(line))
+            out[-1][1].append(_flat(line))
     return [(heading, lines) for heading, lines in out if len(lines) > 1]
 
 
 def _source(quote: str, sections: List[Tuple[str, List[str]]]) -> Optional[int]:
     """Index of the first section that holds the quote. Only the first: a short quote found in many sections must not
     make them all look read."""
-    wanted = _norm(quote)
+    wanted = _flat(quote)
     return next((i for i, (_h, lines) in enumerate(sections) if wanted and any(wanted in line for line in lines)), None)
 
 
@@ -139,7 +144,7 @@ def _problem(setting: Setting, p: _Proposal, lines: List[str]) -> str:
     if not p.classes or not set(p.classes) <= set(setting.classes):
         return "Pre-label has no such class for this rule"
     quote = _norm(p.quote)
-    if not quote or not any(quote in line for line in lines):  # in one line: a number next door is another rule's
+    if not quote or not any(_flat(quote) in line for line in lines):  # in one line: a number next door is another rule's
         return "The quoted sentence is not in the text of the guideline"
     if setting.type == "boolean":
         return "" if isinstance(p.value, bool) else "The value is not yes or no"
@@ -158,7 +163,7 @@ def _problem(setting: Setting, p: _Proposal, lines: List[str]) -> str:
 def check_answer(answer_json: str, document: Document) -> Understanding:
     """Turn the VLM's answer (ANSWER_SCHEMA) into settings. Raises pydantic's ValidationError if it has another form."""
     answer = _Answer.model_validate_json(answer_json)
-    lines = [_norm(line) for line in document.text.splitlines()]
+    lines = [_flat(line) for line in document.text.splitlines()]
     not_applied = list(answer.not_applied)
     good: List[Applied] = []
     for name, setting in SETTINGS.items():

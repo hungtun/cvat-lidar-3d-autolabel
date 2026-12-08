@@ -21,6 +21,7 @@ tqdm>=4.65.0
 
 # Labeling guideline reader (Gemini)
 google-genai==3.7.0
+pymupdf>=1.24.0
 
 # HTTP & Config Utilities
 httpx>=0.27.0

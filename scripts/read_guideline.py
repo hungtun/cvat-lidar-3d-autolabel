@@ -18,16 +18,16 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from app.config import load_settings  # noqa: E402
 from app.core.exceptions import AutoLabelError  # noqa: E402
-from app.guideline.document import read_docx  # noqa: E402
+from app.guideline.reader import read_document  # noqa: E402
 from app.guideline.vlm import gemini_client, read_guideline  # noqa: E402
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("guideline", type=Path, help="Word file (.docx)")
+    ap.add_argument("guideline", type=Path, help="Word (.docx), PDF, HTML or Markdown file")
     args = ap.parse_args()
     try:
-        document = read_docx(args.guideline.read_bytes())
+        document = read_document(args.guideline.name, args.guideline.read_bytes())
         result = read_guideline(document, gemini_client(load_settings().gemini_api_key))
     except (AutoLabelError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

@@ -596,6 +596,19 @@ input[type="checkbox"] {
   color: var(--ink-2);
 }
 
+/* ------------------------------------------------------------------ labeling guideline (step 1) */
+.guideline { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.guideline-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.guideline-choice { flex: 1 1 220px; min-width: 0; }
+.guideline-choice select { width: 100%; min-width: 0; }
+.guideline-result { padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); }
+.guideline-heading { margin: 0 0 8px; font-size: 0.875rem; font-weight: 600; }
+.guideline-rules { margin: 4px 0 8px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.guideline-rules li { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.guideline-rule::first-letter { text-transform: uppercase; }
+.guideline-rule { display: block; }
+.guideline-quote { color: var(--ink-2); }
+
 .btn {
   display: inline-flex;
   align-items: center;

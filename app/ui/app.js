@@ -8,6 +8,10 @@
     dlTimer: null,
     elapsedTimer: null,
     runStartedAt: null,
+    startDisabled: true,
+    startReason: "",
+    preflightNo: 0,
+    preflightBlocked: false,
   };
 
   const el = (id) => document.getElementById(id);
@@ -215,6 +219,16 @@
   }
 
   function setStartDisabled(disabled, reason = "") {
+    state.startDisabled = disabled;
+    state.startReason = reason;
+    applyStartGate();
+  }
+
+  // Start needs the task and model to be ready, and the chosen guideline to be read.
+  function applyStartGate() {
+    const waiting = window.GuidelineBlock.blockReason();
+    const disabled = state.startDisabled || Boolean(waiting);
+    const reason = state.startDisabled ? state.startReason : waiting;
     const btn = el("startJobBtn");
     const reasonEl = el("startDisabledReason");
     if (btn) btn.disabled = disabled;
@@ -274,7 +288,8 @@
 
   async function runPreflight() {
     const opt = state.option;
-    if (!state.task || !opt || !opt.enabled) return;
+    const no = ++state.preflightNo; // also when there is nothing to ask: an answer on its way is out of date
+    if (!state.task || !opt || !opt.enabled || window.GuidelineBlock.blockReason()) return;
     try {
       const rep = await api("/api/jobs/preflight", {
         method: "POST",
@@ -283,8 +298,10 @@
           module_id: opt.module_id,
           backend_type: opt.backend,
           params: collectParams(),
+          guideline_id: window.GuidelineBlock.selectedId(),
         }),
       });
+      if (no !== state.preflightNo) return; // another guideline was chosen meanwhile
       const labels = rep.matched_labels || [];
       const summary = labels.length ? `Labels: ${labels.join(", ")}` : "";
       const ls = el("labelSummary");
@@ -293,6 +310,8 @@
       if (!rep.compatible) {
         showAlert(el("capabilityNotice"), [rep.summary, ...(rep.warnings || [])].join(" "), "warn");
       }
+      state.preflightBlocked = !rep.compatible;
+      window.GuidelineBlock.showTaskWarnings(rep.compatible ? rep.warnings || [] : []);
     } catch (_) {
       // Preflight is informational; the run itself reports real errors.
     }
@@ -394,6 +413,7 @@
           module_id: opt.module_id,
           backend_type: opt.backend,
           params: collectParams(),
+          guideline_id: window.GuidelineBlock.selectedId(),
           frame_subset: null,
         }),
       });
@@ -465,7 +485,8 @@
 
     const what = STATE_TEXT[st.state] || st.state;
     const failed = st.failed_frames ? ` · ${st.failed_frames} frames failed` : "";
-    el("procLine").textContent = `${what} · frame ${st.processed_frames}/${st.total_frames}${failed}`;
+    const guideline = st.guideline_name ? ` · guideline ${st.guideline_name}` : "";
+    el("procLine").textContent = `${what} · frame ${st.processed_frames}/${st.total_frames}${failed}${guideline}`;
 
     if (st.state === "failed") {
       setOverallStatus("error", "Run failed");
@@ -1031,6 +1052,21 @@
   el("confirmRollbackBtn").addEventListener("click", () => {
     closeRollbackDialog();
     performRollback();
+  });
+
+  window.GuidelineBlock.init({
+    api,
+    show,
+    showAlert,
+    hideAlert,
+    onChange: () => {
+      applyStartGate();
+      // What was said about the guideline chosen before.
+      window.GuidelineBlock.showTaskWarnings([]);
+      if (state.preflightBlocked) hideAlert(el("capabilityNotice"));
+      state.preflightBlocked = false;
+      runPreflight();
+    },
   });
 
   // Boot: the CVAT button opens this page with ?task_id= (&job_id=); otherwise ask for a task.

@@ -81,7 +81,7 @@ def _parts(document: Document) -> List[Dict[str, Any]]:
 
 def gemini_client(api_key: str) -> Any:
     if not api_key:
-        raise ConfigurationError("GEMINI_API_KEY is not set (environment or .env): the guideline cannot be read")
+        raise ConfigurationError("GEMINI_API_KEY is not set: add it to .env and restart the server")
     from google import genai
 
     return genai.Client(api_key=api_key, http_options={"timeout": TIMEOUT_MS})
@@ -101,7 +101,8 @@ def read_guideline(document: Document, client: Any) -> Understanding:
         try:
             response = client.interactions.create(**request)
         except Exception as exc:  # API, network or timeout; the message may echo the request, so it is not shown
-            error = f"{type(exc).__name__}, code {getattr(exc, 'code', '?')}"
+            code = getattr(exc, "code", None)
+            error = type(exc).__name__ + (f", code {code}" if code else "")
             continue
         logger.info("Guideline read by %s: %s", VLM_MODEL, getattr(response, "usage", None))
         if response.status != "completed" or not response.output_text:

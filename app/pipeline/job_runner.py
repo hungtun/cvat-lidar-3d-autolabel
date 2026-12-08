@@ -24,6 +24,7 @@ from app.cvat.client import CVATClient
 from app.cvat.media_downloader import MediaDownloader
 from app.cvat.merger import AnnotationMerger
 from app.cvat.task_service import TaskMetadata, TaskService
+from app.guideline.store import GuidelineRecord
 from app.modules.registry import CapabilityRegistry
 from app.pipeline.preview_renderer import (
     MAX_PRE_RENDERED_PREVIEWS,
@@ -47,6 +48,7 @@ class JobStatus(BaseModel):
     created_at: str
     finished_at: Optional[str] = None
     workspace_dir: str
+    guideline_name: Optional[str] = None
     total_frames: int = 0
     processed_frames: int = 0
     succeeded_frames: int = 0
@@ -133,6 +135,7 @@ class JobRunner:
         module_id: str,
         backend_type: BackendType,
         params: Dict[str, Any],
+        guideline: Optional[GuidelineRecord] = None,
         frame_subset: Optional[List[int]] = None,
         cleanup_frames_after_run: bool = False,
     ) -> JobStatus:
@@ -161,6 +164,9 @@ class JobRunner:
             raise ConfigurationError("No active frames available to process in this CVAT task.")
 
         job_id, wdir = self.run_store.create_job_dir(task_meta.task_id)
+        if guideline is not None:
+            # So it can be told later which rules these labels follow.
+            self.run_store.save_json(wdir, "guideline.json", guideline.model_dump())
         status = JobStatus(
             job_id=job_id,
             task_id=task_meta.task_id,
@@ -170,6 +176,7 @@ class JobRunner:
             state=JobState.PENDING,
             created_at=datetime.now(timezone.utc).isoformat(),
             workspace_dir=str(wdir),
+            guideline_name=guideline.name if guideline is not None else None,
             total_frames=len(target_frames),
         )
         ctx = _ActiveJobContext(status=status, task_meta=task_meta, params=params, frame_paths={})

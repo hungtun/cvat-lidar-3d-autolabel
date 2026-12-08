@@ -19,6 +19,21 @@ VLM đọc guideline rồi chỉnh pre-label làm theo. Guideline đổi thì VL
 
 **Ngoài phạm vi:** giúp detector nhìn thấy thêm vật. VLM giúp nhãn khớp guideline, không làm detector giỏi hơn.
 
+## Guideline chuẩn
+
+Luồng chính được làm cho guideline chuẩn trước. Trường hợp đặc biệt như mâu thuẫn hay câu mơ hồ để sau.
+
+- Mỗi quy tắc chỉ nói một kiểu, không có hai chỗ khác nhau.
+- Ghi rõ con số và đơn vị: "tối đa 6 frame", "đến 40 m".
+- Có danh sách lớp rõ ràng.
+- Tiêu đề mục rõ ràng: kiểu Heading trong Word, thẻ `h1`–`h6` trong HTML, dấu `#` trong Markdown.
+
+Định dạng nhận được: Word (`.docx`), PDF, HTML và Markdown (`.md`).
+
+- **PDF** phải có chữ thật, không phải ảnh chụp trang. PDF không lưu tiêu đề và bảng, nên code nhận ra bảng theo đường kẻ, tiêu đề theo cỡ chữ hoặc số mục in đậm, và gửi kèm ảnh từng trang.
+- **HTML và Markdown** phải nhúng ảnh ngay trong file. Ảnh để ở file khác thì không đọc được và có cảnh báo.
+- File `.doc` cũ cần lưu lại thành `.docx`.
+
 ## Những điều VLM chỉnh được
 
 Người gán hộp là pipeline, nên VLM chỉ chỉnh được những gì pipeline có chỗ để chỉnh. Bản đầu có năm thông số, chọn theo những gì guideline hay quy định. Khi gặp thay đổi mới trong guideline thật thì thêm dòng vào bảng này.
@@ -50,23 +65,24 @@ Quy tắc:
 - Guideline ghi hai giá trị khác nhau cho cùng một thứ thì không dùng giá trị nào, cả hai được liệt kê để sửa guideline.
 - Vì vậy guideline nên ghi thẳng con số và đơn vị pipeline dùng: "3 frame" thay vì "ba frame" hay "1,5 giây".
 
-**Để không bỏ sót.** Cả guideline được gửi trong **một lần gọi**, giữ nguyên thứ tự mục, bảng và hình. VLM liệt kê quy tắc kèm câu gốc, code tìm câu đó nằm ở mục nào để ghi nguồn. Mục nào không được trích câu nào thì code liệt kê để người dùng tự xem. Cách này chỉ bắt được khi VLM bỏ qua cả một mục, không bắt được một câu bị sót trong mục đã đọc. File Word phải dùng kiểu Heading cho tiêu đề, nếu không sẽ có cảnh báo.
+**Để không bỏ sót.** Cả guideline được gửi trong **một lần gọi**, giữ nguyên thứ tự mục, bảng và hình. VLM liệt kê quy tắc kèm câu gốc, code tìm câu đó nằm ở mục nào để ghi nguồn. Mục nào không được trích câu nào thì code liệt kê để người dùng tự xem. Cách này chỉ bắt được khi VLM bỏ qua cả một mục, không bắt được một câu bị sót trong mục đã đọc. Không có tiêu đề mục thì code cảnh báo, vì không chia được mục.
 
 ## Backend
 
 | File | Việc |
 |---|---|
-| `app/guideline/document.py` | Tách chữ, bảng và ảnh từ file Word. Viết gọn lại từ bản thử |
+| `app/guideline/reader.py` | Chọn bộ đọc theo đuôi file: `document.py` (Word), `pdf.py`, `markup.py` (HTML, Markdown) |
 | `app/guideline/vlm.py` | Gửi guideline cho VLM và nhận câu trả lời. Viết mới |
 | `app/guideline/settings.py` | Bảng thông số và kiểm câu trả lời. Viết mới |
-| `app/guideline_api.py` | Các API bên dưới, theo mẫu `app/tools_api.py` |
+| `app/guideline/store.py` | Lưu file và kết quả, cho VLM đọc ở luồng nền, mỗi lúc một guideline |
+| `app/guideline_api.py` | Các API bên dưới |
 
 | API | Việc |
 |---|---|
-| `POST /api/guidelines` | Nhận file `.docx`, lưu lại và cho VLM đọc ở luồng nền |
+| `POST /api/guidelines` | Nhận file guideline, lưu lại và cho VLM đọc ở luồng nền |
 | `GET /api/guidelines` | Danh sách guideline, trạng thái đọc, kết quả VLM hiểu |
 | `POST /api/guidelines/{id}/read` | Đọc lại khi lỗi hoặc khi pipeline có thêm thông số |
-| `POST /api/jobs` | API đang có, nhận thêm `guideline_id`. Bỏ trống thì dùng mặc định nuScenes |
+| `POST /api/jobs/preflight`, `POST /api/jobs` | API đang có, nhận thêm `guideline_id`. Bỏ trống thì dùng mặc định nuScenes |
 
 - **VLM.** Dùng Gemini (`gemini-3.8-flash`), mỗi guideline một lần gọi. Khóa `GEMINI_API_KEY` nằm trong `.env` trên máy chủ, không nhập trên giao diện.
 - **Lưu trữ.** File và kết quả đọc nằm ở `workspaces/guidelines/`, không vào Git. Tải lại đúng file cũ thì dùng kết quả đã có.
@@ -77,19 +93,23 @@ Quy tắc:
 Làm trong dashboard Auto Label (`app/ui/`), thêm một khối ở bước Run, phía trên nút Start. Code để ở file mới `app/ui/guideline.js`. Không cần patch thêm CVAT.
 
 ```text
-Guideline  [ guideline_v2.docx ▾ ]   [Upload]
+Labeling guideline  [ guideline_v2.docx · 12/8/2026 ▾ ]   [Upload guideline]
 
-What the VLM understood
-  Barrier: label up to 40 m (default 30 m)          "Rào chắn gán đến 40 m"
-  Car: fill gaps up to 3 frames (default 2)         "Xe con mất dấu tối đa 3 frame..."
-Not applied, left to annotators
-  Short occlusion: the guideline gives no number    "Xe khuất ngắn thì giữ hộp"
+What changes in pre-labeling
+  Barrier: label up to 40 m (default 30 m)
+    1. Các lớp và khoảng cách: "Barrier | Rào chắn tạm đặt trên đường | đến 40 m"
+  Car: keep the box through gaps of up to 3 frames (default 2 frames)
+    2. Vật bị che: "Xe con mất dấu tối đa 3 frame rồi hiện lại thì vẫn giữ hộp..."
+▸ Same as the default (11)
+▸ Not applied, left to annotators (3)
+▸ Sections without a rule, check them yourself (1)
 
 [Start auto-labeling]
 ```
 
-- Chọn sẵn guideline tải lên gần nhất. Danh sách có thêm mục "nuScenes default".
+- Chọn sẵn guideline tải lên gần nhất. Danh sách có thêm mục "No guideline (nuScenes default)".
 - Đang đọc thì hiện thời gian và chưa cho bấm Start.
+- Task thiếu lớp có trong guideline thì hiện cảnh báo.
 - Đọc lỗi thì báo lỗi và có nút đọc lại. Không tự chuyển sang bản cũ, vì người chạy sẽ tưởng đang dùng bản mới.
 
 ## Cần xong trước khi đưa lên máy chủ chung
@@ -178,10 +198,10 @@ Xong mỗi việc thì dừng để duyệt rồi mới làm tiếp.
 | 2 | Pipeline nhận năm thông số | Ca 1, ca 2 và ca đối chứng đạt. Không chọn guideline thì nhãn y như trước | Xong |
 | 3 | Thử VLM thật trên guideline giả lập và guideline thật | Có số điều khoản đọc đúng. Làm sớm vì cả ý tưởng phụ thuộc vào bước này | Đã thử lần đầu (xem dưới). Còn thiếu đáp án do người soạn để đếm số quy tắc bị sót |
 | 4 | Kiểm tra đăng nhập cho sidecar | Gọi API khi chưa đăng nhập bị từ chối | Chưa làm |
-| 5 | API và khối Guideline trên dashboard | Tải lên, xem VLM hiểu gì, chạy và thấy đúng nhãn trong CVAT | Chưa làm |
+| 5 | API và khối Guideline trên dashboard. Làm trước việc 4 vì mới chạy trên máy cá nhân | Tải lên, xem VLM hiểu gì, chạy và thấy đúng nhãn trong CVAT | Làm xong, chờ duyệt. Đã thử với CVAT giả dùng 12 frame thật, chưa thử trên CVAT thật |
 | 6 | Đo số hộp phải sửa tay | Có bảng so sánh v1 và v2 trên cảnh thật | Chưa làm |
 
-Guideline giả lập ở `tests/fixtures/guideline/`: `v1.docx`, `v2.docx`, và `v1_reworded.docx` là v1 viết lại câu chữ để làm ca đối chứng cho việc 3. Thử một file bằng VLM thật (cần khóa, có tốn phí):
+Guideline giả lập ở `tests/fixtures/guideline/`: `v1.docx`, `v2` ở cả bốn định dạng, và `v1_reworded.docx` là v1 viết lại câu chữ để làm ca đối chứng cho việc 3. Thử một file bằng VLM thật (cần khóa, có tốn phí):
 
 ```bash
 python scripts/read_guideline.py tests/fixtures/guideline/v2.docx
@@ -192,5 +212,4 @@ Bản thử cũ ở `../cvat-lidar-3d-Test-autolabel-guideline` làm theo hướ
 ## Hướng mở rộng
 
 - **VLM nhìn ảnh từng vật** để chọn lớp theo guideline, cho các thay đổi như tách công nhân khỏi người đi bộ. Cách này gọi VLM trong lúc chạy nên chậm và tốn hơn.
-- Nhận file PDF.
 - Rà lại nhãn cũ khi guideline đổi.

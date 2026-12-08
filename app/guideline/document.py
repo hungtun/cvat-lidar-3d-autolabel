@@ -1,4 +1,4 @@
-"""Read a guideline (.docx) into text with its images in place.
+"""A guideline as text with its images in place, and the reader for Word files (.docx).
 
 What cannot be read becomes a warning, never a silent gap. Page headers and footers are left out: they repeat on
 every page.
@@ -43,6 +43,39 @@ class Document:
     warnings: List[str]
 
 
+class DocumentBuilder:
+    """Collects the lines and images every reader finds."""
+
+    def __init__(self) -> None:
+        self.lines: List[str] = []
+        self.images: Dict[str, bytes] = {}
+        self.warnings: List[str] = []
+
+    def add(self, line: str) -> None:
+        if line.strip():
+            self.lines.append(line.strip())
+
+    def heading(self, text: str) -> None:
+        self.add(f"## {text}" if text.strip() else "")
+
+    def warn(self, message: str) -> None:
+        if message not in self.warnings:
+            self.warnings.append(message)
+
+    def image(self, data: bytes, suffix: str) -> str:
+        """Keep the image and return its mark for the text."""
+        key = hashlib.sha256(data).hexdigest()[:12] + suffix
+        self.images[key] = data
+        return f"[image {key}]"
+
+    def build(self) -> Document:
+        if not self.lines:
+            raise ConfigurationError("The guideline has no text and no images")
+        if not any(line.startswith("## ") for line in self.lines):
+            self.warn("No headings found: sections the VLM passes over cannot be listed")
+        return Document(text="\n".join(self.lines), images=self.images, warnings=self.warnings)
+
+
 def read_docx(data: bytes) -> Document:
     try:
         return _WordReader(data).read()
@@ -52,8 +85,7 @@ def read_docx(data: bytes) -> Document:
 
 class _WordReader:
     def __init__(self, data: bytes) -> None:
-        self.images: Dict[str, bytes] = {}
-        self.warnings: List[str] = []
+        self.out = DocumentBuilder()
         self.chars_read = 0
         self.zip = zipfile.ZipFile(io.BytesIO(data))
         parts = self.zip.infolist()
@@ -71,24 +103,17 @@ class _WordReader:
 
     def read(self) -> Document:
         with self.zip:
-            lines = [line for body in self.root.iter(_W + "body") for block in self._blocks(body)
-                     for line in block.split("\n")]
+            for body in self.root.iter(_W + "body"):
+                for block in self._blocks(body):
+                    for line in block.split("\n"):
+                        self.out.add(line)
         for el in self.root.iter():
             if el.tag in _NOT_READ:
-                self._warn(f"Not read: {_NOT_READ[el.tag]}")
+                self.out.warn(f"Not read: {_NOT_READ[el.tag]}")
         missed = sum(len(t.text or "") for t in self.root.iter(_W + "t")) - self.chars_read
         if missed:
-            self._warn(f"Not read: {missed} characters of text (text boxes or shapes)")
-        text = "\n".join(line.strip() for line in lines if line.strip())
-        if not re.search(r"^## ", text, re.MULTILINE):
-            self._warn("No headings found (Word styles Heading 1, 2, ...): skipped sections cannot be listed")
-        if not text:
-            raise ConfigurationError("The guideline has no text and no images")
-        return Document(text=text, images=self.images, warnings=self.warnings)
-
-    def _warn(self, message: str) -> None:
-        if message not in self.warnings:
-            self.warnings.append(message)
+            self.out.warn(f"Not read: {missed} characters of text (text boxes or shapes)")
+        return self.out.build()
 
     def _children(self, node: ET.Element) -> Iterator[ET.Element]:
         """Child elements, looking through content controls (``w:sdt``)."""
@@ -151,7 +176,7 @@ class _WordReader:
         ids = [b.get(_R + "embed") or b.get(_R + "link") or "" for b in drawing.iter(_A + "blip")]
         ids += [v.get(_R + "id") or "" for v in drawing.iter(_V + "imagedata")]
         if not ids:
-            self._warn("Not read: a drawing without a picture (text box, chart or shape)")
+            self.out.warn("Not read: a drawing without a picture (text box, chart or shape)")
         return " ".join(filter(None, (self._picture(rel_id) for rel_id in ids)))
 
     def _picture(self, rel_id: str) -> str:
@@ -159,12 +184,9 @@ class _WordReader:
         name = posixpath.normpath(posixpath.join("word", self.targets.get(rel_id, ""))).lstrip("/")
         suffix = posixpath.splitext(name)[1].lower()
         if name not in self.zip.namelist():
-            self._warn(f"Not read: missing image {self.targets.get(rel_id) or rel_id}")
+            self.out.warn(f"Not read: missing image {self.targets.get(rel_id) or rel_id}")
             return ""
         if suffix not in IMAGE_TYPES:
-            self._warn(f"Not read: image {posixpath.basename(name)} (only PNG, JPEG and WebP)")
+            self.out.warn(f"Not read: image {posixpath.basename(name)} (only PNG, JPEG and WebP)")
             return ""
-        data = self.zip.read(name)
-        key = hashlib.sha256(data).hexdigest()[:12] + suffix
-        self.images[key] = data
-        return f"[image {key}]"
+        return self.out.image(self.zip.read(name), suffix)

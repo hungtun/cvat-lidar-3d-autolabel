@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,6 +24,8 @@ from app.core.exceptions import (
 )
 from app.cvat.client import CVATClient
 from app.cvat.task_service import TaskMetadata, TaskService
+from app.guideline.store import GuidelineRecord, GuidelineStore
+from app.guideline_api import create_guideline_router
 from app.modules.base_adapter import ModuleAdapter
 from app.modules.lidar_3d.tools.pointcloud_cache import PointCloudCache
 from app.modules.registry import CapabilityRegistry
@@ -64,6 +66,7 @@ class PreflightRequest(BaseModel):
     module_id: str
     backend_type: BackendType = BackendType.LOCAL
     params: Dict[str, Any] = Field(default_factory=dict)
+    guideline_id: Optional[str] = None
 
 
 class StartJobRequest(BaseModel):
@@ -71,6 +74,7 @@ class StartJobRequest(BaseModel):
     module_id: str
     backend_type: BackendType = BackendType.LOCAL
     params: Dict[str, Any] = Field(default_factory=dict)
+    guideline_id: Optional[str] = None  # None: pre-label's own defaults
     frame_subset: Optional[List[int]] = None
     cleanup_frames_after_run: bool = False
 
@@ -136,12 +140,25 @@ class PlatformContainer:
         self.make_cvat_client = make_cvat_client
         # Frames read by the annotation tools (/api/tools), shared by every request.
         self.point_clouds = PointCloudCache(make_cvat_client)
+        self.guidelines = GuidelineStore(
+            Path(self.settings.workspaces_dir) / "guidelines", lambda: self.settings.gemini_api_key
+        )
         self.job_runner = JobRunner(
             run_store=self.run_store,
             registry=self.registry,
             local_models=self.local_models,
             cvat_client_factory=make_cvat_client,
         )
+
+    def with_guideline(
+        self, params: Dict[str, Any], guideline_id: Optional[str]
+    ) -> Tuple[Dict[str, Any], Optional[GuidelineRecord]]:
+        """``params`` with the rules of a checked guideline, and with those only: rules sent by the caller are dropped."""
+        own = {k: v for k, v in params.items() if k != "guideline"}
+        if not guideline_id:
+            return own, None
+        record = self.guidelines.ready(guideline_id)
+        return {**own, "guideline": record.understanding.by_class()}, record
 
     def refresh_settings(self, new_settings: AppSettings) -> None:
         self.settings = new_settings
@@ -175,6 +192,7 @@ def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
         app.mount("/static", StaticFiles(directory=str(UI_DIR)), name="static")
 
     app.include_router(create_tools_router(ctx))
+    app.include_router(create_guideline_router(ctx))
 
     @app.exception_handler(AutoLabelError)
     async def handle_autolabel_error(_, exc: AutoLabelError) -> JSONResponse:
@@ -350,7 +368,8 @@ def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
         adapter = ctx.registry.get_adapter(req.module_id)
         if adapter is None:
             raise HTTPException(status_code=404, detail=f"Unknown module {req.module_id!r}.")
-        rep = adapter.preflight_check(meta, req.params, req.backend_type, ctx.local_models)
+        params, _record = ctx.with_guideline(req.params, req.guideline_id)
+        rep = adapter.preflight_check(meta, params, req.backend_type, ctx.local_models)
         return rep.model_dump()
 
     @app.post("/api/jobs")
@@ -363,11 +382,13 @@ def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
                 ctx.task_cache[meta.task_id] = meta
             finally:
                 client.close()
+        params, guideline = ctx.with_guideline(req.params, req.guideline_id)
         status = ctx.job_runner.start_job(
             task_meta=meta,
             module_id=req.module_id,
             backend_type=req.backend_type,
-            params=req.params,
+            params=params,
+            guideline=guideline,
             frame_subset=req.frame_subset,
             cleanup_frames_after_run=req.cleanup_frames_after_run,
         )
