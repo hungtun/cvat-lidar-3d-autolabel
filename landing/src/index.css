@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+@layer base {
+  /* Default: Warm Alabaster Drafting Paper (eye-friendly, museum/architectural) */
+  :root,
+  html[data-theme='paper'] {
+    --bg: #f4f1ea;
+    --bg-alt: #ebe6dc;
+    --surface: rgba(249, 247, 242, 0.76);
+    --surface-solid: #f9f7f2;
+    --surface-strong: rgba(244, 241, 234, 0.90);
+
+    --ink: #11110f;
+    --ink-2: #2b2925;
+    --ink-3: #4e4b43;
+    --hairline: rgba(17, 17, 15, 0.14);
+    --hairline-strong: rgba(17, 17, 15, 0.28);
+
+    /* Precision Cartographic / Optical Accents (Dieter Rams / Leica) */
+    --signal: #c93f1a;       /* High-contrast Leica vermilion — razor sharp on warm paper */
+    --signal-soft: rgba(201, 63, 26, 0.12);
+    --cobalt: #16407a;       /* Deep blueprint ink — vehicles, depth, trajectories */
+    --cobalt-soft: rgba(22, 64, 122, 0.11);
+    --sage: #1e5948;         /* Deep optical moss — OK, verified, preserved manual */
+    --sage-soft: rgba(30, 89, 72, 0.12);
+    --ochre: #8c5508;        /* Rich surveying amber — VRU, pedestrians, kerb */
+
+    --shadow-pill: 0 10px 30px -10px rgba(24, 24, 22, 0.12), 0 1px 2px rgba(24, 24, 22, 0.06);
+    color-scheme: light;
+  }
+
+  /* Alternate: Warm Leica Darkroom Slate (NOT blue-purple neon AI slop) */
+  html[data-theme='lab'] {
+    --bg: #161513;
+    --bg-alt: #1e1c19;
+    --surface: rgba(28, 26, 23, 0.78);
+    --surface-solid: #1e1c19;
+    --surface-strong: rgba(22, 21, 19, 0.90);
+
+    --ink: #f7f4ec;
+    --ink-2: #d6d1c6;
+    --ink-3: #a6a094;
+    --hairline: rgba(247, 244, 236, 0.13);
+    --hairline-strong: rgba(247, 244, 236, 0.26);
+
+    --signal: #f06e48;
+    --signal-soft: rgba(240, 110, 72, 0.16);
+    --cobalt: #7baaf0;
+    --cobalt-soft: rgba(123, 170, 240, 0.16);
+    --sage: #64b89e;
+    --sage-soft: rgba(100, 184, 158, 0.15);
+    --ochre: #e8ac4e;
+
+    --shadow-pill: 0 14px 36px -10px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+
+  html {
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--ink);
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background: var(--signal);
+    color: #f4f1ea;
+  }
+}
+
+.font-serif-display {
+  font-family: 'Newsreader', Georgia, 'Times New Roman', serif;
+  font-optical-sizing: auto;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile Architectural Instrument Pill (frosted translucent vellum) */
+.vellum {
+  background: var(--surface);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-pill);
+}
+
+.vellum-strong {
+  background: var(--surface-strong);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--hairline);
+}
+
+/* Archival Cotton Paper Micro-Grain (barely perceptible tactile warmth) */
+.paper-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+/* Custom Range Scrubber — Dieter Rams / Braun tactile dial */
+input[type='range'].rams-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].rams-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--hairline-strong);
+  border-radius: 1px;
+}
+
+input[type='range'].rams-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 999px;
+  background: var(--signal);
+  border: 2px solid var(--surface-solid);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  margin-top: -5px;
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+input[type='range'].rams-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.25);
+}
+
+/* Clean quiet scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--hairline-strong);
+  border-radius: 999px;
+}
