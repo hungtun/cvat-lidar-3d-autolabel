@@ -24,57 +24,14 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from app.config import load_settings
 from app.modules.lidar_3d.nuscenes_dataset import NuScenesMini
-from app.modules.lidar_3d.nuscenes_profile import NUSC_DET_CLASSES, build_nuscenes_pcd_bytes
+from app.modules.lidar_3d.guideline import CLASSES as GUIDELINE_CLASSES
+from app.modules.lidar_3d.nuscenes_profile import build_nuscenes_pcd_bytes
 
 
 def _build_cvat_labels(models_mod: Any) -> List[Any]:
-    try:
-        attrs = [
-            models_mod.AttributeRequest(
-                name="lqs_flag",
-                mutable=True,
-                input_type=models_mod.InputTypeEnum("select"),
-                values=["OK", "REVIEW", "POOR"],
-                default_value="OK",
-            ),
-            models_mod.AttributeRequest(
-                name="lqs_score",
-                mutable=True,
-                input_type=models_mod.InputTypeEnum("text"),
-                values=["0.00"],
-                default_value="0.00",
-            ),
-            models_mod.AttributeRequest(
-                name="branch",
-                mutable=True,
-                input_type=models_mod.InputTypeEnum("select"),
-                values=["A_vehicle_lshape", "B_pose_guided"],
-                default_value="A_vehicle_lshape",
-            ),
-            models_mod.AttributeRequest(
-                name="size_clamped",
-                mutable=True,
-                input_type=models_mod.InputTypeEnum("select"),
-                values=["none", "min", "max"],
-                default_value="none",
-            ),
-            models_mod.AttributeRequest(
-                name="camera",
-                mutable=True,
-                input_type=models_mod.InputTypeEnum("text"),
-                values=[""],
-                default_value="",
-            ),
-        ]
-        return [
-            models_mod.PatchedLabelRequest(name=cls_name, type="cuboid", attributes=attrs)
-            for cls_name in NUSC_DET_CLASSES
-        ]
-    except Exception:
-        return [
-            models_mod.PatchedLabelRequest(name=cls_name, type="cuboid")
-            for cls_name in NUSC_DET_CLASSES
-        ]
+    """The annotation guideline's 8 classes, with no attributes of their own: a cuboid has only CVAT's built-in
+    ``occluded`` and ``outside`` (guideline 3.1); what auto label was unsure about goes to Auto QC instead."""
+    return [models_mod.PatchedLabelRequest(name=cls_name, type="cuboid") for cls_name in GUIDELINE_CLASSES]
 
 
 def prepare_scene(

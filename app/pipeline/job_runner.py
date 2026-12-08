@@ -20,6 +20,7 @@ from app.core.exceptions import (
     ModelNotInstalledError,
 )
 from app.core.ir import IRRecord, UploadReceipt, ValidationReport
+from app.core.memory import release_process_memory
 from app.cvat.client import CVATClient
 from app.cvat.media_downloader import MediaDownloader
 from app.cvat.merger import AnnotationMerger
@@ -217,6 +218,7 @@ class JobRunner:
                 finally:
                     client = None
             self.local_models.unload_active_model()
+            release_process_memory()
             if cleanup_frames_after_run:
                 MediaDownloader.cleanup_task_images(wdir)
 

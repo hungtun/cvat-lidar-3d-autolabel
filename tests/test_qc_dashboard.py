@@ -108,7 +108,9 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         body = res.json()
         issues = {row["key"]: row for row in body["issues"]}
-        self.assertEqual([r["key"] for r in body["issues"]], ["size", "ground", "duplicate", "flip", "id_switch"])
+        self.assertEqual([r["key"] for r in body["issues"]],
+                         ["taxonomy", "cuboid", "heading", "size", "track", "id_switch"])
+        self.assertEqual(body["qc"]["by_issue_type"]["UNCERTAIN_TRACK"], 1)  # the CheckID pair
         self.assertGreaterEqual(issues["size"]["count"], 1)
         self.assertIn(0, issues["size"]["frames"])
         self.assertEqual(issues["id_switch"]["count"], 1)

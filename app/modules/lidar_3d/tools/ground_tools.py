@@ -32,9 +32,11 @@ from app.modules.lidar_3d.tools.ground import (
     SOURCE_WEIGHT,
     SOURCES,
     AnchorPlane,
+    DatumPlane,
     GroundConfig,
     GroundResult,
     datum_corrections,
+    datum_plane_corrections,
     fit_ground,
     place_on_plane,
     plane_from_point_normal,
@@ -80,23 +82,24 @@ def _row(box: ToolBox, cloud: FrameCloud, res: GroundResult, note: str = "") -> 
     return row
 
 
-def _summary(rows: List[Dict[str, Any]], proposals: int) -> str:
+def _summary(rows: List[Dict[str, Any]], proposals: int, unit: str = "frame") -> str:
+    label = "box(es)" if unit == "box" else f"{unit}(s)"
     fitted = [r for r in rows if "ground" in r]
     failed = len(rows) - len(fitted)
     if not fitted:
-        return f"No ground found on {len(rows)} frame(s). " + (rows[0].get("note", "") if rows else "")
+        return f"No ground found on {len(rows)} {label}. " + (rows[0].get("note", "") if rows else "")
     sources = Counter(r["ground"] for r in fitted)
     main = sources.most_common(1)[0][0]
     dzs = [r["dz"] for r in fitted]
     tilt = max(max(abs(r["pitch"]), abs(r["roll"])) for r in fitted)
     names = list(SOURCES) + ["track"]
     text = (
-        f"Ground fitted on {len(fitted)} frame(s). Mostly {SOURCE_TEXT.get(main, 'the track')} "
+        f"Ground fitted on {len(fitted)} {label}. Mostly {SOURCE_TEXT.get(main, 'the track')} "
         f"({counts_text({s: sources[s] for s in names})}). "
         f"Δz {min(dzs):+.2f} … {max(dzs):+.2f} m, pitch / roll up to {tilt:.1f}°."
     )
     if failed:
-        text += f" No ground on {failed} frame(s)."
+        text += f" No ground on {failed} {label}."
     if proposals < len(fitted):
         text += f" {len(fitted) - proposals} box(es) already on the ground."
     return text
@@ -111,8 +114,15 @@ def _changed(before: Sequence[float], after: Sequence[float]) -> bool:
 # --------------------------------------------------------------------------------------
 
 
-def run_fit_ground(ctx: ToolContext, req: ToolInput, cfg: Optional[GroundConfig] = None) -> ToolResult:
-    require_boxes(req)
+def _run_fit_ground(
+    ctx: ToolContext,
+    req: ToolInput,
+    cfg: Optional[GroundConfig] = None,
+    *,
+    what: str = "a cuboid",
+    unit: str = "frame",
+) -> ToolResult:
+    require_boxes(req, what)
     cfg = cfg or GroundConfig()
     tilt, force = _options(req)
     clouds = ctx.clouds_for(sorted({b.frame for b in req.boxes}))
@@ -135,7 +145,15 @@ def run_fit_ground(ctx: ToolContext, req: ToolInput, cfg: Optional[GroundConfig]
         rows.append(_row(box, cloud, res))
         if res.box9 is not None and _changed(box.box9, res.box9):
             proposals.append(Proposal(box.client_id, box.frame, box9_to_points(res.box9, box.points)))
-    return ToolResult(proposals=proposals, report=rows, summary=_summary(rows, len(proposals)))
+    return ToolResult(proposals=proposals, report=rows, summary=_summary(rows, len(proposals), unit=unit))
+
+
+def run_fit_ground(ctx: ToolContext, req: ToolInput, cfg: Optional[GroundConfig] = None) -> ToolResult:
+    return _run_fit_ground(ctx, req, cfg, what="a cuboid", unit="frame")
+
+
+def run_fit_ground_all(ctx: ToolContext, req: ToolInput, cfg: Optional[GroundConfig] = None) -> ToolResult:
+    return _run_fit_ground(ctx, req, cfg, what="a frame with cuboids", unit="box")
 
 
 # --------------------------------------------------------------------------------------
@@ -175,6 +193,7 @@ def fit_ground_track(
     track = sorted(boxes, key=lambda b: b.frame)
     ref = track[0].frame
     corr = datum_corrections(clouds, ref, cfg)
+    plane_corr_cache: Dict[int, Dict[int, DatumPlane]] = {}
     items: List[_FrameGround] = []
     for box in track:
         f = box.frame
@@ -191,8 +210,13 @@ def fit_ground_track(
             continue
         near = [g for g in neighbours_of.get(f, []) if g in clouds and g in corr and f in corr]
 
-        def loader(f: int = f, near: List[int] = near) -> List[Tuple[FrameCloud, float]]:
-            return [(clouds[g], corr[g] - corr[f]) for g in near]
+        def loader(f: int = f, near: List[int] = near) -> List[Tuple[FrameCloud, DatumPlane]]:
+            if not near:
+                return []
+            if f not in plane_corr_cache:
+                plane_corr_cache[f] = datum_plane_corrections({g: clouds[g] for g in near + [f]}, f, cfg)
+            pc = plane_corr_cache[f]
+            return [(clouds[g], pc[g]) for g in near if g in pc]
 
         res = fit_ground(
             box.box9, cloud,
@@ -301,4 +325,5 @@ def run_fit_ground_track(ctx: ToolContext, req: ToolInput, cfg: Optional[GroundC
 
 
 FIT_GROUND = ToolSpec(id="fit-ground", title="Fit ground", run=run_fit_ground)
+FIT_GROUND_ALL = ToolSpec(id="fit-ground-all", title="Fit ground every box of this frame", run=run_fit_ground_all)
 FIT_GROUND_TRACK = ToolSpec(id="fit-ground-track", title="Fit ground on the track", run=run_fit_ground_track)

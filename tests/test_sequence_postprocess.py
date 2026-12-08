@@ -8,7 +8,9 @@ import numpy as np
 
 from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D, box7_to_cvat_cuboid16
 from app.modules.lidar_3d.sequence_postprocess import (
+    absorb_riders,
     boxes_conflict,
+    clean_barrier_tracks,
     filter_weak_tracks,
     postprocess_sequence,
     resolve_overlaps,
@@ -17,6 +19,7 @@ from app.modules.lidar_3d.sequence_postprocess import (
 CAR = (4.6, 1.9, 1.6)
 BIKE = (1.8, 0.6, 1.2)
 PED = (0.7, 0.7, 1.75)
+BARRIER = (2.07, 0.62, 1.0)
 
 
 def _pred(cls_type, x, y, lwh, *, conf=0.8, tid=0, pts=50, yaw=0.0):
@@ -102,6 +105,86 @@ class TestSequenceCleanup(unittest.TestCase):
                     box_b = [b[0], b[1], b[2], b[6], b[7], b[8], b[5]]
                     self.assertFalse(boxes_conflict(boxes[i][0], box_a, boxes[j][0], box_b))
             self.assertEqual(len(preds), 1)
+
+
+
+class TestCleanBarrierTracks(unittest.TestCase):
+    def _seq(self, n_frames, extra):
+        """A 10-frame barrier row of two blocks (tracks 1, 2), plus ``extra`` boxes in frame 0."""
+        seq = {}
+        for f in range(n_frames):
+            seq[f] = [
+                _pred("barrier", 10.0, 0.0, BARRIER, conf=0.6, tid=1),
+                _pred("barrier", 12.1, 0.0, BARRIER, conf=0.6, tid=2, yaw=0.02),
+                _pred("car", 5.0, 5.0, CAR, conf=0.4, tid=3),
+            ]
+        seq[0] = seq[0] + extra
+        return seq
+
+    def test_turned_box_on_a_row_is_dropped_but_aligned_neighbours_stay(self) -> None:
+        turned = _pred("barrier", 10.9, 0.3, BARRIER, conf=0.9, tid=4, yaw=0.6)  # 34 degrees off, 0.95 m away
+        out = clean_barrier_tracks(self._seq(10, [turned]), full_conf_frames=0)
+        self.assertEqual(sorted(p.track_id for p in out[0]), [1, 2, 3])
+        # Same box, aligned with the row: a real neighbour, kept.
+        aligned = _pred("barrier", 11.0, 0.7, BARRIER, conf=0.9, tid=4, yaw=0.05)
+        out = clean_barrier_tracks(self._seq(10, [aligned]), full_conf_frames=0)
+        self.assertEqual(sorted(p.track_id for p in out[0]), [1, 2, 3, 4])
+        # Far enough away: kept whatever its heading.
+        far = _pred("barrier", 10.0, 2.0, BARRIER, conf=0.9, tid=4, yaw=0.6)
+        self.assertEqual(len(clean_barrier_tracks(self._seq(10, [far]), full_conf_frames=0)[0]), 4)
+        # Rule off.
+        out = clean_barrier_tracks(self._seq(10, [turned]), dup_heading_deg=0.0, full_conf_frames=0)
+        self.assertEqual(len(out[0]), 4)
+
+    def test_heading_gap_ignores_front_and_back(self) -> None:
+        flipped = _pred("barrier", 10.5, 0.2, BARRIER, conf=0.9, tid=4, yaw=np.pi - 0.05)
+        out = clean_barrier_tracks(self._seq(10, [flipped]), full_conf_frames=0)
+        self.assertEqual(len(out[0]), 4)
+
+    def test_short_tracks_lose_confidence(self) -> None:
+        lone = _pred("barrier", 20.0, 3.0, BARRIER, conf=0.8, tid=7)
+        untracked = _pred("barrier", 20.0, -3.0, BARRIER, conf=0.8, tid=0)
+        out = clean_barrier_tracks(self._seq(10, [lone, untracked]), full_conf_frames=5)
+        conf = {p.track_id: p.confidence for p in out[0]}
+        self.assertAlmostEqual(conf[7], 0.8 * np.sqrt(1 / 5))
+        self.assertAlmostEqual(conf[0], 0.8 * np.sqrt(1 / 5))
+        self.assertAlmostEqual(conf[1], 0.6)  # 10 frames: untouched
+        self.assertAlmostEqual(conf[3], 0.4)  # not a barrier
+        out = clean_barrier_tracks(self._seq(10, [lone]), full_conf_frames=0)
+        self.assertAlmostEqual({p.track_id: p.confidence for p in out[0]}[7], 0.8)
+
+
+class TestAbsorbRiders(unittest.TestCase):
+    def test_rider_on_a_bike_goes_into_the_bike_box(self) -> None:
+        bike = _pred("bicycle", 10.0, 0.0, BIKE, tid=1)
+        rider = _pred("pedestrian", 10.2, 0.35, PED, tid=2)  # 0.05 m outside the bike's side, raised: on the saddle
+        rb = rider.cuboid_points
+        rider = CuboidPrediction3D(**{**rider.__dict__, "cuboid_points": [rb[0], rb[1], -0.4, *rb[3:]]})
+        walker = _pred("pedestrian", 10.0, 1.5, PED, tid=3)  # beside the bike, 1.2 m off its side
+        out = absorb_riders({0: [bike, rider, walker]})
+        self.assertEqual([(p.cls_type, p.track_id) for p in out[0]], [("bicycle", 1), ("pedestrian", 3)])
+        b = out[0][0].cuboid_points
+        bottom = -1.0 - BIKE[2] / 2
+        self.assertAlmostEqual(b[2] - b[8] / 2, bottom, places=6)  # bottom kept
+        self.assertAlmostEqual(b[2] + b[8] / 2, -0.4 + PED[2] / 2, places=6)  # top at the rider's head
+
+    def test_rider_track_is_dropped_where_the_bike_was_missed(self) -> None:
+        frames = {f: [_pred("bicycle", 10.0, 0.0, BIKE, tid=1), _pred("pedestrian", 10.0, 0.1, PED, tid=2)]
+                  for f in range(3)}
+        frames[3] = [_pred("pedestrian", 10.0, 0.1, PED, tid=2)]
+        frames[4] = [_pred("pedestrian", 30.0, 0.0, PED, tid=5)]
+        out = absorb_riders(frames)
+        self.assertEqual(out[3], [])
+        self.assertEqual([p.track_id for p in out[4]], [5])
+        self.assertTrue(all([p.cls_type for p in out[f]] == ["bicycle"] for f in range(3)))
+
+    def test_height_is_capped_and_off_switch(self) -> None:
+        bike = _pred("motorcycle", 0.0, 0.0, BIKE, tid=1)
+        tall = _pred("pedestrian", 0.0, 0.0, (0.7, 0.7, 4.0), tid=2)
+        out = absorb_riders({0: [bike, tall]})
+        self.assertAlmostEqual(out[0][0].cuboid_points[8], 2.2, places=6)
+        same = {0: [bike, tall]}
+        self.assertIs(absorb_riders(same, margin_m=-1.0), same)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 # Kế hoạch dựng lại giao diện CVAT
 
+> **Trạng thái:** cả ba giai đoạn đã xong ngày 2026-12-03. Kết quả rà soát ở [UI_REVIEW.md](UI_REVIEW.md).
+
 Tài liệu này là kế hoạch dựng lại giao diện CVAT (cvat-ui v2.74.1, build qua `cvat-ui-integration/`).
 Dashboard Auto Label trong drawer không thuộc phạm vi này. Việc chia làm ba giai đoạn, mỗi giai đoạn dùng một
 nhóm skill đã cài sẵn ở `.claude/skills/` (nguồn ghi trong [.claude/skills/SOURCES.md](../.claude/skills/SOURCES.md)).
@@ -361,11 +363,11 @@ rồi gộp kết quả thành một bảng, tối đa 15 phát hiện, xếp HI
 
 **Xong khi:**
 
-- Lưu báo cáo ở `docs/ui-review-<ngày>.md`.
+- Lưu báo cáo ở `docs/UI_REVIEW.md`.
 - Sửa hết lỗi HIGH và MEDIUM, chạy lại review với kết quả `Approve`.
 - Đi hết luồng annotation chỉ bằng bàn phím (trừ thao tác trên canvas 3D). Phím tắt CVAT vẫn chạy đúng.
 
-**Đã làm ngày 2026-12-03:** báo cáo ở [cvat-ui-review-2026-12-03.md](cvat-ui-review-2026-12-03.md). Lần rà đầu ra
+**Đã làm ngày 2026-12-03:** báo cáo ở [UI_REVIEW.md](UI_REVIEW.md). Lần rà đầu ra
 Block với 5 lỗi HIGH, rà lại sau khi sửa ra Approve, P2 vẫn Not reviewed.
 - **Phím tắt CVAT:** chỉ nhường Tab / Shift+Tab / Space / Enter khi control đang `:focus-visible`. Sau khi click
   chuột thì mọi phím tắt vẫn như cũ.

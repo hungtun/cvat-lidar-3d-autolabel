@@ -20,7 +20,7 @@ The box centre and size still come from the LiDAR cluster; only the yaw is decid
 Measured on nuScenes v1.0-mini (02/12/2026), 180-degree flip rate of pedestrians and
 two-wheelers on the held-out ``mini_val`` split: full pose fitter 17.3 %, this module
 21.7 % (2D tier alone 22.0 %). It is worse mostly under 20 m and on par beyond 30 m, so
-the pipeline keeps ``vru_heading_mode="full"`` as the default; see docs/DEMO.md.
+the pipeline keeps ``vru_heading_mode="full"`` as the default (docs/EVALUATION.md, history).
 """
 
 from __future__ import annotations

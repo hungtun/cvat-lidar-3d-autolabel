@@ -33,7 +33,7 @@ from app.modules.lidar_3d.nuscenes_dataset import (
     MINI_VAL_SCENES,
     NuScenesMini,
 )
-from app.modules.lidar_3d.nuscenes_detector2d import NuScenesDetector2D
+from app.modules.lidar_3d.nuscenes_detector2d import NuScenesDetector2D, resolve_nuscenes_2d_weights
 from app.modules.lidar_3d.nuscenes_eval import (
     CLASS_RANGE_M,
     evaluate_nuscenes,
@@ -53,7 +53,12 @@ from app.modules.lidar_3d.nuscenes_profile import (
     parse_nuscenes_pcd_header,
 )
 from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D
-from app.modules.lidar_3d.sequence_postprocess import postprocess_sequence
+from app.modules.lidar_3d.sequence_postprocess import absorb_riders, clean_barrier_tracks, postprocess_sequence
+from app.modules.lidar_3d.barrier_kind import drop_fence_barriers, get_classifier
+from app.modules.lidar_3d.heading_camera import cached_image_getter, get_voter, make_camera_vote, resolve_orient_weights
+from app.modules.lidar_3d.track_ground import fit_ground_sequence
+from app.modules.lidar_3d.track_occlusion import OcclusionConfig, apply_occlusion_rule, stitch_track_pieces
+from app.modules.lidar_3d.static_fill import ShapeHeadingConfig, fill_static_tracks, orient_standing_tracks, thin_points
 
 EVAL_DIR = PROJECT_ROOT / "datasets" / "nuscenes_cvat" / "eval"
 CACHE_DIR = PROJECT_ROOT / "datasets" / "nuscenes_cvat" / "cache" / "det2d"
@@ -171,7 +176,8 @@ def stage_cache(
     n_computed = 0
     for idx, tok in enumerate(tokens, start=1):
         img_paths = ds.image_paths(tok)
-        all_cached = all((cache_dir / f"{tok}_{cam}.pkl").is_file() for cam in img_paths)
+        # A cache written by another detector version (e.g. before the nuImages weights) does not count.
+        all_cached = all(detector.has_cache(cache_dir / f"{tok}_{cam}.pkl") for cam in img_paths)
         if all_cached:
             if idx % 50 == 0 or idx == len(tokens):
                 print(f"[cache] {idx}/{len(tokens)} (cached)", flush=True)
@@ -210,7 +216,8 @@ def _evaluate_pipeline_tokens(
 
     for fidx, tok in enumerate(tokens):
         img_paths = ds.image_paths(tok)
-        all_cached = all((cache_dir / f"{tok}_{cam}.pkl").is_file() for cam in img_paths)
+        # A cache written by another detector version (e.g. before the nuImages weights) does not count.
+        all_cached = all(det.has_cache(cache_dir / f"{tok}_{cam}.pkl") for cam in img_paths)
         smp = ds.load_sample(tok, load_images=(not all_cached))
         dets_by_cam = det.detect_sample(
             tok, smp.images, cache_dir=cache_dir, cameras=list(img_paths.keys())
@@ -234,8 +241,7 @@ def _evaluate_pipeline_tokens(
         seq_input = [(fidx, smp.points, smp.calib, dets) for fidx, _tok, smp, dets in items]
         seq_out = pipeline.process_sequence(seq_input, global_confidence_floor=0.0)
         if postprocess:
-            # Same clean-up the CVAT adapter runs before writing the prelabels.
-            seq_out = postprocess_sequence(seq_out)
+            seq_out = postprocess_scene(ds, cfg, items, seq_out)
         for fidx, tok, smp, _dets in items:
             p_dicts = _preds_to_eval_dicts(seq_out.get(fidx, []))
             preds_by_frame[tok] = p_dicts
@@ -246,6 +252,78 @@ def _evaluate_pipeline_tokens(
     metrics = evaluate_nuscenes(preds_by_frame, gts_by_frame)
     metrics["temporal_and_overlap"] = evaluate_temporal_and_overlap(ordered_preds, ordered_calibs)
     return metrics
+
+
+def postprocess_scene(
+    ds: NuScenesMini,
+    cfg: NuScenesPipelineConfig,
+    items: List[Tuple[int, str, Any, Dict[str, Any]]],
+    seq_out: Dict[int, List[CuboidPrediction3D]],
+) -> Dict[int, List[CuboidPrediction3D]]:
+    """The clean-up the CVAT adapter runs on a scene's tracked boxes before writing the prelabels, in its order.
+
+    ``items`` are the scene's ``(frame, sample token, sample, 2D detections)``.
+    """
+    # Same clean-up the CVAT adapter runs before writing the prelabels.
+    seq_out = postprocess_sequence(seq_out)
+    if cfg.barrier_fence_margin > 0.0:
+        clip_weights = resolve_nuscenes_2d_weights(PROJECT_ROOT).get("clip")
+        if clip_weights is not None:
+            tok_of_f = {fidx: tok for fidx, tok, _smp, _dets in items}
+            seq_out, _n_fences = drop_fence_barriers(
+                seq_out,
+                {fidx: smp.calib for fidx, _tok, smp, _dets in items},
+                cached_image_getter(lambda f, cam: ds.image_paths(tok_of_f[f]).get(cam)),
+                get_classifier(str(clip_weights)),
+                fence_margin=cfg.barrier_fence_margin,
+            )
+    if cfg.static_fill_classes:
+        seq_out, _n_filled = fill_static_tracks(
+            seq_out,
+            {fidx: smp.points for fidx, _tok, smp, _dets in items},
+            {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items},
+            cfg.static_fill_classes,
+        )
+    seq_out = absorb_riders(seq_out, margin_m=cfg.rider_absorb_margin_m)
+    seq_out = clean_barrier_tracks(
+        seq_out,
+        dup_dist_m=cfg.barrier_dup_dist_m,
+        dup_heading_deg=cfg.barrier_dup_heading_deg,
+        full_conf_frames=cfg.barrier_full_conf_frames,
+    )
+    camera_vote = None
+    orient_weights = resolve_orient_weights(PROJECT_ROOT) if cfg.camera_heading_classes else None
+    if orient_weights is not None:
+        tok_of = {fidx: tok for fidx, tok, _smp, _dets in items}
+        camera_vote = make_camera_vote(
+            get_voter(str(orient_weights)),
+            {fidx: smp.calib for fidx, _tok, smp, _dets in items},
+            cached_image_getter(lambda f, cam: ds.image_paths(tok_of[f]).get(cam)),
+        )
+    if cfg.shape_heading_classes or camera_vote is not None:
+        seq_out, _n_turned = orient_standing_tracks(
+            seq_out,
+            {fidx: smp.points for fidx, _tok, smp, _dets in items},
+            {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items},
+            cfg.shape_heading_classes,
+            ShapeHeadingConfig(min_diff_m=cfg.shape_heading_min_diff_m, camera_margin=cfg.camera_heading_margin),
+            camera_classes=cfg.camera_heading_classes,
+            camera_vote=camera_vote,
+        )
+    if cfg.occlusion_rule:
+        occ_cfg = OcclusionConfig(max_occluded_frames=cfg.max_occluded_frames)
+        poses_g = {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items}
+        seq_out, _n_joined = stitch_track_pieces(seq_out, poses_g, cfg=occ_cfg)
+        seq_out, _n_occ, _n_split = apply_occlusion_rule(
+            seq_out, poses_g, {fidx: thin_points(smp.points) for fidx, _tok, smp, _dets in items}, cfg=occ_cfg
+        )
+    if cfg.fit_ground:
+        seq_out, _n_grounded = fit_ground_sequence(
+            seq_out,
+            {fidx: smp.points for fidx, _tok, smp, _dets in items},
+            {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items},
+        )
+    return seq_out
 
 
 def _load_priors_into_cfg(cfg: NuScenesPipelineConfig, out_dir: Path) -> None:
@@ -266,7 +344,8 @@ def _preload_cached_samples(
     items = []
     for fidx, tok in enumerate(tokens):
         img_paths = ds.image_paths(tok)
-        all_cached = all((cache_dir / f"{tok}_{cam}.pkl").is_file() for cam in img_paths)
+        # A cache written by another detector version (e.g. before the nuImages weights) does not count.
+        all_cached = all(det.has_cache(cache_dir / f"{tok}_{cam}.pkl") for cam in img_paths)
         smp = ds.load_sample(tok, load_images=(not all_cached))
         dets_by_cam = det.detect_sample(
             tok, smp.images, cache_dir=cache_dir, cameras=list(img_paths.keys())

@@ -25,6 +25,11 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 CACHE_VERSION: str = "nusc_det2d_v1_imgsz1280"
+# Class order of the nuImages-trained detector (scripts/nuimages_to_yolo.py).
+NUIMAGES_CLASSES: Tuple[str, ...] = ("traffic_cone", "barrier", "construction_vehicle", "trailer")
+# Classes the trained detector takes over from YOLO-World by default (docs/TRACKING.md, section 13): it lifts barrier
+# and construction-vehicle AP; YOLO-World stays better for trailers and on par for traffic cones.
+NUIMAGES_REPLACE_CLASSES: Tuple[str, ...] = ("barrier", "construction_vehicle")
 
 SEG_CLASS_MAP: Dict[int, str] = {
     0: "pedestrian",
@@ -140,6 +145,8 @@ def resolve_nuscenes_2d_weights(
         "pose": _pick("yolov8s_pose", "yolov8s-pose.pt"),
         "world": _pick("yolov8s_worldv2", "yolov8s-worldv2.pt"),
         "clip": clip_path,
+        # Optional detector trained on nuImages (scripts/train_nuimages_det.py).
+        "nuimages": _pick("nuimages_det_yolov8s", "nuimages_det_yolov8s.pt"),
     }
 
 
@@ -159,6 +166,9 @@ class NuScenesDetector2D:
         device: Optional[str] = None,
         enable_pose: bool = True,
         enable_world: bool = True,
+        enable_nuimages: bool = True,
+        nuimages_conf: float = 0.15,
+        nuimages_classes: Sequence[str] = NUIMAGES_REPLACE_CLASSES,
     ) -> None:
         self.project_root = Path(project_root).expanduser().resolve()
         self.local_models = local_models
@@ -170,10 +180,23 @@ class NuScenesDetector2D:
         self.device = device
         self.enable_pose = bool(enable_pose)
         self.enable_world = bool(enable_world)
+        self.nuimages_conf = float(nuimages_conf)
+        # When weights/nuimages_det_yolov8s.pt exists it replaces YOLO-World for the classes in nuimages_classes;
+        # YOLO-World keeps the others.
+        self.nuimages_classes: Tuple[str, ...] = tuple(c for c in nuimages_classes if c in NUIMAGES_CLASSES)
+        self._nuimages_path: Optional[Path] = (
+            resolve_nuscenes_2d_weights(self.project_root, local_models).get("nuimages")
+            if enable_nuimages and self.nuimages_classes
+            else None
+        )
+        self.cache_version = CACHE_VERSION
+        if self._nuimages_path is not None:
+            self.cache_version += "_nuim_" + "".join(c[0] for c in self.nuimages_classes)
 
         self._seg_model: Any = None
         self._pose_model: Any = None
         self._world_model: Any = None
+        self._nuimages_model: Any = None
         self._models_loaded = False
         self._resolved_device: str = "cpu"
 
@@ -230,6 +253,9 @@ class NuScenesDetector2D:
                 w_model = YOLO(str(world_path))
                 w_model.set_classes(WORLD_PROMPTS)
             self._world_model = w_model
+
+        if self._nuimages_path is not None:
+            self._nuimages_model = YOLO(str(self._nuimages_path))
 
         self._models_loaded = True
 
@@ -435,7 +461,51 @@ class NuScenesDetector2D:
                         )
             world_dets = _nms_same_class(world_dets, iou_thresh=0.55)
 
+        if self._nuimages_model is not None:
+            world_dets = [d for d in world_dets if d.cls_type not in self.nuimages_classes]
+            world_dets.extend(self._detect_nuimages(image_bgr))
+
         return seg_dets + world_dets
+
+    def _detect_nuimages(self, image_bgr: np.ndarray) -> List[Det2D]:
+        res = self._nuimages_model.predict(
+            image_bgr,
+            conf=self.nuimages_conf,
+            iou=0.55,
+            imgsz=self.imgsz,
+            device=self._resolved_device,
+            verbose=False,
+        )
+        dets: List[Det2D] = []
+        boxes = getattr(res[0], "boxes", None) if res else None
+        if boxes is None or len(boxes) == 0:
+            return dets
+        names = getattr(res[0], "names", None) or {}
+        for b, c, k in zip(boxes.xyxy.cpu().numpy(), boxes.conf.cpu().numpy(), boxes.cls.cpu().numpy().astype(int)):
+            cls_type = names.get(int(k)) if isinstance(names, dict) else None
+            if cls_type not in NUIMAGES_CLASSES:
+                cls_type = NUIMAGES_CLASSES[int(k)] if 0 <= int(k) < len(NUIMAGES_CLASSES) else None
+            if cls_type not in self.nuimages_classes:
+                continue
+            dets.append(
+                Det2D(
+                    cls_type=cls_type,
+                    box2d=(float(b[0]), float(b[1]), float(b[2]), float(b[3])),
+                    confidence=float(c),
+                    mask_poly=None,
+                    keypoints=None,
+                    branch="nuimages",
+                )
+            )
+        return dets
+
+    def has_cache(self, cache_file: Path) -> bool:
+        """True when ``cache_file`` holds detections of this detector's cache version."""
+        try:
+            payload = pickle.loads(Path(cache_file).read_bytes())
+        except Exception:
+            return False
+        return isinstance(payload, dict) and payload.get("version") == self.cache_version
 
     def detect_sample(
         self,
@@ -460,7 +530,7 @@ class NuScenesDetector2D:
             if cache_file is not None and cache_file.is_file():
                 try:
                     payload = pickle.loads(cache_file.read_bytes())
-                    if isinstance(payload, dict) and payload.get("version") == CACHE_VERSION:
+                    if isinstance(payload, dict) and payload.get("version") == self.cache_version:
                         out[cam_name] = list(payload.get("dets", []))
                         continue
                 except Exception as exc:
@@ -474,7 +544,7 @@ class NuScenesDetector2D:
                 try:
                     cache_file.write_bytes(
                         pickle.dumps(
-                            {"version": CACHE_VERSION, "dets": dets},
+                            {"version": self.cache_version, "dets": dets},
                             protocol=pickle.HIGHEST_PROTOCOL,
                         )
                     )

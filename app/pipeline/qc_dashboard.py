@@ -2,8 +2,9 @@
 
 One read-only report that puts together what is otherwise spread over three places:
 
-* **Errors by type**: the Auto QC rules (size, floating / sunk, duplicate, heading flip) on the job's current
-  annotations, plus the track pairs CheckID suspects of being one object under two IDs.
+* **Errors by the guideline's reviewer criteria** (taxonomy, cuboid, heading, size, track): the Auto QC issues on
+  the job's current annotations, plus the track pairs CheckID suspects of being one object under two IDs; and how
+  many cases there are of each issue type to raise with the mentor (guideline section 5).
 * **How much auto label needed fixing**: CVAT turns an object's source from ``auto`` into ``semi-auto`` as soon
   as anyone edits it (cvat-core ``computeNewSource``), our tools included, so the share of ``semi-auto`` among
   the objects auto label made is the share that needed a fix.
@@ -21,6 +22,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from app.cvat.client import CVATClient
+from app.modules.lidar_3d import guideline as gl
 from app.modules.lidar_3d.tools.base import ToolBox, by_frame, by_object
 from app.modules.lidar_3d.tools.check_id import CheckIdStore, check_id
 from app.modules.lidar_3d.tools.pointcloud_cache import FrameDataError, PointCloudCache
@@ -29,12 +31,13 @@ from app.pipeline.review_log import ReviewLogStore, summarize
 
 logger = logging.getLogger(__name__)
 
-# Error types shown on the dashboard: (key, title, Auto QC rules counted under it).
-ISSUE_TYPES = (
-    ("size", "Size outside the class range", ("size_abnormal", "track_size")),
-    ("ground", "Floating or sunk", ("floating_or_sunk",)),
-    ("duplicate", "Duplicate boxes", ("duplicate",)),
-    ("flip", "Heading flipped in a track", ("track_flip",)),
+# Rows of the dashboard: the guideline's reviewer criteria (section 7), each counting the Auto QC issues under it.
+CRITERION_ROWS = (
+    ("taxonomy", gl.TAXONOMY),
+    ("cuboid", gl.CUBOID),
+    ("heading", gl.HEADING),
+    ("size", gl.SIZE),
+    ("track", gl.TRACK),
 )
 TOP_PAIRS = 5
 
@@ -104,8 +107,8 @@ def object_sources(annotations: Dict[str, Any]) -> Dict[str, int]:
     return counts
 
 
-def _frames_of(issues: List[Dict[str, Any]], rules: tuple) -> List[int]:
-    return sorted({int(i["frame"]) for i in issues if i.get("rule") in rules})
+def _frames_of(issues: List[Dict[str, Any]], criterion: str) -> List[int]:
+    return sorted({int(i["frame"]) for i in issues if i.get("criterion") == criterion})
 
 
 def job_dashboard(
@@ -143,12 +146,14 @@ def job_dashboard(
     qc = run_job_qc(
         client, job_id, check_ground=check_ground and bool(loaded), max_ground_frames=max_ground_frames,
         annotations=annotations, labels=labels, points_for_frame=points_for_frame if loaded else None,
+        workspaces_dir=workspaces_dir, task_id=job.get("task_id"),
     )
     issues = qc.get("issues", [])
     by_rule = qc.get("by_rule", {})
+    by_criterion = qc.get("by_criterion", {})
     rows = [
-        {"key": key, "title": title, "count": sum(by_rule.get(r, 0) for r in rules), "frames": _frames_of(issues, rules)}
-        for key, title, rules in ISSUE_TYPES
+        {"key": key, "title": title, "count": by_criterion.get(title, 0), "frames": _frames_of(issues, title)}
+        for key, title in CRITERION_ROWS
     ]
 
     pairs: List[Dict[str, Any]] = []
@@ -158,9 +163,11 @@ def job_dashboard(
                           reviewed=CheckIdStore(workspaces_dir).read(job_id), dt=frame_dt)
         pairs, chains = result["pairs"], result["chains"]
     rows.append({
-        "key": "id_switch", "title": "Possible ID switch (CheckID)", "count": len(pairs),
+        "key": "id_switch", "title": f"Possible ID switch (CheckID, {gl.UNCERTAIN_TRACK})", "count": len(pairs),
         "frames": sorted({int(p["to_frame"]) for p in pairs}),
     })
+    by_issue_type = dict(qc.get("by_issue_type", {}))
+    by_issue_type[gl.UNCERTAIN_TRACK] = by_issue_type.get(gl.UNCERTAIN_TRACK, 0) + len(pairs)
 
     sources = object_sources(annotations)
     auto = sources.get("auto", 0)
@@ -175,6 +182,8 @@ def job_dashboard(
             "box_count": qc.get("box_count", 0),
             "flags": qc.get("flags", {}),
             "by_rule": by_rule,
+            "by_criterion": by_criterion,
+            "by_issue_type": by_issue_type,
             "ground_checked": qc.get("ground_checked", False),
             "ground_frames_checked": qc.get("ground_frames_checked", 0),
         },

@@ -10,7 +10,7 @@ import numpy as np
 from app.core.exceptions import ConfigurationError
 from app.modules.lidar_3d.tools.base import ToolBox, ToolContext, ToolInput, by_frame
 from app.modules.lidar_3d.tools.boxes import points_in_box
-from app.modules.lidar_3d.tools.ground import AnchorPlane, GroundConfig, datum_corrections
+from app.modules.lidar_3d.tools.ground import AnchorPlane, DatumPlane, GroundConfig, datum_plane_corrections
 from app.modules.lidar_3d.tools.pointcloud_cache import FrameCloud
 
 
@@ -61,18 +61,18 @@ def neighbour_frames(req: ToolInput, frame: int, k: int) -> List[int]:
 
 def neighbour_loader(
     ctx: ToolContext, req: ToolInput, frame: int, cfg: GroundConfig,
-) -> Callable[[], List[Tuple[FrameCloud, float]]]:
-    """Loads the neighbouring frames of ``frame`` on first call, with their height corrections."""
-    cache: Dict[str, List[Tuple[FrameCloud, float]]] = {}
+) -> Callable[[], List[Tuple[FrameCloud, DatumPlane]]]:
+    """Loads the neighbouring frames of ``frame`` on first call, with their height/tilt corrections."""
+    cache: Dict[str, List[Tuple[FrameCloud, DatumPlane]]] = {}
 
-    def load() -> List[Tuple[FrameCloud, float]]:
+    def load() -> List[Tuple[FrameCloud, DatumPlane]]:
         if "v" not in cache:
             frames = neighbour_frames(req, frame, cfg.neighbour_frames)
             if not frames:
                 cache["v"] = []
             else:
                 clouds = ctx.clouds_for(frames + [frame])
-                corr = datum_corrections(clouds, frame, cfg)
+                corr = datum_plane_corrections(clouds, frame, cfg)
                 cache["v"] = [(clouds[f], corr[f]) for f in frames if f in corr]
         return cache["v"]
 

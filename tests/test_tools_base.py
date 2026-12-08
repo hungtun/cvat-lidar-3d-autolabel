@@ -246,6 +246,18 @@ class SizeLimitsTests(unittest.TestCase):
         self.assertEqual(table["labels"], {"vehicle.car": "car", "tree": None})
         self.assertEqual(table["classes"]["car"]["l"], [3.6, 5.8])
 
+    def test_guideline_labels_have_limits(self) -> None:
+        from app.modules.lidar_3d.guideline import CLASSES
+        from app.modules.lidar_3d.tools.snap import family
+
+        for name in CLASSES:
+            self.assertIsNotNone(limits.class_limits(limits.class_for_label(name)), name)
+        self.assertEqual(family(limits.class_for_label("Two_wheels")), "two_wheeler")
+        self.assertEqual(family(limits.class_for_label("Car")), "vehicle")
+        two, bike, moto = (limits.class_limits(c) for c in ("two_wheels", "bicycle", "motorcycle"))
+        for d in range(3):
+            self.assertEqual(two[d], (min(bike[d][0], moto[d][0]), max(bike[d][1], moto[d][1])))
+
     def test_override_file_changes_qc_and_tools_together(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "size_limits.json"

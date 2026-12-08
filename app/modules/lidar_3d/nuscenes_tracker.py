@@ -599,9 +599,17 @@ class NuScenesGlobalTracker:
                 g_along, g_across = params.static_along * grow, params.static_across * grow
             pred_box = last_obs.box7_g.copy()
             pred_box[:2] = pred_xy
+            track_len = (
+                _weighted_median([float(o.box7_g[3]) for o in tr.obs], [o.weight for o in tr.obs])
+                if tr.mode != "moving"
+                else 0.0
+            )
             for c_j, dj in enumerate(det_indices):
                 d_box = det_boxes_g[dj]
-                r = self._gate_r(d_box[:2], pred_xy, axis, g_along, g_across)
+                # A box over only part of a parked object (e.g. the front of a long truck once it is behind the
+                # sensor) is shorter and its centre sits off the object's centre by up to half the difference.
+                slack = max(0.0, 0.5 * (track_len - float(d_box[3])))
+                r = self._gate_r(d_box[:2], pred_xy, axis, g_along + slack, g_across)
                 if r <= 1.0:
                     iou_g, _ = bev_oriented_overlap(d_box, pred_box)
                     cost_mat[r_i, c_j] = r - 0.5 * iou_g
@@ -1075,14 +1083,15 @@ class NuScenesGlobalTracker:
                         ),
                         confidence=round(float(cand.fused_conf), 4),
                         track_id=tid,
-                        # Gap-filled boxes are marked via lqs_flag=REVIEW (flag_color YELLOW);
-                        # `occluded` stays the annotator's visibility call per guideline.
-                        occluded=False,
+                        # Guideline 4.2: a box interpolated across a short gap is occluded (and lqs_flag REVIEW).
+                        # track_occlusion.apply_occlusion_rule turns it off where the LiDAR still sees the object.
+                        occluded=bool(items[orig_i][2]),
                         attributes={
                             "lqs_flag": flag_cvat,
                             "lqs_score": f"{float(cand.fused_conf):.2f}",
                             "branch": cand.branch_attr,
                             "camera": cand.camera,
+                            **({"interp": "1"} if items[orig_i][2] else {}),
                         },
                         num_pts=int(cand.num_pts),
                         fit_quality=(

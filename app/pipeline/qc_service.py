@@ -11,7 +11,10 @@ import numpy as np
 
 from app.cvat.client import CVATClient
 from app.modules.lidar_3d.pose_frustum_runner import _parse_pcd_bytes
-from app.modules.lidar_3d.qc_rules import QCConfig, boxes_from_cvat_annotations, run_qc
+from pathlib import Path
+
+from app.modules.lidar_3d.qc_rules import QCConfig, boxes_from_cvat_annotations, check_track_gaps, run_qc
+from app.pipeline.qc_hints import load_task_hints
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,8 @@ def run_job_qc(
     annotations: Optional[Dict[str, Any]] = None,
     labels: Optional[List[Dict[str, Any]]] = None,
     points_for_frame: Optional[Callable[[int], Optional[np.ndarray]]] = None,
+    workspaces_dir: Optional[Path] = None,
+    task_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Fetch the job's annotations, run every QC rule and return the report.
 
@@ -56,6 +61,9 @@ def run_job_qc(
 
     ``annotations``, ``labels`` and ``points_for_frame`` let a caller that already has them (the QC dashboard,
     which reads frames through the tools' point cloud cache) skip downloading them again.
+
+    With ``workspaces_dir`` the hints of the task's current auto label upload are checked too (``qc_hints.py``);
+    ``task_id`` saves looking the job up.
     """
     if annotations is None:
         annotations = client.get_job_annotations(job_id)
@@ -88,7 +96,15 @@ def run_job_qc(
                     cache[frame] = None
             return cache[frame]
 
-    report = run_qc(boxes, points_for_frame, cfg).to_dict()
+    hints: List[Dict[str, Any]] = []
+    if workspaces_dir is not None:
+        try:
+            tid = task_id if task_id is not None else int(client.get_job(job_id)["task_id"])
+            hints = load_task_hints(Path(workspaces_dir), tid)
+        except Exception as exc:  # noqa: BLE001 - QC runs without the hints
+            logger.warning("QC: auto label hints of job %s not loaded: %s", job_id, exc)
+    gaps = check_track_gaps(annotations, label_names, cfg)
+    report = run_qc(boxes, points_for_frame, cfg, hints=hints, extra_issues=gaps).to_dict()
     report["job_id"] = job_id
     report["ground_frames_checked"] = len(ground_frames)
     report["ground_frames_total"] = len({b.frame for b in boxes})

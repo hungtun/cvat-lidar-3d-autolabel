@@ -13,3 +13,5 @@ __pycache__/
 .DS_Store
 datasets/nuscenes/
 datasets/nuscenes_cvat/
+runs/
+datasets/nuimages*/

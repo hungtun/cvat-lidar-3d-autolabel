@@ -47,7 +47,7 @@ HEADING_MIN_POINTS = {"vehicle": 15, "two_wheeler": 30, "other": 25}
 QUALITY_POINT_CAP = {"vehicle": 300, "two_wheeler": 80, "pedestrian": 60, "other": 40}
 N_DIRECTIONS = 16
 VEHICLES = frozenset({"car", "truck", "bus", "trailer", "construction_vehicle"})
-TWO_WHEELERS = frozenset({"bicycle", "motorcycle"})
+TWO_WHEELERS = frozenset({"bicycle", "motorcycle", "two_wheels"})  # two_wheels: the guideline's class
 
 
 def family(cls: Optional[str]) -> str:

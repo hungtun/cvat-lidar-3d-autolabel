@@ -29,26 +29,29 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
+from app.modules.lidar_3d.ground_field import GroundField, GroundFieldConfig, build_ground_field
 from app.modules.lidar_3d.qc_rules import fit_ground_plane
 from app.modules.lidar_3d.tools.boxes import bottom_centre, box_rotation, points_in_box
 from app.modules.lidar_3d.tools.pointcloud_cache import FrameCloud
 
 Plane = Tuple[float, float, float]  # z = a*x + b*y + c
 
-SOURCES = ("L1", "L2", "L3", "L4", "L5")
+SOURCES = ("L1", "L2", "L3", "L1b", "L2b", "L4", "L5")
 SOURCE_TEXT = {
     "L1": "road around the box",
     "L2": "road around the box over neighbouring frames",
     "L3": "ground anchor",
-    "L4": "road plane under the ego vehicle",
-    "L5": "lowest points around the box",
+    "L1b": "partial road around the box (locked slope)",
+    "L2b": "partial road over neighbouring frames (locked slope)",
+    "L4": "local ground elevation field",
+    "L5": "road plane under the ego vehicle",
 }
 # How much a source is trusted when frames of a track are smoothed together.
-SOURCE_WEIGHT = {"L1": 1.0, "L2": 0.8, "L3": 1.0, "L4": 0.3, "L5": 0.15}
+SOURCE_WEIGHT = {"L1": 1.0, "L2": 0.85, "L3": 1.0, "L1b": 0.65, "L2b": 0.55, "L4": 0.45, "L5": 0.20}
 
 
 @dataclass
@@ -86,6 +89,18 @@ class GroundConfig:
     grid_min_cells: int = 4
     min_tilt_deg: float = 0.5       # flatter than this: pitch and roll are set to 0
     ransac_iterations: int = 100
+    # GroundField + partial-ring (L1b/L2b) + 3-DOF datum alignment parameters
+    field_cell_m: float = 1.0
+    field_plane_radius_m: float = 6.0
+    field_plane_expand_m: float = 12.0
+    field_plane_min_cells: int = 6
+    field_min_conf: float = 0.03
+    partial_min_points: int = 8
+    partial_max_rms_m: float = 0.06
+    partial_max_field_gap_m: float = 0.45
+    datum_min_plane_cells: int = 20
+    datum_max_tilt_deg: float = 2.0
+    datum_max_chain_tilt_deg: float = 3.0
 
 
 # --------------------------------------------------------------------------------------
@@ -262,49 +277,108 @@ def place_on_plane(box9: Sequence[float], plane: Plane, tilt: bool = True, min_t
 
 
 # --------------------------------------------------------------------------------------
-# Per-frame values: the road plane under the ego vehicle, road cells for height corrections
+# Per-frame values: GroundField, road plane under the ego vehicle, datum alignment
 # --------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class DatumPlane:
+    """Relative 3-DOF height/tilt adjustment ``dz(x, y)`` in global coordinates."""
+
+    da: float
+    db: float
+    dc: float
+    ox: float = 0.0
+    oy: float = 0.0
+
+    def at(self, x: Any, y: Any) -> Any:
+        return self.da * (x - self.ox) + self.db * (y - self.oy) + self.dc
+
+    def tilt_deg(self) -> float:
+        return math.degrees(math.atan(math.hypot(self.da, self.db)))
+
+    def __neg__(self) -> "DatumPlane":
+        return DatumPlane(-self.da, -self.db, -self.dc, self.ox, self.oy)
+
+    def __sub__(self, other: "DatumPlane") -> "DatumPlane":
+        # Assumes both planes share the same origin (ox, oy); re-evaluate at (ox, oy) if different
+        dc_other = float(other.at(self.ox, self.oy)) if (other.ox != self.ox or other.oy != self.oy) else other.dc
+        return DatumPlane(self.da - other.da, self.db - other.db, self.dc - dc_other, self.ox, self.oy)
+
+
+DatumShift = Union[float, DatumPlane]
+
+
+def ground_field(cloud: FrameCloud, cfg: GroundConfig) -> GroundField:
+    """Shared Patchwork/GroundGrid ground field for ``cloud``, cached on ``cloud.memo``."""
+    key = f"ground_field:{cfg.field_cell_m}"
+    if key not in cloud.memo:
+        gf_cfg = GroundFieldConfig(
+            cell_size_m=float(cfg.field_cell_m),
+            local_plane_radius_m=float(cfg.field_plane_radius_m),
+            local_plane_expand_m=float(cfg.field_plane_expand_m),
+            local_plane_min_cells=int(cfg.field_plane_min_cells),
+        )
+        cloud.memo[key] = build_ground_field(cloud.points, gf_cfg)
+    return cloud.memo[key]
+
+
 def ego_plane(cloud: FrameCloud, cfg: GroundConfig) -> Optional[Plane]:
-    """Road plane around the sensor (L4), fitted once per frame."""
-    key = f"ego_plane:{cfg.ego_radius_m}"
+    """Road plane around the sensor (L5 fallback), fitted once per frame."""
+    key = f"ego_plane:{cfg.ego_radius_m}:{cfg.field_cell_m}"
     if key not in cloud.memo:
         pts = cloud.points.astype(np.float64)
         r = np.hypot(pts[:, 0], pts[:, 1])
-        near = pts[(r > 2.5) & (r < cfg.ego_radius_m)]
-        rough = fit_ground_plane(near, inlier_m=0.12)
+        near_mask = (r > 2.5) & (r < cfg.ego_radius_m)
+        gf = ground_field(cloud, cfg)
+        g_near = pts[near_mask & gf.ground_mask]
         plane: Optional[Plane] = None
-        if rough is not None:
-            inl = near[np.abs(near[:, 2] - plane_z(rough, near[:, 0], near[:, 1])) < 0.08]
-            plane = lsq_plane(inl) if len(inl) >= 50 else rough
+        if len(g_near) >= 50:
+            rough = lsq_plane(g_near)
+            if rough is not None and plane_slope_deg(rough) <= cfg.max_slope_deg:
+                inl = g_near[np.abs(g_near[:, 2] - plane_z(rough, g_near[:, 0], g_near[:, 1])) < 0.08]
+                cand = lsq_plane(inl) if len(inl) >= 50 else rough
+                if cand is not None and plane_slope_deg(cand) <= cfg.max_slope_deg:
+                    plane = cand
+        if plane is None:
+            near = pts[near_mask]
+            rough = fit_ground_plane(near, inlier_m=0.12)
+            if rough is not None:
+                inl = near[np.abs(near[:, 2] - plane_z(rough, near[:, 0], near[:, 1])) < 0.08]
+                plane = lsq_plane(inl) if len(inl) >= 50 else rough
         cloud.memo[key] = plane
     return cloud.memo[key]
 
 
 def road_cells(cloud: FrameCloud, cfg: GroundConfig, cell: float = 1.0, radius: float = 35.0) -> Dict[Tuple[int, int], float]:
     """Median global height of the road in 1 m cells around the sensor."""
-    key = f"road_cells:{cell}:{radius}"
+    key = f"road_cells:{cell}:{radius}:{cfg.field_cell_m}"
     if key not in cloud.memo:
         cells: Dict[Tuple[int, int], float] = {}
-        plane = ego_plane(cloud, cfg)
-        if plane is not None:
-            pts = cloud.points.astype(np.float64)
-            r = np.hypot(pts[:, 0], pts[:, 1])
-            pts = pts[(r > 2.5) & (r < radius)]
-            road = pts[np.abs(pts[:, 2] - plane_z(plane, pts[:, 0], pts[:, 1])) < 0.15]
-            if len(road):
-                g = cloud.to_global(road)
-                keys = np.floor(g[:, :2] / cell).astype(np.int64)
-                order = np.lexsort((keys[:, 1], keys[:, 0]))
-                keys, z = keys[order], g[order, 2]
-                first = np.ones(len(z), dtype=bool)
-                first[1:] = np.any(keys[1:] != keys[:-1], axis=1)
-                starts = np.flatnonzero(first)
-                ends = np.append(starts[1:], len(z))
-                for s0, e0 in zip(starts, ends):
-                    if e0 - s0 >= 4:
-                        cells[(int(keys[s0, 0]), int(keys[s0, 1]))] = float(np.median(z[s0:e0]))
+        pts = cloud.points.astype(np.float64)
+        r = np.hypot(pts[:, 0], pts[:, 1])
+        in_r = (r > 2.5) & (r < radius)
+        gf = ground_field(cloud, cfg)
+        road = pts[in_r & gf.ground_mask]
+        if len(road) < 15:
+            plane = ego_plane(cloud, cfg)
+            if plane is not None:
+                sub = pts[in_r]
+                road = sub[np.abs(sub[:, 2] - plane_z(plane, sub[:, 0], sub[:, 1])) < 0.15]
+            else:
+                road = np.zeros((0, 3), dtype=np.float64)
+        if len(road):
+            g = cloud.to_global(road)
+            keys = np.floor(g[:, :2] / cell).astype(np.int64)
+            order = np.lexsort((keys[:, 1], keys[:, 0]))
+            keys, z = keys[order], g[order, 2]
+            first = np.ones(len(z), dtype=bool)
+            first[1:] = np.any(keys[1:] != keys[:-1], axis=1)
+            starts = np.flatnonzero(first)
+            ends = np.append(starts[1:], len(z))
+            for s0, e0 in zip(starts, ends):
+                if e0 - s0 >= 4:
+                    cells[(int(keys[s0, 0]), int(keys[s0, 1]))] = float(np.median(z[s0:e0]))
         cloud.memo[key] = cells
     return cloud.memo[key]
 
@@ -316,6 +390,69 @@ def vertical_offset(a: FrameCloud, b: FrameCloud, cfg: GroundConfig, min_cells: 
     if len(common) < min_cells:
         return None
     return float(np.median([cb[k] - ca[k] for k in common]))
+
+
+def _huber_irls_plane(dx: np.ndarray, dy: np.ndarray, dz: np.ndarray, delta: float = 0.04, iters: int = 3) -> Optional[Plane]:
+    A = np.column_stack([dx, dy, np.ones(len(dx), dtype=np.float64)])
+    w = np.ones(len(dx), dtype=np.float64)
+    sol: Optional[np.ndarray] = None
+    for _ in range(iters):
+        sw = np.sqrt(w)
+        try:
+            sol, *_ = np.linalg.lstsq(A * sw[:, None], dz * sw, rcond=None)
+        except np.linalg.LinAlgError:
+            return None
+        resid = np.abs(dz - (A @ sol))
+        w = np.where(resid <= delta, 1.0, delta / np.maximum(1e-9, resid))
+    if sol is None:
+        return None
+    return float(sol[0]), float(sol[1]), float(sol[2])
+
+
+def vertical_plane_offset(
+    a: FrameCloud,
+    b: FrameCloud,
+    cfg: GroundConfig,
+    *,
+    origin_xy: Optional[Tuple[float, float]] = None,
+    min_cells: Optional[int] = None,
+    max_tilt_deg: Optional[float] = None,
+    cell: float = 1.0,
+) -> Optional[DatumPlane]:
+    """3-DOF relative global offset ``z_b(x, y) - z_a(x, y)`` over overlapping road cells."""
+    ca, cb = road_cells(a, cfg, cell=cell), road_cells(b, cfg, cell=cell)
+    common = [k for k in ca if k in cb]
+    if len(common) < 15:
+        return None
+    ox, oy = (float(a.pose[0, 3]), float(a.pose[1, 3])) if origin_xy is None else (float(origin_xy[0]), float(origin_xy[1]))
+    diffs = np.array([cb[k] - ca[k] for k in common], dtype=np.float64)
+    med_dz = float(np.median(diffs))
+    need_cells = cfg.datum_min_plane_cells if min_cells is None else int(min_cells)
+    tilt_lim = cfg.datum_max_tilt_deg if max_tilt_deg is None else float(max_tilt_deg)
+    if len(common) < need_cells:
+        return DatumPlane(0.0, 0.0, med_dz, ox, oy)
+
+    xy = (np.asarray(common, dtype=np.float64) + 0.5) * cell
+    mx, my = float(np.mean(xy[:, 0])), float(np.mean(xy[:, 1]))
+    dx, dy = xy[:, 0] - mx, xy[:, 1] - my
+    cov = np.array([[float(np.mean(dx * dx)), float(np.mean(dx * dy))],
+                    [float(np.mean(dx * dy)), float(np.mean(dy * dy))]], dtype=np.float64)
+    if float(np.linalg.eigvalsh(cov)[0]) < 16.0:
+        return DatumPlane(0.0, 0.0, med_dz, ox, oy)
+
+    sol = _huber_irls_plane(dx, dy, diffs)
+    if sol is None:
+        return DatumPlane(0.0, 0.0, med_dz, ox, oy)
+    da, db, dc_mean = sol
+    tilt = math.degrees(math.atan(math.hypot(da, db)))
+    if not (0.05 <= tilt <= tilt_lim):
+        return DatumPlane(0.0, 0.0, med_dz, ox, oy)
+    rms_const = float(np.sqrt(np.mean((diffs - med_dz) ** 2)))
+    rms_plane = float(np.sqrt(np.mean((diffs - (da * dx + db * dy + dc_mean)) ** 2)))
+    if rms_plane >= 0.92 * max(1e-6, rms_const):
+        return DatumPlane(0.0, 0.0, med_dz, ox, oy)
+    dc_origin = dc_mean + da * (ox - mx) + db * (oy - my)
+    return DatumPlane(da, db, dc_origin, ox, oy)
 
 
 def datum_corrections(clouds: Dict[int, FrameCloud], ref: int, cfg: Optional[GroundConfig] = None) -> Dict[int, float]:
@@ -343,10 +480,56 @@ def datum_corrections(clouds: Dict[int, FrameCloud], ref: int, cfg: Optional[Gro
     return out
 
 
-def move_points(src: FrameCloud, dst: FrameCloud, pts: np.ndarray, dz: float = 0.0) -> np.ndarray:
-    """Points of frame ``src`` in the LiDAR frame of ``dst``, raised by ``dz`` in global height first."""
+def datum_plane_corrections(
+    clouds: Dict[int, FrameCloud],
+    ref: int,
+    cfg: Optional[GroundConfig] = None,
+) -> Dict[int, DatumPlane]:
+    """3-DOF global datum correction planes aligning each reachable frame to ``ref``."""
+    cfg = cfg or GroundConfig()
+    if ref not in clouds:
+        return {}
+    frames = sorted(clouds)
+    ox, oy = float(clouds[ref].pose[0, 3]), float(clouds[ref].pose[1, 3])
+    origin = (ox, oy)
+    out: Dict[int, DatumPlane] = {ref: DatumPlane(0.0, 0.0, 0.0, ox, oy)}
+
+    # Prefer direct comparison with ref (avoids chaining tilt error on short neighbour windows)
+    for f in frames:
+        if f == ref:
+            continue
+        off = vertical_plane_offset(clouds[ref], clouds[f], cfg, origin_xy=origin)
+        if off is not None:
+            out[f] = -off
+
+    # Chain outwards for any frame that did not directly overlap ref
+    i0 = frames.index(ref)
+    for step in (1, -1):
+        prev = ref
+        i = i0 + step
+        while 0 <= i < len(frames):
+            f = frames[i]
+            if f not in out and prev in out:
+                off = vertical_plane_offset(clouds[prev], clouds[f], cfg, origin_xy=origin)
+                if off is None:
+                    break
+                cand = out[prev] - off
+                if cand.tilt_deg() > cfg.datum_max_chain_tilt_deg:
+                    cand = DatumPlane(0.0, 0.0, float(out[prev].dc - off.at(ox, oy)), ox, oy)
+                out[f] = cand
+            if f in out:
+                prev = f
+            i += step
+    return out
+
+
+def move_points(src: FrameCloud, dst: FrameCloud, pts: np.ndarray, dz: DatumShift = 0.0) -> np.ndarray:
+    """Points of frame ``src`` in the LiDAR frame of ``dst``, adjusted by ``dz`` in global height first."""
     g = src.to_global(pts)
-    g[:, 2] += dz
+    if isinstance(dz, DatumPlane):
+        g[:, 2] += dz.at(g[:, 0], g[:, 1])
+    else:
+        g[:, 2] += float(dz)
     return dst.to_lidar(g)
 
 
@@ -554,6 +737,7 @@ def ring_candidate(
     cfg: GroundConfig,
     source: str,
     ref_normal: Optional[np.ndarray] = None,
+    gf: Optional[GroundField] = None,
 ) -> Tuple[Optional[GroundCandidate], str]:
     """L1 / L2: road plane in a ring around the footprint.
 
@@ -572,6 +756,10 @@ def ring_candidate(
     outer = (np.abs(u) <= hl + cfg.ring_m) & (np.abs(v) <= hw + cfg.ring_m)
     inner = (np.abs(u) <= hl) & (np.abs(v) <= hw)
     ring = near[outer & ~inner & (np.abs(near[:, 2] - bottom) <= cfg.z_window_m)].astype(np.float64)
+    if gf is not None and len(ring) > 0:
+        gz = gf.ground_z_batch(ring[:, :2])
+        # Drop deep sub-ground reflection noise when the field is confident; keep curbs/pavements above
+        ring = ring[ring[:, 2] >= gz - 0.60]
     if len(ring) < cfg.min_points:
         return None, f"{len(ring)} points around the box"
     low = lowest_layer(ring, cfg.layer_cell_m, cfg.layer_band_m)
@@ -597,6 +785,128 @@ def ring_candidate(
     if kerb is not None:
         cand.plane, cand.detail = kerb
     return cand, ""
+
+
+def partial_ring_candidate(
+    points: np.ndarray,
+    box9: Sequence[float],
+    cfg: GroundConfig,
+    source: str,
+    slope_plane: Plane,
+    gf: Optional[GroundField] = None,
+) -> Tuple[Optional[GroundCandidate], str]:
+    """L1b / L2b: road seen on only 1-2 sides of the box, borrowing slope ``(a, b)`` from ``slope_plane``."""
+    b = np.asarray(box9, dtype=np.float64)
+    hl = 0.5 * b[3] + cfg.ring_gap_m
+    hw = 0.5 * b[4] + cfg.ring_gap_m
+    near = crop_xy(points, b, math.hypot(hl, hw) + cfg.ring_m * 1.5)
+    if len(near) == 0:
+        return None, "no points around the box"
+    bottom = float(bottom_centre(b)[2])
+    u, v = local_uv(near, b)
+    outer = (np.abs(u) <= hl + cfg.ring_m) & (np.abs(v) <= hw + cfg.ring_m)
+    inner = (np.abs(u) <= hl) & (np.abs(v) <= hw)
+    ring = near[outer & ~inner & (np.abs(near[:, 2] - bottom) <= cfg.z_window_m)].astype(np.float64)
+    if gf is not None and len(ring) > 0:
+        gz = gf.ground_z_batch(ring[:, :2])
+        ring = ring[ring[:, 2] >= gz - 0.50]
+    if len(ring) < cfg.partial_min_points:
+        return None, f"{len(ring)} points around the box"
+
+    low = lowest_layer(ring, cfg.layer_cell_m, cfg.layer_band_m)
+    if len(low) < cfg.partial_min_points:
+        return None, f"{len(low)} low points around the box"
+
+    a, b_slope, _ = slope_plane
+    rz = low[:, 2] - (a * low[:, 0] + b_slope * low[:, 1])
+    levels: List[Tuple[Plane, np.ndarray]] = []
+    remaining = np.ones(len(low), dtype=bool)
+    for _ in range(cfg.max_layers):
+        idx = np.flatnonzero(remaining)
+        if len(idx) < cfg.partial_min_points:
+            break
+        vals = rz[idx]
+        s_vals = np.sort(vals)
+        right = np.searchsorted(s_vals, s_vals + 2.0 * cfg.inlier_m, side="right")
+        counts = right - np.arange(len(s_vals))
+        best_i = int(np.argmax(counts))
+        if int(counts[best_i]) < cfg.partial_min_points:
+            break
+        c0 = float(np.median(s_vals[best_i:right[best_i]]))
+        sub = np.abs(vals - c0) <= cfg.inlier_m
+        if int(np.count_nonzero(sub)) < cfg.partial_min_points:
+            break
+        c_med = float(np.median(vals[sub]))
+        mask = np.zeros(len(low), dtype=bool)
+        mask[idx[sub]] = True
+        levels.append(((float(a), float(b_slope), c_med), mask))
+        remaining &= ~mask
+
+    if not levels:
+        return None, "no flat partial road around the box"
+
+    column = column_points(near, b, cfg.z_window_m)
+    chosen, why = pick_level(levels, column, cfg)
+    if chosen is None:
+        return None, why
+
+    plane, mask = chosen
+    inliers = low[mask]
+    resid = inliers[:, 2] - plane_z(plane, inliers[:, 0], inliers[:, 1])
+    rms = float(np.sqrt(np.mean(resid ** 2))) if len(resid) else 0.0
+    sides = _count_sides(inliers, b, hl, hw)
+    if sides < 1:
+        return None, "partial road has too few points on any side"
+    if rms > cfg.partial_max_rms_m:
+        return None, f"partial road too uneven (RMS {rms * 100:.0f} cm)"
+    if len(column) < 3 and gf is not None and gf.confidence(float(b[0]), float(b[1])) >= 0.08:
+        gap = abs(plane_z(plane, float(b[0]), float(b[1])) - gf.ground_z(float(b[0]), float(b[1])))
+        if gap > cfg.partial_max_field_gap_m:
+            return None, f"partial road {gap:.2f} m off ground field"
+
+    detail = f"locked slope ({sides} side{'s' if sides != 1 else ''})"
+    cand = GroundCandidate(source, plane, n_points=len(inliers), rms=rms, sides=sides, detail=detail)
+    if sides == 2:
+        kerb = kerb_plane(low, near, b, plane, cfg)
+        if kerb is not None:
+            cand.plane, cand.detail = kerb
+    return cand, ""
+
+
+def field_candidate(
+    box9: Sequence[float],
+    gf: GroundField,
+    ego: Optional[Plane],
+    cfg: GroundConfig,
+) -> Tuple[Optional[GroundCandidate], str]:
+    """L4: local plane fitted from the frame's GroundField around the box."""
+    b = np.asarray(box9, dtype=np.float64)
+    res = gf.local_plane(
+        float(b[0]),
+        float(b[1]),
+        radius_m=cfg.field_plane_radius_m,
+        expand_m=cfg.field_plane_expand_m,
+        min_cells=cfg.field_plane_min_cells,
+        ref_plane=ego,
+        exclude_box=b,
+    )
+    if res is None:
+        return None, "no ground field cells nearby"
+    plane, rms, n_cells, conf = res
+    if conf < cfg.field_min_conf:
+        return None, f"ground field confidence {conf:.2f} too low"
+    if plane_slope_deg(plane) > cfg.max_slope_deg:
+        return None, f"road slope {plane_slope_deg(plane):.0f}°"
+    return (
+        GroundCandidate(
+            "L4",
+            plane,
+            n_points=n_cells,
+            rms=rms,
+            detail=f"ground field ({n_cells} cells, conf {conf:.2f})",
+        ),
+        "",
+    )
 
 
 def grid_candidate(
@@ -652,7 +962,7 @@ def grid_candidate(
 # Fit ground
 # --------------------------------------------------------------------------------------
 
-Neighbours = Callable[[], Sequence[Tuple[FrameCloud, float]]]
+Neighbours = Callable[[], Sequence[Tuple[FrameCloud, DatumShift]]]
 
 
 @dataclass
@@ -680,13 +990,14 @@ class GroundResult:
 
 
 def _neighbour_ring_points(
-    cloud: FrameCloud, box9: Sequence[float], neighbours: Sequence[Tuple[FrameCloud, float]], radius: float,
+    cloud: FrameCloud, box9: Sequence[float], neighbours: Sequence[Tuple[FrameCloud, DatumShift]], radius: float,
 ) -> np.ndarray:
     """Points of the neighbouring frames near the box, in this frame's coordinates, heights corrected."""
     centre_g = cloud.to_global(np.asarray([box9[:3]], dtype=np.float64))
     parts = []
     for other, dz in neighbours:
-        c_other = other.to_lidar(centre_g - [0.0, 0.0, dz])[0]
+        dz_c = float(dz.at(centre_g[0, 0], centre_g[0, 1])) if isinstance(dz, DatumPlane) else float(dz)
+        c_other = other.to_lidar(centre_g - [0.0, 0.0, dz_c])[0]
         pts = crop_xy(other.points, c_other, radius)
         if len(pts):
             parts.append(move_points(other, cloud, pts, dz))
@@ -704,7 +1015,7 @@ def fit_ground(
     tilt: bool = True,
     exclude: Sequence[Sequence[float]] = (),
 ) -> GroundResult:
-    """Fit the ground under one box. ``neighbours`` is called only when L2 is reached (it loads frames).
+    """Fit the ground under one box. ``neighbours`` is called only when L2/L2b is reached (it loads frames).
 
     ``exclude`` are the boxes of the other objects on the frame: their points are neither road nor this
     object. With ``force`` only that source is tried, and a failed check is reported instead of falling back.
@@ -715,50 +1026,96 @@ def fit_ground(
     pts = crop_xy(cloud.points, b, reach).astype(np.float64)
     nearby = [o for o in exclude if math.hypot(float(o[0]) - b[0], float(o[1]) - b[1]) <= reach + 8.0]
     pts = without_boxes(pts, nearby, cfg.exclude_margin_m)
+    gf = ground_field(cloud, cfg)
     ego = ego_plane(cloud, cfg)
     ref = plane_normal(ego) if ego is not None else None
     tried: List[Tuple[str, str]] = []
     order = (force,) if force else SOURCES
     old_bottom = float(bottom_centre(b)[2])
+
+    merged_cache: Dict[str, Any] = {}
+
+    def _get_merged() -> Tuple[Optional[np.ndarray], int, str]:
+        if "val" not in merged_cache:
+            extra = neighbours() if neighbours is not None else []
+            if not extra:
+                merged_cache["val"] = (None, 0, "no neighbouring frame")
+            else:
+                radius = math.hypot(0.5 * b[3], 0.5 * b[4]) + cfg.ring_gap_m + cfg.ring_m * 1.5
+                others = without_boxes(_neighbour_ring_points(cloud, b, extra, radius), nearby, cfg.exclude_margin_m)
+                merged_cache["val"] = (np.concatenate([crop_xy(pts, b, radius), others]), len(extra), "")
+        return merged_cache["val"]
+
+    slope_cache: Dict[str, Optional[Plane]] = {}
+
+    def _get_slope_plane() -> Optional[Plane]:
+        if "val" not in slope_cache:
+            f_res = gf.local_plane(
+                float(b[0]),
+                float(b[1]),
+                radius_m=cfg.field_plane_radius_m,
+                expand_m=cfg.field_plane_expand_m,
+                min_cells=cfg.field_plane_min_cells,
+                ref_plane=ego,
+                exclude_box=b,
+            )
+            slope_cache["val"] = f_res[0] if (f_res is not None and f_res[3] >= cfg.field_min_conf) else ego
+        return slope_cache["val"]
+
     for source in order:
         cand: Optional[GroundCandidate] = None
         why = ""
         if source == "L1":
-            cand, why = ring_candidate(pts, b, cfg, "L1", ref)
+            cand, why = ring_candidate(pts, b, cfg, "L1", ref, gf=gf)
         elif source == "L2":
-            extra = neighbours() if neighbours is not None else []
-            if not extra:
-                why = "no neighbouring frame"
+            merged, n_extra, m_why = _get_merged()
+            if merged is None:
+                why = m_why
             else:
-                radius = math.hypot(0.5 * b[3], 0.5 * b[4]) + cfg.ring_gap_m + cfg.ring_m * 1.5
-                others = without_boxes(_neighbour_ring_points(cloud, b, extra, radius), nearby, cfg.exclude_margin_m)
-                merged = np.concatenate([crop_xy(pts, b, radius), others])
-                cand, why = ring_candidate(merged, b, cfg, "L2", ref)
+                cand, why = ring_candidate(merged, b, cfg, "L2", ref, gf=gf)
                 if cand is not None:
-                    cand.detail = "; ".join(d for d in (f"{len(extra) + 1} frames", cand.detail) if d)
+                    cand.detail = "; ".join(d for d in (f"{n_extra + 1} frames", cand.detail) if d)
         elif source == "L3":
             found = anchor_plane_for(bottom_centre(b), anchors, cfg.anchor_max_m) if anchors else None
             if found is None:
                 why = "no ground anchor nearby" if anchors else "no ground anchor"
             else:
                 cand = GroundCandidate("L3", found[0], detail=found[1])
-        elif source == "L4":
-            dist = math.hypot(b[0], b[1])
-            if dist > cfg.ego_max_m:
-                why = f"box is {dist:.0f} m from the sensor"
-            elif ego is None:
-                why = "no road plane under the ego vehicle"
+        elif source == "L1b":
+            sp = _get_slope_plane()
+            if sp is None:
+                why = "no reference slope plane"
             else:
-                cand = GroundCandidate("L4", ego)
+                cand, why = partial_ring_candidate(pts, b, cfg, "L1b", sp, gf=gf)
+        elif source == "L2b":
+            sp = _get_slope_plane()
+            if sp is None:
+                why = "no reference slope plane"
+            else:
+                merged, n_extra, m_why = _get_merged()
+                if merged is None:
+                    why = m_why
+                else:
+                    cand, why = partial_ring_candidate(merged, b, cfg, "L2b", sp, gf=gf)
+                    if cand is not None:
+                        cand.detail = "; ".join(d for d in (f"{n_extra + 1} frames", cand.detail) if d)
+        elif source == "L4":
+            cand, why = field_candidate(b, gf, ego, cfg)
         elif source == "L5":
-            cand, why = grid_candidate(pts, b, cfg, ego)
+            dist = math.hypot(b[0], b[1])
+            if ego is not None and dist <= cfg.ego_max_m:
+                cand = GroundCandidate("L5", ego)
+            else:
+                cand, why = grid_candidate(pts, b, cfg, ego)
+                if cand is not None:
+                    cand.source = "L5"
         else:
             raise ValueError(f"Unknown ground source '{source}'.")
         if cand is None and source == "L5" and not force and ego is not None:
             # Last resort: the road plane under the ego vehicle, however far the box is.
             tried.append((source, why))
-            source, why = "L4", ""
-            cand = GroundCandidate("L4", ego, detail=f"extended {math.hypot(b[0], b[1]):.0f} m")
+            source, why = "L5", ""
+            cand = GroundCandidate("L5", ego, detail=f"extended {math.hypot(b[0], b[1]):.0f} m")
         if cand is None:
             tried.append((source, why))
             continue

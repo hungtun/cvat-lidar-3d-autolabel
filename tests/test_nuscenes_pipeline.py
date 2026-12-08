@@ -226,6 +226,21 @@ class NuScenesPipelineTests(unittest.TestCase):
         self.assertGreater(n_truck, 0)
         self.assertGreater(n_trailer, 0)
 
+    def test_free_space_behind_a_long_rigid_truck_is_seen(self) -> None:
+        cfg = NuScenesPipelineConfig(articulated_min_len_m=8.0)
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg)
+        # A 9.8 m rigid truck parked at x = -4, heading +y (front at y = 10.9); bottom at z = -2.0.
+        box7 = np.array([-4.0, 6.0, -0.3, 9.8, 2.9, 3.4, math.pi / 2.0])
+        cluster = _sample_box_points(-4.0, 6.0, -0.3, 2.9, 9.8, 3.4, n=400)[:, :3]
+        _truck, trailer, _nt, _ntr = pipe._split_articulated(box7, cluster)
+        # A wall 12 m to the left, seen past the truck's rear through where the 14 m trailer would stand.
+        ys, zs = np.meshgrid(np.linspace(-6.0, 0.0, 30), np.linspace(-0.5, 0.5, 5))
+        wall = np.stack([np.full(ys.size, -12.0), ys.ravel(), zs.ravel()], axis=1)
+        seen = pipe._rays_through_trailer_space(trailer, box7, cluster, np.vstack([cluster, wall]))
+        self.assertGreater(seen, 40)
+        # Nothing beyond: no ray tells the space is empty (a real trailer hidden behind its tractor looks like this).
+        self.assertEqual(pipe._rays_through_trailer_space(trailer, box7, cluster, cluster), 0)
+
     def test_hitched_truck_and_trailer_survive_overlap_removal(self) -> None:
         from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, apply_strict_non_overlap_nms, hitched_pair
         from app.modules.lidar_3d.sequence_postprocess import boxes_conflict
@@ -480,7 +495,7 @@ class NuScenesPipelineTests(unittest.TestCase):
 
         out = tracker.refine_sequence(frames_in)
         self.assertEqual(len(out[2]), 1)
-        self.assertFalse(out[2][0].occluded)
+        self.assertTrue(out[2][0].occluded)  # interpolated across the gap: occluded (guideline 4.2)
         self.assertEqual(out[2][0].attributes["lqs_flag"], "REVIEW")
         self.assertEqual(out[2][0].track_id, out[0][0].track_id)
         self.assertAlmostEqual(out[2][0].cuboid_points[1], 14.0, delta=0.6)
@@ -547,6 +562,27 @@ class NuScenesPipelineTests(unittest.TestCase):
             self.assertLess(max(xs) - min(xs), 1e-6, f"car {k} box moves: {xs}")
             self.assertLess(abs(xs[0] - cars[k]), 1.0)
         self.assertEqual(len(set.union(*tids)), 3)
+
+    def test_parked_truck_keeps_its_track_when_only_its_front_is_seen(self) -> None:
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
+
+        # A 9.8 m truck parked at world x = 30 (front at x = 34.9). Once the ego is past it only the front 6.4 m is
+        # seen: the box is shorter and its centre 1.7 m (+ noise) forward of the truck's centre.
+        def frame(f: int, ego_x: float, x: float, length: float) -> tuple:
+            cal = _make_synthetic_calib()
+            cal.T_lidar_to_global = make_T(np.eye(3, dtype=np.float64), [ego_x, 0.0, 0.0])
+            cal.timestamp = (f + 1) * 500_000
+            cand = FrameCandidate3D(
+                cls_type="truck", box7=np.array([x - ego_x, 4.0, -0.3, length, 2.9, 3.4, 0.0]), score2d=0.8,
+                fused_conf=0.8, reproj_iou=0.6, num_pts=300, valid_kpts=0, yaw_source="l_shape", flag_color="GREEN",
+                branch_attr="A_vehicle_lshape", camera="CAM_FRONT",
+            )
+            return f, cal, [cand]
+
+        frames_in = [frame(f, 4.0 * f, 30.0 + (0.1 if f % 2 else -0.1), 9.8) for f in range(7)]
+        frames_in += [frame(f, 4.0 * f, 30.0 + 1.7 + 0.4, 6.4) for f in range(7, 10)]
+        out = NuScenesGlobalTracker(NuScenesPipelineConfig()).refine_sequence(frames_in)
+        self.assertEqual(len({p.track_id for f in range(10) for p in out[f]}), 1)
 
     def test_fast_car_stays_one_track(self) -> None:
         from app.modules.lidar_3d.nuscenes_tracker import NuScenesGlobalTracker
@@ -753,6 +789,41 @@ class NuScenesPipelineTests(unittest.TestCase):
             lengths[name] = float(buses[0].box7[3])
         self.assertGreater(lengths["prior"], 9.5)
         self.assertLess(lengths["camera"], 8.2)
+
+    def _barrier_candidates(self, points: np.ndarray, face_pts: np.ndarray, **cfg) -> list:
+        calib = _make_synthetic_calib()
+        det = Det2D(cls_type="barrier", box2d=_project_box2d(face_pts[:, :3], calib.cameras["CAM_FRONT"]),
+                    confidence=0.6, branch="open_vocab")
+        pipe = NuScenesFrustumPipeline(PROJECT_ROOT, config=NuScenesPipelineConfig(**cfg))
+        cands = pipe.extract_frame_candidates(points, calib, {"CAM_FRONT": [det]})
+        return [c for c in cands if c.cls_type == "barrier"]
+
+    def test_barrier_takes_the_prior_thickness_the_scan_cannot_see(self) -> None:
+        # A 2 m jersey barrier across the view at 10 m: the scan only hits the 5 cm face toward the sensor.
+        face = _sample_box_points(0.0, 9.7, -1.3, 1.9, 0.05, 1.0, n=80)
+        points = np.vstack([_sample_ground_plane(1200), face])
+        fit = self._barrier_candidates(points, face, barrier_size_mode="fit")
+        prior = self._barrier_candidates(points, face, barrier_size_mode="prior")
+        self.assertEqual((len(fit), len(prior)), (1, 1))
+        self.assertLess(float(fit[0].box7[3]), 0.45)
+        self.assertAlmostEqual(float(prior[0].box7[3]), 0.62, places=2)
+        self.assertGreaterEqual(float(prior[0].box7[4]), 2.0)
+
+    def test_wall_rule_drops_a_barrier_at_the_foot_of_a_facade(self) -> None:
+        # Points at barrier height that carry on 3 m up: the foot of a wall or a sign, not a barrier. The rule only
+        # looks at boxes with at most overhead_max_pts (30) points.
+        foot = _sample_box_points(0.0, 9.7, -1.3, 1.9, 0.05, 1.0, n=25)
+        wall = _sample_box_points(0.0, 9.7, 0.6, 1.9, 0.05, 2.6, n=200)
+        points = np.vstack([_sample_ground_plane(1200), foot, wall])
+        self.assertEqual(len(self._barrier_candidates(points, foot, overhead_ratio=0.5)), 1)
+        self.assertEqual(
+            len(self._barrier_candidates(points, foot, overhead_ratio=0.5, overhead_extra_classes=["barrier"])), 0
+        )
+        # A real barrier, open sky over it, stays.
+        points = np.vstack([_sample_ground_plane(1200), foot])
+        self.assertEqual(
+            len(self._barrier_candidates(points, foot, overhead_ratio=0.5, overhead_extra_classes=["barrier"])), 1
+        )
 
     def test_lidar_first_dense_truck_covers_full_cab_and_detaches_pedestrian(self) -> None:
         from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker

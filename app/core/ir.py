@@ -55,6 +55,8 @@ class CanonicalTrack(BaseModel):
     attributes: Dict[str, Any] = Field(default_factory=dict)
     source_module: str = ""
     group: int = 0
+    # What auto label was unsure about (lidar_3d/prelabel_hints.py): kept with the run for Auto QC, not uploaded.
+    qc_hints: List[Dict[str, Any]] = Field(default_factory=list)
 
     @property
     def start_frame(self) -> int:

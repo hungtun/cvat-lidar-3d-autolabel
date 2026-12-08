@@ -27,6 +27,7 @@ from app.cvat.task_service import TaskMetadata, TaskService
 from app.modules.base_adapter import ModuleAdapter
 from app.modules.lidar_3d.tools.pointcloud_cache import PointCloudCache
 from app.modules.registry import CapabilityRegistry
+from app.pipeline.batch_queue import BatchQueue, default_params, pick_option
 from app.pipeline.job_runner import JobRunner
 from app.pipeline.qc_service import run_job_qc
 from app.pipeline.review_log import ReviewLogStore, summarize
@@ -83,6 +84,11 @@ class QCRunRequest(BaseModel):
 
 class ReviewLogRequest(BaseModel):
     entries: List[Dict[str, Any]] = Field(default_factory=list, max_length=500)
+
+
+class BatchAddRequest(BaseModel):
+    task_ids: List[int] = Field(min_length=1, max_length=500)
+    merge_mode: MergeMode = MergeMode.REPLACE_AUTO_ONLY
 
 
 class UploadJobRequest(BaseModel):
@@ -142,6 +148,26 @@ class PlatformContainer:
             local_models=self.local_models,
             cvat_client_factory=make_cvat_client,
         )
+        self.batch_queue = BatchQueue(
+            self.job_runner,
+            self.prepare_batch_task,
+            state_path=Path(self.settings.workspaces_dir) / "batch_queue.json",
+        )
+
+    def prepare_batch_task(self, task_id: int):
+        """What the dashboard does before a run with its defaults: inspect the task, pick the option and params."""
+        client = self.make_cvat_client()
+        try:
+            meta, _ = TaskService(client).inspect_task(task_id=task_id)
+        finally:
+            client.close()
+        self.task_cache[meta.task_id] = meta
+        option = pick_option(self.registry.build_matrix(meta, self.local_models))
+        if option is None:
+            raise ConfigurationError("This task has no 3D point cloud data that auto-labeling can run on.")
+        if not option.get("enabled") or option.get("disabled_reason"):
+            raise ConfigurationError(option.get("disabled_reason") or "Auto-labeling is not available for this task.")
+        return meta, option["module_id"], BackendType(option["backend"]), default_params(option)
 
     def refresh_settings(self, new_settings: AppSettings) -> None:
         self.settings = new_settings
@@ -247,6 +273,7 @@ def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
                     req.job_id,
                     check_ground=req.check_ground,
                     max_ground_frames=req.max_ground_frames,
+                    workspaces_dir=Path(ctx.settings.workspaces_dir),
                 )
             finally:
                 client.close()
@@ -372,6 +399,30 @@ def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
             cleanup_frames_after_run=req.cleanup_frames_after_run,
         )
         return status.model_dump()
+
+    @app.post("/api/batch")
+    async def add_to_batch(req: BatchAddRequest) -> Dict[str, Any]:
+        """Queue tasks to auto-label one after another; each is uploaded to CVAT when its run ends."""
+        out = ctx.batch_queue.add(req.task_ids, req.merge_mode)
+        return {
+            "added": [it.model_dump() for it in out["added"]],
+            "skipped_task_ids": out["skipped_task_ids"],
+        }
+
+    @app.get("/api/batch")
+    async def list_batch() -> Dict[str, Any]:
+        return {"items": [it.model_dump() for it in ctx.batch_queue.list()]}
+
+    @app.post("/api/batch/{item_id}/cancel")
+    async def cancel_batch_item(item_id: str) -> Dict[str, Any]:
+        item = ctx.batch_queue.cancel(item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Queue item {item_id!r} not found.")
+        return item.model_dump()
+
+    @app.post("/api/batch/clear")
+    async def clear_batch() -> Dict[str, Any]:
+        return {"removed": ctx.batch_queue.clear_finished()}
 
     @app.get("/api/jobs/{job_id}")
     async def get_job_status(job_id: str) -> Dict[str, Any]:

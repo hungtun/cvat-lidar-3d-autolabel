@@ -44,6 +44,11 @@ def _builtin() -> Dict[str, ClassLimits]:
         table[cls] = tuple(  # type: ignore[assignment]
             (min(b[d] for b in bounds), max(b[d] for b in bounds)) for d in range(3)
         )
+    # The guideline's Two_wheels (bicycle or motorcycle, rider included): either class's range.
+    table["two_wheels"] = tuple(  # type: ignore[assignment]
+        (min(table["bicycle"][d][0], table["motorcycle"][d][0]), max(table["bicycle"][d][1], table["motorcycle"][d][1]))
+        for d in range(3)
+    )
     return table
 
 

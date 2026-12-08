@@ -55,10 +55,11 @@ from app.modules.lidar_3d.tools.common import (
     require_boxes,
     wrap,
 )
-from app.modules.lidar_3d.tools.ground import GroundConfig, GroundResult, datum_corrections
+from app.modules.lidar_3d.tools.ground import DatumPlane, GroundConfig, GroundResult, datum_plane_corrections
 from app.modules.lidar_3d.tools.ground_tools import fit_ground_track
 from app.modules.lidar_3d.tools.heading import MIN_SPEED, run_align_heading, track_motions
 from app.modules.lidar_3d.tools.pointcloud_cache import FrameCloud
+from app.modules.lidar_3d.tools import limits
 from app.modules.lidar_3d.tools.snap import SnapConfig, SnapResult, _class_ranges, family, snap_box
 
 
@@ -433,16 +434,16 @@ def _prefetch(ctx: ToolContext, req: ToolInput, gcfg: GroundConfig) -> Tuple[Dic
 
 
 def _loaders(clouds: Dict[int, FrameCloud], neighbours_of: Dict[int, List[int]], gcfg: GroundConfig) -> Dict[int, Loader]:
-    """Neighbouring frames for L2, with height corrections, computed on first use."""
-    cache: Dict[int, Dict[int, float]] = {}
+    """Neighbouring frames for L2, with height/tilt corrections, computed on first use."""
+    cache: Dict[int, Dict[int, DatumPlane]] = {}
 
     def make(f: int) -> Loader:
-        def load() -> List[Tuple[FrameCloud, float]]:
+        def load() -> List[Tuple[FrameCloud, DatumPlane]]:
             near = [g for g in neighbours_of.get(f, []) if g in clouds]
             if not near:
                 return []
             if f not in cache:
-                cache[f] = datum_corrections({g: clouds[g] for g in near + [f]}, f, gcfg)
+                cache[f] = datum_plane_corrections({g: clouds[g] for g in near + [f]}, f, gcfg)
             corr = cache[f]
             return [(clouds[g], corr[g]) for g in near if g in corr]
         return load
@@ -649,7 +650,7 @@ def run_analyze_track(ctx: ToolContext, req: ToolInput) -> ToolResult:
             b = by_f[issue.frame]
             add(issue.frame, "size", f"size {' × '.join(f'{v:.2f}' for v in b.box9[3:6])} is "
                                       f"{100 * issue.value:.0f}% off the track's median")
-        accel = MAX_ACCEL.get(family(label), 4.0)
+        accel = MAX_ACCEL.get(family(limits.class_for_label(label)), 4.0)
         for frame, before, after in speed_jumps(items, clouds, dt, accel):
             add(frame, "speed", f"speed jumps {before:.1f} → {after:.1f} m/s")
         frames = [b.frame for b in items]

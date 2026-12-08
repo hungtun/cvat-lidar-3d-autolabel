@@ -19,6 +19,8 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
    - `weights/yolov8s-seg.pt`
    - `weights/yolov8s-pose.pt`
    - `weights/clip/ViT-B-32.pt`
+   - optional: `weights/nuimages_det_yolov8s.pt` (barrier / construction vehicle detector) and
+     `weights/orient_anything_small_crop.pt` (heading from the camera); the pipeline runs without them, with YOLO-World and LiDAR-only heading
 
 3. Start core CVAT services if not already running (auto-clones upstream CVAT `v2.74.1` into `.cvat-upstream/` when `CVAT_DIR` is not set, or uses `../cvat` / `~/cvat-day2` if present):
    ```bash
@@ -61,21 +63,28 @@ GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-ima
 
 - **Mi - CVAT Branding & Liquid Glass UI (`cvat-ui-integration/`):** Custom geometric `Mi - CVAT` SVG wordmark, translucent Liquid Glass workspace theme (light/dark modes, toggle via `?glass=off`), and polished sidebars/controls.
 - **nuScenes only (LIDAR_TOP + 6 cameras):** every frame needs its calibration and the six camera images; a frame missing either stops the run with an error (no KITTI profile, no LiDAR-only fallback). Geometry primitives come from `pose_frustum/` (RANSAC ground, frustum DBSCAN, L-Shape, pose-guided fitter, LQS).
-- **nuScenes 6-Camera LiDAR-First:** 360° 6-camera (`CAM_FRONT*` / `CAM_BACK*`) with `0.20m` BEV voxelized OBB fitting, pedestrian detachment, heavy-vehicle density-weighted track length locking, and open-vocab `yolov8s-worldv2.pt` + offline `clip/ViT-B-32.pt`.
-- **Track Anchor-Frame Refinement & Ego-Motion:** Automatically selects each track's best-observed anchor frame (point density, completeness, range, and size consistency) and propagates consistent dimensions, class, and heading across the track while re-anchoring centers on the sensor-facing face.
-- **3D Point Cloud Appearance Controls:** Native CVAT Appearance controls for LiDAR point brightness, point size, colormap mode (`Original`, `Distance`, `Height`, `Intensity`), distance range slider with `30m / 50m / 80m / All` presets, height range filter, 3D→2D camera cuboid projection (`Project selected cuboid only`), `Show distance to ego`, and customizable concentric `Show range rings`.
-- **Non-Destructive CVAT Merger:** Chunked `PATCH ?action=create`, 3D BEV IoU deduplication, manual-work preservation, pre-upload snapshots, and one-click Surgical Receipt Undo.
-- **`size_clamped` prelabel attribute:** `min` / `max` when a box's size sits on a class clamp bound (the prior decided the size, not the points), `none` otherwise. Add a `size_clamped` select attribute (`none`, `min`, `max`) to the task labels to receive it (`scripts/nuscenes_prepare_cvat_task.py` does).
-- **Auto QC (`POST /api/qc/run`, dashboard section 5):** Read-only rules on the job's current annotations — abnormal size, box floating / sunk against the local ground (from the frame's point cloud), duplicate boxes, and 180° heading flips inside a track. Each box gets OK / REVIEW / POOR; clicking an issue in the panel jumps CVAT to that frame and selects the box. Code: `app/modules/lidar_3d/qc_rules.py`.
-- **Review tools (CVAT UI, `review-tools.patch`):** When a cuboid is selected, the camera panel that sees it best is highlighted as *best view*, and the first panel switches to that camera if none shows it. A review timing log records how long each cuboid stays selected and whether it was edited; `GET /api/review-log/{job_id}/summary` (dashboard section 6) reports seconds per cuboid and the share accepted without an edit, by source (`auto` / `manual`), label and user, with a CSV export.
-- **180° flip rate in evaluation:** `evaluate_nuscenes` reports the share of true positives pointing backwards (> 150° heading error) per class, per range bin, for pedestrians + two-wheelers, and for static objects (GT velocity from the nuScenes annotations).
-- **Auto QC extras:** `track_size` flags a box much bigger or smaller than the rest of its track; `prelabel_hint` lists untouched prelabels (CVAT source `auto`) with low pipeline confidence (bottom 15% of the job), a non-OK quality flag, or a clamped size, so they are reviewed first. `scripts/qc_tune.py --job-id N` injects synthetic errors into a job and reports QC recall per error kind and the false-alarm rate across thresholds.
-- **Simplified VRU heading (`vru_heading_mode=simplified`):** Pose decides only the pedestrian / rider heading — shoulders and hips lifted to 3D when near (< 15 m), otherwise 2D shoulder order + nose side against the camera ray, snapped to 8 directions; no pose leaves the heading to tracking (`scripts/nuscenes_tune_eval.py --stage eval --vru-heading-mode simplified`). On nuScenes mini_val it does not beat the full fitter (180° flip rate 21.7% vs 17.3%), so `full` stays the default; numbers in `docs/DEMO.md`.
+- **2D detection:** YOLOv8-seg + open-vocabulary `yolov8s-worldv2.pt`; a YOLOv8s trained on nuImages (`weights/nuimages_det_yolov8s.pt`, non-commercial licence) takes over barrier and construction vehicle; CLIP (`clip/ViT-B-32.pt`) drops fences from barriers.
+- **Tracking and sequence clean-up:** static-first tracking in world coordinates, anchor-frame size lock, weak-track filter, overlap clean-up, static fill of missed frames, rider absorption, barrier clean-up, and heading of standing vehicles from shape and from the camera (Orient Anything, `weights/orient_anything_small_crop.pt`, CC-BY-4.0). Details and measurements in [docs/TRACKING.md](docs/TRACKING.md).
+- **Annotation guideline output (`app/modules/lidar_3d/guideline.py`):** the 8 classes of `3D_Cuboid_Annotation_Guideline_V1` (Car, Truck, Trailer, Bus, Construction_vehicle, Pedestrian, Two_wheels, Barrier; no traffic cones), the class ranges (vehicles 50 m, pedestrians and two-wheelers 40 m, barriers 30 m), and only CVAT's own `occluded` / `outside`. An object hidden for at most 6 frames keeps its track ID with interpolated, occluded boxes; a longer gap starts a new ID (`track_occlusion.py`).
+- **Non-Destructive CVAT Merger:** Chunked `PATCH ?action=create`, 3D BEV IoU deduplication, manual-work preservation (`replace_auto_only` keeps manual and semi-auto tracks), pre-upload snapshots, and one-click Surgical Receipt Undo.
+- **Auto QC (`POST /api/qc/run`, dashboard):** read-only rules on the job's current annotations, each issue tagged with the guideline's reviewer criterion (Taxonomy & Completeness, Cuboid Accuracy, Heading & Yaw, Size Consistency, Track ID & Interpolation) and, where it applies, its issue type (UNCERTAIN_CLASS, UNCERTAIN_SCOPE, ATTRIBUTE_CHECK, UNCERTAIN_TRACK, LOW_VISIBILITY). Rules: size against the guideline size table and the class bounds, track size lock (5 %), floating / sunk (a box off its track's neighbouring frames, or a whole track off the road where the road is seen), duplicates, 180° flips inside a track, class names, range, hidden-then-same-ID gaps, occluded flag against the LiDAR points. What auto label itself was unsure about is kept with the run (never uploaded) and listed as "Check first" on untouched prelabels. The **QC overview** card counts issues per criterion plus CheckID pairs. Code: `app/modules/lidar_3d/qc_rules.py`.
+- **VinFast-style annotation tools (`cvat-ui-integration/src/vf-tools`, `app/modules/lidar_3d/tools/`):** Fit ground (with ground anchors), Snap / Snap + measure / Snap every box, Snap the sequence, Fix 180° flips, Align heading, Analyze track, Sync size, Multi-frame mode, Global map and CheckID. Plan and status in [docs/VINFAST_TOOLS_PLAN.md](docs/VINFAST_TOOLS_PLAN.md).
+- **Review tools (CVAT UI, `review-tools.patch`):** the camera that sees the selected cuboid best is highlighted; a review timing log records how long each cuboid stays selected and whether it was edited (`GET /api/review-log/{job_id}/summary`, CSV export).
+- **3D Point Cloud Appearance Controls:** brightness, point size, colormap (`Original`, `Distance`, `Height`, `Intensity`), distance and height range filters, camera cuboid projection, distance to ego and range rings.
 
-Tracking and cross-camera box merging are described in [docs/TRACKING.md](docs/TRACKING.md); the demo script and measurement protocol in [docs/DEMO.md](docs/DEMO.md).
+## Documentation
+
+| Document | Content |
+| --- | --- |
+| [docs/EVALUATION.md](docs/EVALUATION.md) | Current scores against the nuScenes GT rewritten to the guideline: auto label, tools, Auto QC |
+| [docs/TRACKING.md](docs/TRACKING.md) | Pipeline after per-frame fitting, and every fix with its effect |
+| [docs/DEMO.md](docs/DEMO.md) | Demo script and how to measure |
+| [docs/VINFAST_TOOLS_PLAN.md](docs/VINFAST_TOOLS_PLAN.md) | Plan and status of the VinFast-style tools |
+| [docs/UI_REBUILD_PLAN.md](docs/UI_REBUILD_PLAN.md), [docs/UI_REVIEW.md](docs/UI_REVIEW.md) | CVAT UI rebuild and its review |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components and project layout |
 
 ## Testing
 
 ```bash
-./.venv/bin/python -m unittest discover -s tests -v
+./.venv/bin/python -m unittest discover -s tests -t .
 ```

@@ -14,6 +14,11 @@ pipeline would, runs the tool, and compares the result with the ground truth:
 
 Tune on the mini train scenes, report on all of them and on the two val scenes (``--scenes val``).
 
+``--gt guideline`` measures against the nuScenes GT rewritten to the annotation guideline
+(``scripts/guideline_gt_eval.py --stage convert``): 8 classes, riders inside the Two_wheels box, the guideline's
+ranges, and its track ids (an object hidden more than 6 frames comes back as a new track). Without it the raw
+nuScenes GT is used.
+
     .venv/bin/python scripts/eval_tools.py ground --scenes train
 """
 
@@ -46,6 +51,7 @@ from app.modules.lidar_3d.tools.base import ToolBox, ToolContext, ToolInput  # n
 from app.modules.lidar_3d.tools.boxes import box9_to_points, points_to_box9  # noqa: E402
 
 DATAROOT = PROJECT_ROOT / "datasets" / "nuscenes"
+GUIDELINE_GT_DIR = PROJECT_ROOT / "datasets" / "nuscenes_cvat" / "guideline_gt"
 
 
 @dataclass
@@ -64,15 +70,28 @@ class Scene:
     gt: Dict[int, List[GTBox]]
 
 
-def load_scene(ds: NuScenesMini, name: str, max_frames: Optional[int] = None) -> Scene:
+def _guideline_gt(name: str) -> Dict[str, List[Dict[str, Any]]]:
+    """Guideline GT boxes of a scene by sample token, in ``load_gt`` form: the class as a lower-case label
+    (``two_wheels``...) and the guideline track as the instance."""
+    path = GUIDELINE_GT_DIR / f"{name}.json"
+    if not path.is_file():
+        raise SystemExit(f"No guideline GT for {name}: run scripts/guideline_gt_eval.py --stage convert")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {fr["token"]: [{"category": b["label"].lower(), "box": b["box"], "num_lidar_pts": b["num_lidar_pts"],
+                           "instance_token": f"{name}#{b['track_id']}"} for b in fr["boxes"]]
+            for fr in data["frames"]}
+
+
+def load_scene(ds: NuScenesMini, name: str, max_frames: Optional[int] = None, gt_source: str = "nuscenes") -> Scene:
     clouds: Dict[int, FrameCloud] = {}
     gt: Dict[int, List[GTBox]] = {}
+    guideline = _guideline_gt(name) if gt_source == "guideline" else None
     for i, token in enumerate(ds.scene_sample_tokens(name, max_samples=max_frames)):
         sample = ds.load_sample(token, load_images=False)
         pts = np.ascontiguousarray(sample.points[:, :3], dtype=np.float32)
         clouds[i] = FrameCloud(job_id=0, frame=i, points=pts, pose=np.asarray(sample.calib.T_lidar_to_global))
         boxes = []
-        for obj in ds.load_gt(token):
+        for obj in (guideline[token] if guideline is not None else ds.load_gt(token)):
             b = [float(v) for v in obj["box"]]
             boxes.append(GTBox(
                 frame=i, category=obj["category"], box9=np.array(b + [0.0, 0.0]),
@@ -117,14 +136,14 @@ def eval_ground(scenes: Sequence[Scene], args: argparse.Namespace) -> Dict[str, 
     started = time.perf_counter()
     for scene in scenes:
         frames = sorted(scene.clouds)
-        datum_cache: Dict[int, Dict[int, float]] = {}
+        datum_cache: Dict[int, Dict[int, ground.DatumPlane]] = {}
         for f in frames:
             cloud = scene.clouds[f]
 
-            def neighbours(f: int = f) -> List[Tuple[FrameCloud, float]]:
+            def neighbours(f: int = f) -> List[Tuple[FrameCloud, ground.DatumPlane]]:
                 near = {g: scene.clouds[g] for g in frames if abs(g - f) <= cfg.neighbour_frames}
                 if f not in datum_cache:
-                    datum_cache[f] = ground.datum_corrections(near, f, cfg)
+                    datum_cache[f] = ground.datum_plane_corrections(near, f, cfg)
                 corr = datum_cache[f]
                 return [(near[g], corr[g]) for g in sorted(near) if g != f and g in corr]
 
@@ -525,25 +544,25 @@ def _pred_class(raw: str) -> str:
 
 def auto_label_tracks(ds: NuScenesMini, scene: Scene) -> List[ToolBox]:
     """The auto label pipeline's tracks on a scene, as the CVAT upload would write them (tuned config, cached
-    2D detections, the same sequence clean-up)."""
-    from app.modules.lidar_3d.nuscenes_detector2d import NuScenesDetector2D
-    from app.modules.lidar_3d.nuscenes_pipeline import NuScenesFrustumPipeline, load_tuned_config
-    from app.modules.lidar_3d.sequence_postprocess import postprocess_sequence
+    2D detections, the adapter's clean-up chain, only the guideline's classes)."""
+    sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+    import nuscenes_tune_eval as te
 
-    cache_dir = PROJECT_ROOT / "datasets" / "nuscenes_cvat" / "cache" / "det2d"
-    det = NuScenesDetector2D(PROJECT_ROOT)
-    seq = []
-    for i, tok in enumerate(ds.scene_sample_tokens(scene.name, max_samples=len(scene.clouds))):
-        cams = ds.image_paths(tok)
-        cached = all((cache_dir / f"{tok}_{cam}.pkl").is_file() for cam in cams)
-        smp = ds.load_sample(tok, load_images=not cached)
-        seq.append((i, smp.points, smp.calib, det.detect_sample(tok, smp.images, cache_dir=cache_dir,
-                                                                cameras=list(cams.keys()))))
-    pipeline = NuScenesFrustumPipeline(PROJECT_ROOT, config=load_tuned_config())
-    out = postprocess_sequence(pipeline.process_sequence(seq, global_confidence_floor=0.0))
+    from app.modules.lidar_3d.guideline import guideline_class
+    from app.modules.lidar_3d.nuscenes_pipeline import NuScenesFrustumPipeline, load_tuned_config
+
+    cfg = load_tuned_config()
+    te._load_priors_into_cfg(cfg, te.EVAL_DIR)
+    tokens = ds.scene_sample_tokens(scene.name, max_samples=len(scene.clouds))
+    items = [(f, tok, smp, dets) for f, tok, smp, dets, _gt in te._preload_cached_samples(ds, tokens, te.CACHE_DIR)]
+    pipeline = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg)
+    seq = pipeline.process_sequence([(f, s.points, s.calib, d) for f, _t, s, d in items], global_confidence_floor=0.0)
+    out = te.postprocess_scene(ds, cfg, items, seq)
     boxes = []
     for f, preds in out.items():
         for p in preds:
+            if guideline_class(p.cls_type) is None:
+                continue
             tid = int(p.track_id)
             boxes.append(ToolBox(tid, _pred_class(p.cls_type), int(f), [float(v) for v in p.cuboid_points[:16]],
                                  server_id=tid))
@@ -708,11 +727,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--set", action="append", default=[], help="config override, e.g. --set ring_m=1.5")
     parser.add_argument("--tracks-dir", type=Path, default=None,
                         help="checkid-real: keep the auto label tracks of each scene here and reuse them")
+    parser.add_argument("--gt", choices=["nuscenes", "guideline"], default="nuscenes",
+                        help="ground truth: raw nuScenes, or rewritten to the annotation guideline")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
     ds = NuScenesMini(DATAROOT)
-    scenes = [load_scene(ds, name, args.max_frames) for name in scene_names(args.scenes)]
+    scenes = [load_scene(ds, name, args.max_frames, args.gt) for name in scene_names(args.scenes)]
     print(f"Scenes: {', '.join(s.name for s in scenes)} ({sum(len(s.clouds) for s in scenes)} frames)")
     result = {"ground": eval_ground, "snap": eval_snap, "track": eval_track, "checkid": eval_checkid,
               "checkid-real": eval_checkid_real}[args.what](scenes, args)

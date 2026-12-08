@@ -122,6 +122,10 @@ class NuScenesMini:
         self.cat_by_tok: Dict[str, Dict[str, Any]] = {
             r["token"]: r for r in _load_table(self.meta_dir, "category")
         }
+        attr_path = self.meta_dir / "attribute.json"
+        self.attr_name_by_tok: Dict[str, str] = (
+            {r["token"]: str(r["name"]) for r in _load_table(self.meta_dir, "attribute")} if attr_path.is_file() else {}
+        )
 
         self.sd_by_sample_chan: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self.sd_by_tok: Dict[str, Dict[str, Any]] = {}
@@ -394,6 +398,10 @@ class NuScenesMini:
                     "instance_token": str(ann.get("instance_token", "")),
                     "visibility_token": str(ann.get("visibility_token", "")),
                     "velocity": self._ann_velocity(ann),
+                    # e.g. cycle.with_rider, vehicle.parked: the guideline ground truth reads these.
+                    "attributes": [
+                        self.attr_name_by_tok[t] for t in ann.get("attribute_tokens") or [] if t in self.attr_name_by_tok
+                    ],
                 }
             )
         return gt_objs

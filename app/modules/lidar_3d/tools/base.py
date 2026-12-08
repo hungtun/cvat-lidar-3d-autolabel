@@ -112,6 +112,7 @@ def registered_tools() -> Dict[str, ToolSpec]:
         snap_tools.SNAP_MEASURE,
         snap_tools.SNAP_ALL,
         ground_tools.FIT_GROUND,
+        ground_tools.FIT_GROUND_ALL,
         heading.ALIGN_HEADING,
         heading.CHECK_HEADING,
         ground_tools.FIT_GROUND_TRACK,

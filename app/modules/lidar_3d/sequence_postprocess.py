@@ -12,18 +12,26 @@ Runs after tracking and the anchor-frame refiner, on the final per-frame cuboids
    covers class pairs the NMS had no rule for (two-wheeler in a car, stacked barriers).
 
 ``postprocess_sequence`` runs the refiner and both steps in the order the adapter uses.
+
+``clean_barrier_tracks`` runs last, after the static fill (docs/TRACKING.md, section 14): barriers in a row share
+one heading, so a barrier box near a stronger one but turned more than 15 degrees away is a duplicate, and a barrier
+seen in only a few frames is less likely to be real.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
 from app.modules.lidar_3d.nuscenes_tracker import bev_oriented_overlap, hitched_pair, point_in_obb_2d
-from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D
+from app.modules.lidar_3d.pose_frustum_runner import (
+    CuboidPrediction3D,
+    box7_to_cvat_cuboid16,
+    box7_to_heading_cuboid16,
+)
 from app.modules.lidar_3d.track_anchor_refiner import refine_tracks_with_anchor_frame
 
 VEHICLE = frozenset({"car", "van", "truck", "bus", "trailer", "construction_vehicle"})
@@ -170,3 +178,138 @@ def postprocess_sequence(
     if filter_tracks:
         out = filter_weak_tracks(out, config)
     return resolve_overlaps(out)
+
+
+def _heading_gap_deg(yaw_a: float, yaw_b: float) -> float:
+    """Angle between two box axes, ignoring front/back (0..90 degrees)."""
+    return math.degrees(abs((yaw_b - yaw_a + math.pi / 2.0) % math.pi - math.pi / 2.0))
+
+
+def clean_barrier_tracks(
+    preds_by_frame: Dict[int, List[CuboidPrediction3D]],
+    *,
+    dup_dist_m: float = 1.5,
+    dup_heading_deg: float = 15.0,
+    full_conf_frames: int = 5,
+    cls_type: str = "barrier",
+) -> Dict[int, List[CuboidPrediction3D]]:
+    """Drop duplicate barrier boxes and lower the confidence of barriers seen in few frames.
+
+    - Confidence: a barrier of a track with ``n`` boxes in the sequence keeps ``sqrt(min(1, n / full_conf_frames))``
+      of its confidence (untracked boxes count as ``n = 1``). Real barriers stand in view for many frames;
+      on nuScenes mini_train, tracks of 1-4 boxes are 13 % real.
+    - Duplicates: per frame, barriers are taken longest track first; a box whose centre is within ``dup_dist_m`` of a
+      kept barrier and whose axis is more than ``dup_heading_deg`` off it is dropped. Neighbouring real barriers
+      differ by a median 1.7 degrees, duplicates by 27.
+
+    ``dup_heading_deg <= 0`` turns the duplicate rule off and ``full_conf_frames <= 1`` the confidence rule.
+    """
+    lengths: Dict[int, int] = {}
+    for preds in preds_by_frame.values():
+        for p in preds:
+            if p.cls_type == cls_type and p.track_id > 0:
+                lengths[int(p.track_id)] = lengths.get(int(p.track_id), 0) + 1
+    out: Dict[int, List[CuboidPrediction3D]] = {}
+    for fidx, preds in preds_by_frame.items():
+        others = [p for p in preds if p.cls_type != cls_type]
+        bars = []
+        for p in preds:
+            if p.cls_type != cls_type:
+                continue
+            n = lengths.get(int(p.track_id), 1) if p.track_id > 0 else 1
+            if full_conf_frames > 1 and n < full_conf_frames:
+                p = replace(p, confidence=float(p.confidence) * math.sqrt(n / float(full_conf_frames)))
+            bars.append((n, p))
+        bars.sort(key=lambda t: (-t[0], -float(t[1].confidence)))
+        kept: List[CuboidPrediction3D] = []
+        kept_boxes: List[np.ndarray] = []
+        for _n, p in bars:
+            box = cuboid_to_box7(p)
+            if dup_heading_deg > 0 and any(
+                math.hypot(box[0] - k[0], box[1] - k[1]) < dup_dist_m and _heading_gap_deg(k[6], box[6]) > dup_heading_deg
+                for k in kept_boxes
+            ):
+                continue
+            kept.append(p)
+            kept_boxes.append(box)
+        out[fidx] = others + kept
+    return out
+
+
+
+def _centre_in_footprint(box: Sequence[float], other: Sequence[float], margin_m: float) -> bool:
+    dx, dy = float(box[0]) - float(other[0]), float(box[1]) - float(other[1])
+    c, s = math.cos(float(other[6])), math.sin(float(other[6]))
+    return (abs(dx * c + dy * s) <= float(other[3]) / 2.0 + margin_m
+            and abs(-dx * s + dy * c) <= float(other[4]) / 2.0 + margin_m)
+
+
+def absorb_riders(
+    preds_by_frame: Dict[int, List[CuboidPrediction3D]],
+    *,
+    margin_m: float = 0.3,
+    track_frac: float = 0.5,
+    max_height_m: float = 2.2,
+) -> Dict[int, List[CuboidPrediction3D]]:
+    """Fold the person riding a bicycle or motorcycle into the cycle's box.
+
+    nuScenes puts the rider in the cycle's box and has no pedestrian box for it. The 2D detector sees a person and
+    a bike, and when the frame-level rider coupling (``_couple_riders_to_bikes``) misses, both get a box, side by
+    side. On nuScenes mini, pedestrian boxes whose centre lies in a cycle's footprint grown by 0.3 m were all false
+    positives (val 25, train 20), while true pedestrians next to cycles stood further out (docs/TRACKING.md,
+    section 18).
+
+    - A pedestrian box whose centre lies in a cycle box of the same frame, grown by ``margin_m``, is dropped, and the
+      cycle box's top is raised to the rider's top (bottom kept, height at most ``max_height_m``).
+    - A pedestrian track with at least ``track_frac`` of its boxes dropped this way is a rider: its other boxes go too.
+    ``margin_m`` <= -1 turns it off.
+    """
+    if margin_m <= -1.0:
+        return preds_by_frame
+    hits: Dict[int, int] = {}
+    totals: Dict[int, int] = {}
+    riders: Dict[int, Dict[int, List[int]]] = {}  # frame -> cycle index -> rider indices
+    for fidx, preds in preds_by_frame.items():
+        cycles = [(k, cuboid_to_box7(p)) for k, p in enumerate(preds) if p.cls_type in TWO_WHEELER]
+        for i, p in enumerate(preds):
+            if p.cls_type != "pedestrian":
+                continue
+            if p.track_id > 0:
+                totals[p.track_id] = totals.get(p.track_id, 0) + 1
+            if not cycles:
+                continue
+            box = cuboid_to_box7(p)
+            inside = [(k, cb) for k, cb in cycles if _centre_in_footprint(box, cb, margin_m)]
+            if not inside:
+                continue
+            k, _cb = min(inside, key=lambda kc: math.hypot(box[0] - kc[1][0], box[1] - kc[1][1]))
+            riders.setdefault(fidx, {}).setdefault(k, []).append(i)
+            if p.track_id > 0:
+                hits[p.track_id] = hits.get(p.track_id, 0) + 1
+    rider_tracks = {tid for tid, n in hits.items() if n >= track_frac * totals[tid]}
+    out: Dict[int, List[CuboidPrediction3D]] = {}
+    for fidx, preds in preds_by_frame.items():
+        on_cycle = riders.get(fidx, {})
+        drop = {i for idx in on_cycle.values() for i in idx}
+        drop |= {i for i, p in enumerate(preds) if p.cls_type == "pedestrian" and p.track_id in rider_tracks}
+        new: List[CuboidPrediction3D] = []
+        for i, p in enumerate(preds):
+            if i in drop:
+                continue
+            if i in on_cycle:
+                b = cuboid_to_box7(p)
+                bottom, top = b[2] - b[5] / 2.0, b[2] + b[5] / 2.0
+                for r in on_cycle[i]:
+                    rb = cuboid_to_box7(preds[r])
+                    top = max(top, rb[2] + rb[5] / 2.0)
+                h = min(top - bottom, max(max_height_m, float(b[5])))
+                if h > b[5] + 1e-6:
+                    b[5], b[2] = h, bottom + h / 2.0
+                    p = replace(
+                        p,
+                        cuboid_points=box7_to_cvat_cuboid16(b),
+                        heading_points=(box7_to_heading_cuboid16(b) if p.heading_points is not None else None),
+                    )
+            new.append(p)
+        out[fidx] = new
+    return out

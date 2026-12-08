@@ -1,23 +1,31 @@
-"""Auto QC for 3D cuboids: cheap rule checks that run on a job's current annotations.
+"""Auto QC for 3D cuboids: cheap rule checks that run on a job's current annotations, against the team's
+annotation guideline (``guideline.py``).
 
-Four rules, all on geometry the annotator can see:
+Geometry the annotator can see:
 
-1. ``size_abnormal``   – length / width / height outside the plausible range for the class.
-2. ``floating_or_sunk`` – box bottom too far above or below the local ground (needs points).
-3. ``duplicate``       – two boxes in the same frame overlapping heavily in bird's-eye view.
-4. ``track_flip``      – heading of a track jumps by more than 150 degrees between frames.
-5. ``track_size``      – a box of a track is much bigger or smaller than the track's usual size
-   (an object does not change size between frames; catches size errors that still look
-   plausible for the class).
+* ``size_abnormal``  – length / width / height far outside the plausible range for the class.
+* ``size_table``     – size fits no row of the guideline's reference table (4.3), with its tolerance.
+* ``floating_or_sunk`` – box bottom off the road around it, or off its track's neighbouring frames (needs
+  points).
+* ``duplicate``      – two boxes in the same frame overlapping heavily in bird's-eye view.
+* ``track_flip``     – heading of a track jumps by more than 150 degrees between frames.
+* ``track_size``     – a box of a track off the track's usual size by more than the guideline's 5 % lock.
 
-Plus ``prelabel_hint`` (REVIEW): prelabels nobody has edited yet (CVAT source ``auto``) whose
-pipeline confidence is low, whose quality flag is not OK, or whose size was clamped to a
-class bound. These are the boxes most likely to be wrong, so they go to the reviewer first.
+The guideline's own rules:
 
-Each issue carries a severity (``REVIEW`` or ``POOR``); a box's flag is its worst issue,
-``OK`` when it has none. Also exposes :func:`size_clamp_status`, which tells whether a
-prelabel's size was forced onto a class bound by the pipeline (so a reviewer knows the
-size came from the prior, not from the points).
+* ``taxonomy``       – a label that is not one of the 8 classes, or not spelled as the guideline spells it.
+* ``out_of_range`` / ``near_range`` – an object beyond its class's range (it should be outside), or close to it.
+* ``track_gap``      – a track hidden (outside) for a while that comes back with the same id: at most 6 frames
+  it should have kept interpolated occluded boxes, longer it should have ended (id reused).
+* ``occluded_check`` – ``occluded`` against the LiDAR: on where the object is plainly seen, off where its points are
+  gone in the middle of its track (needs points).
+* ``sparse``         – an object with almost no LiDAR points on any frame (needs points).
+* ``prelabel_hint``  – what auto label itself was unsure about (``prelabel_hints.py``), on boxes nobody has edited.
+
+Each issue carries a severity (``REVIEW`` or ``POOR``), the reviewer criterion it falls under (guideline section 7)
+and, for a case to raise with the mentor, its issue type (section 5). A box's flag is its worst issue, ``OK`` when it
+has none. Also exposes :func:`size_clamp_status`, which tells whether a size sits on a class bound the pipeline
+clamps to (so the size came from the prior, not from the points).
 """
 
 from __future__ import annotations
@@ -28,6 +36,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 import numpy as np
 
+from app.modules.lidar_3d import guideline as gl
 from app.modules.lidar_3d.nuscenes_tracker import bev_oriented_overlap
 
 Box7 = Tuple[float, float, float, float, float, float, float]  # cx, cy, cz, l, w, h, yaw
@@ -181,6 +190,7 @@ class QCCuboid:
     track_id: Optional[int] = None   # CVAT track id when the box belongs to a track
     source: Optional[str] = None     # CVAT source: "auto" until a person edits it
     attributes: Dict[str, str] = field(default_factory=dict)
+    occluded: bool = False
 
 
 @dataclass
@@ -194,6 +204,8 @@ class QCIssue:
     track_id: Optional[int] = None
     other_shape_id: Optional[int] = None
     value: Optional[float] = None
+    criterion: str = ""                 # guideline section 7 (filled in by run_qc from the rule)
+    issue_type: Optional[str] = None    # guideline section 5, for a case to raise with the mentor
 
     def to_dict(self) -> Dict[str, Any]:
         return {k: v for k, v in asdict(self).items() if v is not None}
@@ -201,25 +213,54 @@ class QCIssue:
 
 @dataclass
 class QCConfig:
-    float_gap_review_m: float = 0.30
+    # floating_or_sunk (docs/EVALUATION.md, Auto QC): a box bottom this far off is REVIEW / POOR.
+    float_gap_review_m: float = 0.40
     float_gap_poor_m: float = 0.60
-    ground_ring_m: float = 3.0
-    ground_min_points: int = 15
-    # The local ground is trusted only when it agrees with the frame's ground plane.
-    ground_plane_agree_m: float = 0.40
+    ground_road_max_m: float = 25.0    # the road around a box (Fit ground L1) is judged only this close to the sensor
+    ground_track_min_boxes: int = 2    # a track's offset from the road needs the road seen on this many of its boxes
+    ground_jump_frames: int = 2        # a box's height is compared with its track's boxes this many frames away
     duplicate_iou_review: float = 0.30
     duplicate_iou_poor: float = 0.60
     duplicate_ios_review: float = 0.70
     flip_threshold_deg: float = 150.0
-    track_size_review: float = 0.20   # relative deviation from the track's median l / w / h
-    track_size_poor: float = 0.40
+    track_size_review: float = gl.TRACK_SIZE_LOCK   # relative deviation from the track's median l / w / h
+    track_size_poor: float = 0.20
     track_size_min_frames: int = 3
     prelabel_hints: bool = True
-    # Pipeline scores are relative, so "low" is the bottom share of the job's untouched
-    # prelabels, with the cut kept between the floor and the cap.
-    low_confidence_share: float = 0.15
-    low_confidence_floor: float = 0.10
-    low_confidence_cap: float = 0.40
+    hint_match_m: float = 0.5          # a stored hint belongs to the untouched box within this of its centre
+    near_range_m: float = 1.5          # this close to the class's range: UNCERTAIN_SCOPE
+    gap_max_frames: int = gl.MAX_OCCLUDED_FRAMES
+    # occluded_check / sparse: points inside a box, against the median of the track's not-occluded boxes.
+    occluded_seen_share: float = 0.6
+    occluded_seen_min_pts: int = 10
+    unseen_share: float = 0.1
+    unseen_ref_min_pts: int = 20
+    sparse_max_pts: int = 4
+
+
+# Rule -> (reviewer criterion, issue type); prelabel_hint takes the type its hint carries.
+RULE_GUIDELINE: Dict[str, Tuple[str, Optional[str]]] = {
+    "size_abnormal": (gl.SIZE, gl.UNCERTAIN_CLASS),
+    "size_table": (gl.SIZE, gl.UNCERTAIN_CLASS),
+    "track_size": (gl.SIZE, None),
+    "floating_or_sunk": (gl.CUBOID, None),
+    "duplicate": (gl.TAXONOMY, None),
+    "track_flip": (gl.HEADING, None),
+    "taxonomy": (gl.TAXONOMY, None),
+    "out_of_range": (gl.TAXONOMY, None),
+    "near_range": (gl.TAXONOMY, gl.UNCERTAIN_SCOPE),
+    "track_gap": (gl.TRACK, None),
+    "occluded_check": (gl.TRACK, gl.ATTRIBUTE_CHECK),
+    "sparse": (gl.TAXONOMY, gl.UNCERTAIN_SCOPE),
+    "prelabel_hint": (gl.TRACK, None),
+}
+ISSUE_TYPE_CRITERION: Dict[str, str] = {
+    gl.UNCERTAIN_CLASS: gl.TAXONOMY,
+    gl.UNCERTAIN_SCOPE: gl.TAXONOMY,
+    gl.ATTRIBUTE_CHECK: gl.TRACK,
+    gl.UNCERTAIN_TRACK: gl.TRACK,
+    gl.LOW_VISIBILITY: gl.CUBOID,
+}
 
 
 _SEVERITY_ORDER = {"OK": 0, "REVIEW": 1, "POOR": 2}
@@ -241,52 +282,53 @@ def _wrap(a: float) -> float:
 
 
 def check_size(boxes: Iterable[QCCuboid]) -> List[QCIssue]:
+    """Sizes outside the plausible range of the class (``tools/limits.py``, widened by its slack).
+
+    A size the guideline's table accepts (4.3, with its tolerance) is not abnormal: the table allows people up to
+    1.95 m and bigger trucks than the pipeline's bounds. A track keeps one size (4.1), so its boxes are reported
+    once per distinct size (5 % apart), on the first box with it, instead of once per frame.
+    """
     from app.modules.lidar_3d.tools.limits import class_for_label
 
     issues: List[QCIssue] = []
-    for b in boxes:
-        cls = class_for_label(b.label)
-        rng = size_range(cls) if cls else None
-        if rng is None:
-            continue
-        worst = 0.0
-        worst_txt = ""
-        for name, val, (lo, hi) in zip(("dài", "rộng", "cao"), b.box[3:6], rng):
-            if val < lo:
-                ratio = (lo - val) / lo
-                if ratio > worst:
-                    worst, worst_txt = ratio, f"{name} {val:.2f} m < {lo:.2f} m"
-            elif val > hi:
-                ratio = (val - hi) / hi
-                if ratio > worst:
-                    worst, worst_txt = ratio, f"{name} {val:.2f} m > {hi:.2f} m"
-        if worst > 0.0:
+    for obj in _objects(boxes).values():
+        reported: List[Tuple[float, ...]] = []
+        for b in obj:
+            cls = class_for_label(b.label)
+            rng = size_range(cls) if cls else None
+            if rng is None:
+                continue
+            g_cls = gl.guideline_class(b.label)
+            if g_cls is not None and gl.size_in_table(g_cls, b.box[3:6]):
+                continue
+            worst = 0.0
+            worst_txt = ""
+            for name, val, (lo, hi) in zip(("dài", "rộng", "cao"), b.box[3:6], rng):
+                if val < lo:
+                    ratio = (lo - val) / lo
+                    if ratio > worst:
+                        worst, worst_txt = ratio, f"{name} {val:.2f} m < {lo:.2f} m"
+                elif val > hi:
+                    ratio = (val - hi) / hi
+                    if ratio > worst:
+                        worst, worst_txt = ratio, f"{name} {val:.2f} m > {hi:.2f} m"
+            if worst <= 0.0:
+                continue
+            size = tuple(float(v) for v in b.box[3:6])
+            if any(all(abs(v - r) <= gl.TRACK_SIZE_LOCK * max(r, 1e-3) for v, r in zip(size, seen)) for seen in reported):
+                continue
+            reported.append(size)
+            same = sum(1 for o in obj if all(abs(float(v) - r) <= gl.TRACK_SIZE_LOCK * max(r, 1e-3)
+                                             for v, r in zip(o.box[3:6], size)))
+            where = f" ({same} frame cùng kích thước)" if same > 1 else ""
             issues.append(QCIssue(
                 rule="size_abnormal",
                 severity="POOR" if worst > SIZE_POOR_RATIO else "REVIEW",
                 frame=b.frame, label=b.label, shape_id=b.shape_id, track_id=b.track_id,
-                message=f"Kích thước bất thường cho {cls}: {worst_txt}",
+                message=f"Kích thước bất thường cho {cls}: {worst_txt}{where}",
                 value=round(worst, 3),
             ))
     return issues
-
-
-def local_ground_z(points: np.ndarray, box: Box7, cfg: QCConfig) -> Optional[float]:
-    """Ground height around a box: low percentile of points in a ring just outside it."""
-    if points is None or len(points) == 0:
-        return None
-    cx, cy, _cz, l, w, _h, yaw = box
-    dx = points[:, 0] - cx
-    dy = points[:, 1] - cy
-    c, s = math.cos(-yaw), math.sin(-yaw)
-    lx = np.abs(dx * c - dy * s)
-    ly = np.abs(dx * s + dy * c)
-    outside = (lx > 0.5 * l + 0.2) | (ly > 0.5 * w + 0.2)
-    near = (lx < 0.5 * l + cfg.ground_ring_m) & (ly < 0.5 * w + cfg.ground_ring_m)
-    ring = points[outside & near]
-    if len(ring) < cfg.ground_min_points:
-        return None
-    return float(np.percentile(ring[:, 2], 10))
 
 
 def fit_ground_plane(
@@ -331,42 +373,90 @@ def check_ground(
     points_for_frame: Callable[[int], Optional[np.ndarray]],
     cfg: QCConfig,
 ) -> List[QCIssue]:
-    """Compare each box bottom with the ground around it.
+    """Box bottoms off the road, judged only where the points can tell.
 
-    The ground is the low points in a ring around the box, cross-checked against the frame's
-    ground plane: where the ring shows no ground (occluded, next to walls or trees) the plane
-    is used instead, and such cases are reported as REVIEW at most.
+    A frame's own road plane is not enough: the LiDAR pitches with the ego vehicle by up to a degree from one frame
+    to the next, which moves the road 40 m away by 0.5-1 m, and the road far away is a few scan lines. So:
+
+    * **jump** – a box of a track against the track's boxes up to ``ground_jump_frames`` away. Heights are taken
+      above the road under the ego vehicle of each frame (Fit ground's L5 plane), which takes the pitch out.
+    * **offset** – a whole track (or a single box) against the road around it, where Fit ground's L1 sees that road
+      on three sides within ``ground_road_max_m``: the median over the track's boxes.
+
+    Elsewhere the height is not judged. On the nuScenes GT this flags 0.1 % of boxes instead of 25 %.
     """
-    issues: List[QCIssue] = []
-    planes: Dict[int, Optional[Tuple[float, float, float]]] = {}
-    for b in boxes:
-        pts = points_for_frame(b.frame)
-        if pts is None:
-            continue
-        if b.frame not in planes:
-            planes[b.frame] = fit_ground_plane(pts)
-        plane = planes[b.frame]
-        plane_z = None if plane is None else plane[0] * b.box[0] + plane[1] * b.box[1] + plane[2]
+    from app.modules.lidar_3d.tools.ground import GroundConfig, ego_plane, fit_ground, plane_z
+    from app.modules.lidar_3d.tools.pointcloud_cache import FrameCloud
 
-        local = local_ground_z(pts, b.box, cfg)
-        trusted = local is not None and (plane_z is None or abs(local - plane_z) <= cfg.ground_plane_agree_m)
-        gz = local if trusted else plane_z
-        if gz is None:
+    gcfg = GroundConfig()
+    items = list(boxes)
+    by_frame: Dict[int, List[QCCuboid]] = {}
+    for b in items:
+        by_frame.setdefault(b.frame, []).append(b)
+    clouds: Dict[int, Optional[FrameCloud]] = {}
+    for frame in by_frame:
+        pts = points_for_frame(frame)
+        clouds[frame] = None if pts is None or len(pts) == 0 else FrameCloud(
+            job_id=0, frame=frame, points=np.asarray(pts, dtype=np.float32)[:, :3], pose=np.eye(4))
+
+    def box9(b: QCCuboid) -> List[float]:
+        return [*b.box, 0.0, 0.0]
+
+    above_ego: Dict[Tuple[int, Optional[int], Optional[int]], float] = {}
+    road_gap: Dict[Tuple[int, Optional[int], Optional[int]], float] = {}
+    for frame, frame_boxes in by_frame.items():
+        cloud = clouds[frame]
+        if cloud is None:
             continue
-        bottom = b.box[2] - 0.5 * b.box[5]
-        gap = bottom - gz
-        if abs(gap) < cfg.float_gap_review_m:
+        plane = ego_plane(cloud, gcfg)
+        for b in frame_boxes:
+            bottom = b.box[2] - 0.5 * b.box[5]
+            if plane is not None:
+                above_ego[_box_key(b)] = bottom - float(plane_z(plane, b.box[0], b.box[1]))
+            if math.hypot(b.box[0], b.box[1]) > cfg.ground_road_max_m:
+                continue
+            others = [box9(o) for o in frame_boxes if o is not b]
+            res = fit_ground(box9(b), cloud, cfg=gcfg, force="L1", exclude=others)
+            if res.box9 is not None and res.sunk_share <= gcfg.max_sunk_share:
+                road_gap[_box_key(b)] = -res.dz
+
+    def severity(gap: float) -> str:
+        return "POOR" if abs(gap) >= cfg.float_gap_poor_m else "REVIEW"
+
+    def kind(gap: float) -> str:
+        return "lơ lửng" if gap > 0 else "chìm"
+
+    issues: List[QCIssue] = []
+    for obj in _objects(items).values():
+        seen = [(b, road_gap[_box_key(b)]) for b in obj if _box_key(b) in road_gap]
+        need = cfg.ground_track_min_boxes if obj[0].track_id is not None else 1
+        if len(seen) >= need:
+            med = float(np.median([g for _b, g in seen]))
+            if abs(med) >= cfg.float_gap_review_m:
+                worst_b, worst_g = max(seen, key=lambda bg: abs(bg[1]))
+                what = f"Cả track {kind(med)}" if len(obj) > 1 else f"Hộp {kind(med)}"
+                issues.append(_issue(
+                    "floating_or_sunk", severity(med), worst_b,
+                    f"{what} {abs(med):.2f} m so với mặt đường quanh hộp ({len(seen)} frame thấy rõ đường; "
+                    f"frame này {worst_g:+.2f} m)", round(med, 3)))
+        if len(obj) < 3:
             continue
-        kind = "lơ lửng" if gap > 0 else "chìm"
-        where = "quanh hộp" if trusted else "của frame (quanh hộp không thấy mặt đất)"
-        poor = trusted and abs(gap) >= cfg.float_gap_poor_m
-        issues.append(QCIssue(
-            rule="floating_or_sunk",
-            severity="POOR" if poor else "REVIEW",
-            frame=b.frame, label=b.label, shape_id=b.shape_id, track_id=b.track_id,
-            message=f"Hộp {kind} {abs(gap):.2f} m so với mặt đất {where}",
-            value=round(gap, 3),
-        ))
+        frames = np.array([b.frame for b in obj])
+        for i, b in enumerate(obj):
+            h = above_ego.get(_box_key(b))
+            if h is None:
+                continue
+            near = [above_ego[_box_key(o)] for j, o in enumerate(obj)
+                    if j != i and abs(int(frames[j]) - b.frame) <= cfg.ground_jump_frames and _box_key(o) in above_ego]
+            if len(near) < 2:
+                continue
+            jump = h - float(np.median(near))
+            if abs(jump) < cfg.float_gap_review_m:
+                continue
+            issues.append(_issue(
+                "floating_or_sunk", severity(jump), b,
+                f"Đáy hộp {'cao' if jump > 0 else 'thấp'} hơn {abs(jump):.2f} m so với các frame kề của track",
+                round(jump, 3)))
     return issues
 
 
@@ -446,72 +536,210 @@ def check_track_sizes(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]
     return issues
 
 
-_UNSURE_FLAGS = {"REVIEW", "POOR", "YELLOW", "RED"}
-
-
-def _score_of(b: QCCuboid) -> Optional[float]:
-    raw = {k.lower(): v for k, v in (b.attributes or {}).items()}.get("lqs_score")
-    try:
-        return float(raw) if raw not in (None, "") else None
-    except (TypeError, ValueError):
-        return None
-
-
-def check_prelabel_hints(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]:
-    """Untouched prelabels the pipeline itself was unsure about.
-
-    One hint per object (a track is reported once, at its least confident frame). "Low
-    confidence" is relative: the bottom ``low_confidence_share`` of the job's untouched
-    prelabels, with the cut kept between ``low_confidence_floor`` and ``low_confidence_cap``.
-    """
-    # Group untouched prelabels per object: a track, or a single shape.
-    objects: Dict[Tuple[Any, ...], List[QCCuboid]] = {}
+def _objects(boxes: Iterable[QCCuboid]) -> Dict[Tuple[Any, ...], List[QCCuboid]]:
+    """Boxes per object (a track, or a single shape), each list in frame order."""
+    out: Dict[Tuple[Any, ...], List[QCCuboid]] = {}
     for b in boxes:
-        if (b.source or "").lower() != "auto":
-            continue
         key = ("t", b.track_id) if b.track_id is not None else ("s", b.frame, b.shape_id)
-        objects.setdefault(key, []).append(b)
+        out.setdefault(key, []).append(b)
+    for items in out.values():
+        items.sort(key=lambda x: x.frame)
+    return out
 
-    min_scores: Dict[Tuple[Any, ...], Tuple[Optional[float], QCCuboid]] = {}
-    for key, items in objects.items():
-        scored = [(s, b) for b in items if (s := _score_of(b)) is not None]
-        if scored:
-            min_scores[key] = min(scored, key=lambda sb: (sb[0], sb[1].frame))
-        else:
-            min_scores[key] = (None, min(items, key=lambda b: b.frame))
 
-    values = [s for s, _b in min_scores.values() if s is not None]
-    cut = cfg.low_confidence_floor
-    if values:
-        q = float(np.quantile(values, cfg.low_confidence_share))
-        cut = min(cfg.low_confidence_cap, max(cfg.low_confidence_floor, q))
+def _issue(rule: str, severity: str, b: QCCuboid, message: str, value: Optional[float] = None,
+           issue_type: Optional[str] = None) -> QCIssue:
+    return QCIssue(rule=rule, severity=severity, frame=b.frame, label=b.label, shape_id=b.shape_id,
+                   track_id=b.track_id, message=message, value=value, issue_type=issue_type)
 
+
+def check_size_table(boxes: Iterable[QCCuboid], skip: Set[Tuple[int, Optional[int], Optional[int]]]) -> List[QCIssue]:
+    """Guideline 4.3: a size that fits no row of the reference table, one issue per object. ``skip`` holds boxes
+    ``size_abnormal`` already reported: their objects are not reported again."""
     issues: List[QCIssue] = []
-    for key, items in objects.items():
-        score, at = min_scores[key]
-        reasons: List[str] = []
-        if score is not None and score < cut:
-            reasons.append(f"độ tin cậy thấp ({score:.2f})")
-        flagged = next((b for b in items if {k.lower(): str(v).upper() for k, v in b.attributes.items()}
-                        .get("lqs_flag", "") in _UNSURE_FLAGS), None)
-        if flagged is not None:
-            reasons.append(f"pipeline gắn cờ {flagged.attributes.get('lqs_flag', '').upper()}")
-            at = at if score is not None and score < cut else flagged
-        clamped = next((b for b in items if b.attributes.get("size_clamped") in ("min", "max")), None)
-        if clamped is not None:
-            reasons.append("kích thước bị kẹp theo class, không theo điểm LiDAR")
-            if not (score is not None and score < cut) and flagged is None:
-                at = clamped
-        if not reasons:
+    for items in _objects(boxes).values():
+        cls = gl.guideline_class(items[0].label)
+        if cls is None or any(_box_key(b) in skip for b in items):
             continue
-        issues.append(QCIssue(
-            rule="prelabel_hint",
-            severity="REVIEW",
-            frame=at.frame, label=at.label, shape_id=at.shape_id, track_id=at.track_id,
-            message="Prelabel chưa ai sửa, nên xem trước: " + "; ".join(reasons),
-            value=score,
+        bad = next((b for b in items if not gl.size_in_table(cls, b.box[3:6])), None)
+        if bad is None:
+            continue
+        l, w, h = bad.box[3:6]
+        issues.append(_issue(
+            "size_table", "REVIEW", bad,
+            f"{l:.2f} × {w:.2f} × {h:.2f} m không khớp bảng kích thước tham chiếu của {cls} "
+            f"(sai số cho phép {100 * gl.size_tolerance(cls):.0f}%): kiểm tra kích thước hoặc class",
         ))
-    issues.sort(key=lambda i: (i.value if i.value is not None else 1.0, i.frame))
+    return issues
+
+
+def check_taxonomy(boxes: Iterable[QCCuboid]) -> List[QCIssue]:
+    """Guideline: exactly the 8 classes, spelled as the guideline spells them. One issue per object."""
+    issues: List[QCIssue] = []
+    for items in _objects(boxes).values():
+        b = items[0]
+        cls = gl.guideline_class(b.label)
+        if cls is None:
+            issues.append(_issue("taxonomy", "POOR", b,
+                                 f"'{b.label}' không thuộc 8 class của guideline ({', '.join(gl.CLASSES)})"))
+        elif b.label != cls:
+            issues.append(_issue("taxonomy", "REVIEW", b, f"Tên class theo guideline là '{cls}', không phải '{b.label}'"))
+    return issues
+
+
+def check_range(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]:
+    """Guideline ranges (vehicle 50 m, vulnerable road user 40 m, barrier 30 m) from the LiDAR, one issue per object:
+    beyond it the object should be outside; close to it the case is UNCERTAIN_SCOPE."""
+    issues: List[QCIssue] = []
+    for items in _objects(boxes).values():
+        cls = gl.guideline_class(items[0].label)
+        if cls is None:
+            continue
+        limit = gl.RANGE_M[cls]
+        dist = [(math.hypot(b.box[0], b.box[1]), b) for b in items]
+        beyond = next(((d, b) for d, b in dist if d > limit + cfg.near_range_m), None)
+        if beyond is not None:
+            d, b = beyond
+            issues.append(_issue("out_of_range", "REVIEW", b,
+                                 f"Cách LiDAR {d:.1f} m, ngoài phạm vi {limit:.0f} m của {cls}: nên switch outside",
+                                 round(d, 1)))
+            continue
+        near = next(((d, b) for d, b in dist if abs(d - limit) <= cfg.near_range_m), None)
+        if near is not None:
+            d, b = near
+            issues.append(_issue("near_range", "REVIEW", b,
+                                 f"Cách LiDAR {d:.1f} m, sát ngưỡng {limit:.0f} m của {cls}: kiểm tra có trong phạm vi",
+                                 round(d, 1), gl.UNCERTAIN_SCOPE))
+    return issues
+
+
+def check_track_gaps(
+    annotations: Dict[str, Any], label_names: Dict[int, str], cfg: Optional[QCConfig] = None
+) -> List[QCIssue]:
+    """Guideline 4.2 on a CVAT track that goes outside and comes back with the same id.
+
+    Hidden at most ``gap_max_frames`` frames: the track should have kept interpolated boxes with occluded on
+    (ATTRIBUTE_CHECK). Longer: the id was reused; the track should have ended and a new one started.
+    """
+    cfg = cfg or QCConfig()
+    issues: List[QCIssue] = []
+    for track in annotations.get("tracks") or []:
+        shapes = sorted((s for s in track.get("shapes") or [] if s.get("type", "cuboid") == "cuboid"),
+                        key=lambda s: int(s["frame"]))
+        label = label_names.get(int(track.get("label_id", -1)), str(track.get("label_id")))
+        hidden_from: Optional[int] = None
+        seen = False
+        for shp in shapes:
+            f = int(shp["frame"])
+            if shp.get("outside"):
+                if seen and hidden_from is None:
+                    hidden_from = f
+                continue
+            if hidden_from is not None:
+                gap = f - hidden_from
+                long_gap = gap > cfg.gap_max_frames
+                issues.append(QCIssue(
+                    rule="track_gap",
+                    severity="POOR" if long_gap else "REVIEW",
+                    frame=f, label=label, shape_id=track.get("id"), track_id=track.get("id"),
+                    message=(
+                        f"Track ẩn {gap} frame (từ frame {hidden_from}) rồi hiện lại với cùng track_id: "
+                        f"quá {cfg.gap_max_frames} frame thì phải kết thúc track và tạo track mới"
+                        if long_gap else
+                        f"Track ẩn {gap} frame (từ frame {hidden_from}) rồi hiện lại: guideline giữ box nội suy "
+                        f"và bật occluded thay vì outside"
+                    ),
+                    value=float(gap),
+                    issue_type=None if long_gap else gl.ATTRIBUTE_CHECK,
+                ))
+                hidden_from = None
+            seen = True
+    return issues
+
+
+def _points_in_box(points: np.ndarray, box: Box7) -> int:
+    cx, cy, cz, l, w, h, yaw = box
+    pts = points[(points[:, 2] > cz - 0.5 * h + 0.2) & (points[:, 2] < cz + 0.5 * h)]
+    if len(pts) == 0:
+        return 0
+    dx, dy = pts[:, 0] - cx, pts[:, 1] - cy
+    c, s = math.cos(yaw), math.sin(yaw)
+    return int(np.count_nonzero((np.abs(dx * c + dy * s) <= 0.5 * l) & (np.abs(-dx * s + dy * c) <= 0.5 * w)))
+
+
+def check_visibility(
+    boxes: Iterable[QCCuboid],
+    points_for_frame: Callable[[int], Optional[np.ndarray]],
+    cfg: QCConfig,
+) -> List[QCIssue]:
+    """``occluded_check`` and ``sparse``: the LiDAR points inside each box against the track's usual count."""
+    issues: List[QCIssue] = []
+    for items in _objects(boxes).values():
+        counted: List[Tuple[QCCuboid, int]] = []
+        for b in items:
+            pts = points_for_frame(b.frame)
+            if pts is not None:
+                counted.append((b, _points_in_box(pts, b.box)))
+        if not counted:
+            continue
+        open_counts = [n for b, n in counted if not b.occluded]
+        if max(n for _b, n in counted) <= cfg.sparse_max_pts:
+            b = counted[0][0]
+            issues.append(_issue("sparse", "REVIEW", b,
+                                 f"Rất thưa điểm: tối đa {max(n for _b, n in counted)} điểm LiDAR trong hộp trên cả "
+                                 f"{len(counted)} frame đã kiểm tra",
+                                 issue_type=gl.UNCERTAIN_SCOPE))
+            continue
+        if not open_counts:
+            continue
+        ref = float(np.median(open_counts))
+        first, last = items[0].frame, items[-1].frame
+        for b, n in counted:
+            if b.occluded and n >= max(cfg.occluded_seen_min_pts, cfg.occluded_seen_share * ref):
+                issues.append(_issue("occluded_check", "REVIEW", b,
+                                     f"Đang bật occluded nhưng LiDAR thấy rõ ({n} điểm, thường {ref:.0f})",
+                                     float(n), gl.ATTRIBUTE_CHECK))
+            elif (not b.occluded and first < b.frame < last and ref >= cfg.unseen_ref_min_pts
+                  and n <= cfg.unseen_share * ref):
+                issues.append(_issue("occluded_check", "REVIEW", b,
+                                     f"Gần như mất điểm LiDAR ({n} điểm, thường {ref:.0f}): có thể bị che, nên bật occluded",
+                                     float(n), gl.ATTRIBUTE_CHECK))
+    return issues
+
+
+def check_prelabel_hints(
+    boxes: Iterable[QCCuboid], hints: Sequence[Dict[str, Any]], cfg: QCConfig
+) -> List[QCIssue]:
+    """What auto label was unsure about (``prelabel_hints.py``), on the boxes nobody has edited since.
+
+    A hint belongs to the untouched (source ``auto``) box of the same frame and class whose centre is within
+    ``hint_match_m`` of the hint's; a box a person has edited, moved or deleted gets none.
+    """
+    untouched: Dict[int, List[QCCuboid]] = {}
+    for b in boxes:
+        if (b.source or "").lower() == "auto":
+            untouched.setdefault(b.frame, []).append(b)
+    issues: List[QCIssue] = []
+    for h in hints:
+        try:
+            frame, centre = int(h["frame"]), [float(v) for v in h["center"][:2]]
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        cls = gl.guideline_class(str(h.get("label", "")))
+        best, best_d = None, cfg.hint_match_m
+        for b in untouched.get(frame, []):
+            if cls is not None and gl.guideline_class(b.label) != cls:
+                continue
+            d = math.hypot(b.box[0] - centre[0], b.box[1] - centre[1])
+            if d <= best_d:
+                best, best_d = b, d
+        if best is None:
+            continue
+        issue_type = h.get("issue_type") if h.get("issue_type") in gl.ISSUE_TYPES else None
+        issue = _issue("prelabel_hint", "REVIEW", best, "Auto label: " + str(h.get("message", "")),
+                       issue_type=issue_type)
+        issue.criterion = ISSUE_TYPE_CRITERION.get(issue_type or "", gl.TRACK)
+        issues.append(issue)
     return issues
 
 
@@ -529,12 +757,20 @@ class QCReport:
 
     def to_dict(self) -> Dict[str, Any]:
         by_rule: Dict[str, int] = {}
+        by_criterion: Dict[str, int] = {c: 0 for c in gl.CRITERIA}
+        by_issue_type: Dict[str, int] = {t: 0 for t in gl.ISSUE_TYPES}
         for issue in self.issues:
             by_rule[issue.rule] = by_rule.get(issue.rule, 0) + 1
+            if issue.criterion:
+                by_criterion[issue.criterion] = by_criterion.get(issue.criterion, 0) + 1
+            if issue.issue_type:
+                by_issue_type[issue.issue_type] = by_issue_type.get(issue.issue_type, 0) + 1
         return {
             "box_count": self.box_count,
             "flags": dict(self.flags),
             "by_rule": by_rule,
+            "by_criterion": by_criterion,
+            "by_issue_type": by_issue_type,
             "ground_checked": self.ground_checked,
             "issues": [i.to_dict() for i in self.issues],
         }
@@ -548,18 +784,35 @@ def run_qc(
     boxes: Sequence[QCCuboid],
     points_for_frame: Optional[Callable[[int], Optional[np.ndarray]]] = None,
     cfg: Optional[QCConfig] = None,
+    *,
+    hints: Sequence[Dict[str, Any]] = (),
+    extra_issues: Sequence[QCIssue] = (),
 ) -> QCReport:
-    """Run all rules; issues come back sorted by severity (POOR first), then frame."""
+    """Run all rules; issues come back sorted by severity (POOR first), then frame.
+
+    ``hints`` are auto label's stored hints (``app/pipeline/qc_hints.py``); ``extra_issues`` come from rules that
+    need more than the boxes (``check_track_gaps`` reads the tracks' outside keyframes).
+    """
     cfg = cfg or QCConfig()
-    issues: List[QCIssue] = []
-    issues += check_size(boxes)
+    issues: List[QCIssue] = list(extra_issues)
+    sized = check_size(boxes)
+    issues += sized
+    issues += check_size_table(boxes, {(i.frame, i.shape_id, i.track_id) for i in sized})
+    issues += check_taxonomy(boxes)
+    issues += check_range(boxes, cfg)
     if points_for_frame is not None:
         issues += check_ground(boxes, points_for_frame, cfg)
+        issues += check_visibility(boxes, points_for_frame, cfg)
     issues += check_duplicates(boxes, cfg)
     issues += check_track_flips(boxes, cfg)
     issues += check_track_sizes(boxes, cfg)
-    if cfg.prelabel_hints:
-        issues += check_prelabel_hints(boxes, cfg)
+    if cfg.prelabel_hints and hints:
+        issues += check_prelabel_hints(boxes, hints, cfg)
+    for issue in issues:
+        criterion, issue_type = RULE_GUIDELINE.get(issue.rule, ("", None))
+        issue.criterion = issue.criterion or criterion
+        if issue.issue_type is None and issue.rule != "track_gap":
+            issue.issue_type = issue_type
     issues.sort(key=lambda i: (-_SEVERITY_ORDER[i.severity], i.frame, i.rule))
 
     worst: Dict[Tuple[int, Optional[int], Optional[int]], str] = {}
@@ -625,6 +878,7 @@ def boxes_from_cvat_annotations(
             shape_id=shape.get("id"),
             source=shape.get("source"),
             attributes=_attrs(shape.get("attributes"), attr_names),
+            occluded=bool(shape.get("occluded")),
         ))
     for track in annotations.get("tracks") or []:
         label = label_names.get(int(track.get("label_id", -1)), str(track.get("label_id")))
@@ -643,5 +897,6 @@ def boxes_from_cvat_annotations(
                 track_id=track.get("id"),
                 source=track.get("source"),
                 attributes={**track_attrs, **last_attrs},
+                occluded=bool(shape.get("occluded")),
             ))
     return out

@@ -11,7 +11,7 @@ from app.core.exceptions import ConfigurationError
 from app.modules.lidar_3d.tools import ground
 from app.modules.lidar_3d.tools.base import ToolInput
 from app.modules.lidar_3d.tools.boxes import bottom_centre, box_rotation, points_to_box9
-from app.modules.lidar_3d.tools.ground_tools import run_fit_ground, run_fit_ground_track
+from app.modules.lidar_3d.tools.ground_tools import FIT_GROUND_ALL, run_fit_ground, run_fit_ground_all, run_fit_ground_track
 from tests import tools_synth as synth
 
 FLAT = (0.0, 0.0, -1.8)
@@ -195,14 +195,80 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(res.source, "L4")
         self.assertAlmostEqual(bottom_z(res.box9), 0.01 * 15.0 - 1.85, delta=0.03)
 
-    def test_l5_lowest_points_far_from_the_sensor(self) -> None:
+    def test_l4_and_l5_lowest_points_far_from_the_sensor(self) -> None:
         near_sensor = synth.road(-20, 20, -20, 20, FLAT)
         far = synth.road(40, 70, -10, 10, (0.0, 0.0, -1.6), step=1.0)  # sparse, 20 cm higher than at the ego
-        far = synth.drop_rect(far, 52, 58, -3, 3)
+        far = synth.drop_rect(far, 49.5, 60.5, -4.0, 4.0)
         box = np.array([55.0, 0.0, 0.0, 4.5, 1.9, 1.6, 0.0, 0.0, 0.0])
         res = ground.fit_ground(box, synth.cloud(np.concatenate([near_sensor, far])))
-        self.assertEqual(res.source, "L5")
+        self.assertIn(res.source, ("L4", "L5"))
         self.assertAlmostEqual(bottom_z(res.box9), -1.6, delta=0.05)
+
+    def test_l1b_partial_ring_one_side_locks_slope(self) -> None:
+        plane = (0.03, 0.0, -1.8)
+        # Road around ego for slope reference + road strictly on the +y side of the car at (14, 0)
+        ego_road = synth.road(-10, 8, -10, 10, plane, step=0.35)
+        side_strip = synth.road(12.2, 15.8, 1.2, 3.4, plane, step=0.25, seed=1)
+        truth = synth.car_on(plane, 14.0, 0.0)
+        pts = np.concatenate([ego_road, side_strip, synth.box_surface(truth), synth.wheels(truth)])
+        start = truth.copy()
+        start[2] += 0.9
+        res = ground.fit_ground(start, synth.cloud(pts))
+        self.assertEqual(res.source, "L1b")
+        foot = bottom_centre(res.box9)
+        self.assertAlmostEqual(foot[2], ground.plane_z(plane, foot[0], foot[1]), delta=0.04)
+
+    def test_l2b_partial_ring_uses_neighbour_frame(self) -> None:
+        plane = (0.0, 0.0, -1.8)
+        truth = synth.car_on(plane, 15.0, 0.0)
+        frame0 = synth.drop_rect(synth.road(-15, 30, -12, 12, plane), 9.0, 21.0, -6.0, 6.0)
+        ego1 = synth.road(-15, 10, -12, 12, plane, seed=1)
+        side1 = synth.road(13.2, 16.8, 1.2, 3.4, plane, step=0.25, seed=2)
+        frame1 = np.concatenate([ego1, side1])
+        p0 = synth.pose(100.0, 50.0, 0.0)
+        p1 = synth.pose(102.0, 50.0, 0.0, tz=-0.15)
+        c0 = synth.cloud(np.concatenate([frame0, synth.box_surface(truth), synth.wheels(truth)]), 0, p0)
+        c1 = synth.cloud(frame1 - [2.0, 0.0, 0.0], 1, p1)
+        corr = ground.datum_plane_corrections({0: c0, 1: c1}, 0)
+        start = truth.copy()
+        start[2] += 0.7
+        res = ground.fit_ground(start, c0, neighbours=lambda: [(c1, corr[1])])
+        self.assertEqual(res.source, "L2b")
+        self.assertAlmostEqual(bottom_z(res.box9), -1.8, delta=0.04)
+
+    def test_l4_ground_field_follows_ramp_inside_35m(self) -> None:
+        # Ramp starts after x = 10 m, so at x = 25 m ego plane is off by +0.45 m
+        flat_near = synth.road(-12, 10, -10, 10, FLAT, step=0.3)
+        ramp_far = synth.road(10, 35, -10, 10, (0.03, 0.0, -1.8 - 0.03 * 10.0), step=0.3, seed=2)
+        pts = synth.drop_rect(np.concatenate([flat_near, ramp_far]), 19.5, 30.5, -4.5, 4.5)
+        box = np.array([25.0, 0.0, 0.0, 4.5, 1.9, 1.6, 0.0, 0.0, 0.0])
+        res = ground.fit_ground(box, synth.cloud(pts))
+        self.assertEqual(res.source, "L4")
+        expected = -1.8 + 0.03 * 15.0
+        self.assertAlmostEqual(bottom_z(res.box9), expected, delta=0.06)
+
+    def test_l5_ego_plane_fallback_when_no_local_field_cells_nearby(self) -> None:
+        near_sensor = synth.road(-15, 15, -15, 15, (0.01, 0.0, -1.85), step=0.3)
+        # Box sits at 30 m inside a huge empty region (>12 m from any road cell)
+        box = np.array([30.0, 0.0, 0.0, 4.5, 1.9, 1.6, 0.0, 0.0, 0.0])
+        res = ground.fit_ground(box, synth.cloud(near_sensor))
+        self.assertEqual(res.source, "L5")
+        self.assertAlmostEqual(bottom_z(res.box9), 0.01 * 30.0 - 1.85, delta=0.04)
+
+    def test_datum_plane_corrections_remove_frame_pitch_and_tz(self) -> None:
+        # Frame 0 sees flat ground; frame 1 has 0.8 deg pitch error + 0.15 m tz offset
+        road0 = synth.road(-20, 35, -15, 15, FLAT, step=0.35)
+        tilt = math.tan(math.radians(0.8))
+        road1 = synth.road(-20, 35, -15, 15, (tilt, 0.0, -1.8), step=0.35, seed=3)
+        p0 = synth.pose(1000.0, 500.0, 0.0, tz=0.0)
+        p1 = synth.pose(1002.0, 500.0, 0.0, tz=-0.15)
+        c0 = synth.cloud(road0, 0, p0)
+        c1 = synth.cloud(road1 - [2.0, 0.0, 0.0], 1, p1)
+        corr = ground.datum_plane_corrections({0: c0, 1: c1}, 0)
+        self.assertIn(1, corr)
+        probe_local = np.array([[23.0, 0.0, -1.8 + tilt * 23.0]])
+        aligned = ground.move_points(c1, c0, probe_local, corr[1])
+        self.assertAlmostEqual(float(aligned[0, 2]), -1.8, delta=0.04)
 
     def test_sunk_check_rejects_a_road_above_the_object(self) -> None:
         # A raised platform all around a car that stands lower (a ramp down to a garage): the ring says
@@ -237,6 +303,37 @@ class ToolTests(unittest.TestCase):
         self.assertIn("Ground fitted on 1 frame(s)", res.summary)
         new = points_to_box9(res.proposals[0].points)
         self.assertAlmostEqual(bottom_z(new), ground.plane_z(plane, *bottom_centre(new)[:2]), delta=0.03)
+
+    def test_fit_ground_all_fits_every_box_on_frame(self) -> None:
+        plane = (0.02, 0.0, -1.8)
+        car1 = synth.car_on(plane, 10.0, -3.0, yaw=0.1)
+        car2 = synth.car_on(plane, 18.0, 3.5, yaw=-0.2)
+        pts = np.concatenate([
+            synth.road(0, 28, -10, 12, plane),
+            synth.box_surface(car1), synth.wheels(car1),
+            synth.box_surface(car2, seed=2), synth.wheels(car2),
+        ])
+        s1, s2 = car1.copy(), car2.copy()
+        s1[2] += 0.6
+        s2[2] -= 0.4
+        ctx = synth.context({0: synth.cloud(pts)})
+        res = run_fit_ground_all(ctx, ToolInput(
+            job_id=1,
+            boxes=[synth.tool_box(s1, client_id=1), synth.tool_box(s2, client_id=2)],
+            frame=0,
+            frame_range=(0, 0),
+        ))
+        self.assertEqual(FIT_GROUND_ALL.id, "fit-ground-all")
+        self.assertEqual(len(res.proposals), 2)
+        self.assertIn("Ground fitted on 2 box(es)", res.summary)
+        by_cid = {p.client_id: points_to_box9(p.points) for p in res.proposals}
+        for cid in (1, 2):
+            new = by_cid[cid]
+            self.assertAlmostEqual(
+                bottom_z(new),
+                ground.plane_z(plane, *bottom_centre(new)[:2]),
+                delta=0.04,
+            )
 
     def test_box_already_on_the_ground_gives_no_proposal(self) -> None:
         _plane, truth, pts = self._scene()

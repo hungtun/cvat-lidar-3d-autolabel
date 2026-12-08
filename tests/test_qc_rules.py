@@ -23,7 +23,7 @@ from app.modules.lidar_3d.qc_rules import (
 
 def _car(frame: int, x: float, y: float, yaw: float = 0.0, *, l: float = 4.5, w: float = 1.9,
          h: float = 1.6, z: float = -0.9, shape_id: int = 1, track_id=None) -> QCCuboid:
-    return QCCuboid(frame=frame, label="car", box=(x, y, z, l, w, h, yaw), shape_id=shape_id, track_id=track_id)
+    return QCCuboid(frame=frame, label="Car", box=(x, y, z, l, w, h, yaw), shape_id=shape_id, track_id=track_id)
 
 
 def _flat_ground(z: float = -1.7, half: float = 10.0, step: float = 0.25) -> np.ndarray:
@@ -64,8 +64,8 @@ class QCRulesTests(unittest.TestCase):
         got = {i.shape_id: (i.severity, i.value > 0) for i in issues}
         self.assertEqual(got, {2: ("REVIEW", True), 3: ("POOR", False)})
 
-    def test_ground_rule_falls_back_to_frame_plane_when_ring_has_no_ground(self) -> None:
-        # Ground everywhere except around x=30, where only a 3 m high wall is visible.
+    def test_ground_rule_does_not_judge_a_box_whose_road_is_hidden(self) -> None:
+        # Ground everywhere except around x=30, where only a 3 m high wall is visible: the bus is not judged.
         ground = _flat_ground(-1.7, half=40.0, step=0.5)
         ground = ground[np.hypot(ground[:, 0] - 30.0, ground[:, 1]) > 6.0]
         wall = np.array([[30.0 + dx, dy, 1.5] for dx in np.arange(-3.5, 3.5, 0.2) for dy in (-3.2, 3.2)])
@@ -79,6 +79,48 @@ class QCRulesTests(unittest.TestCase):
 
     def test_ground_rule_skips_frames_without_points(self) -> None:
         self.assertEqual(check_ground([_car(0, 0, 0, z=3.0)], lambda _f: None, QCConfig()), [])
+
+    def test_ground_rule_does_not_flag_car_on_ramped_road(self) -> None:
+        xs = np.arange(-15.0, 32.0, 0.4)
+        ys = np.arange(-12.0, 12.0, 0.4)
+        g = np.stack(np.meshgrid(xs, ys, indexing="ij"), axis=-1).reshape(-1, 2)
+        ramp_z = np.where(g[:, 0] > 0.0, -1.7 + 0.04 * g[:, 0], -1.7)  # +0.8 m higher at x = 20 m
+        pts = np.column_stack([g, ramp_z])
+        # Car at x = 20 m seated right on the ramp (bottom at -0.9 m, centre z = -0.1 m)
+        car_on_ramp = _car(0, 20.0, 0.0, z=-0.1, shape_id=1)
+        issues = check_ground([car_on_ramp], lambda _f: pts, QCConfig())
+        self.assertEqual(issues, [])
+
+    def test_ground_rule_ignores_frame_pitch_far_away(self) -> None:
+        # The LiDAR pitches 1 degree on frame 1: the road and a car 40 m ahead both rise 0.7 m in sensor coordinates.
+        def pts(frame: int) -> np.ndarray:
+            g = _flat_ground(-1.7, half=45.0, step=0.5)
+            g[:, 2] += math.tan(math.radians(1.0 if frame == 1 else 0.0)) * g[:, 0]
+            return g
+        rise = math.tan(math.radians(1.0)) * 40.0
+        track = [_car(f, 40.0, 0.0, z=-0.9 + (rise if f == 1 else 0.0), shape_id=10 + f, track_id=7) for f in range(4)]
+        self.assertEqual(check_ground(track, pts, QCConfig()), [])
+
+    def test_ground_rule_flags_one_box_off_its_track(self) -> None:
+        ground = _flat_ground(-1.7, half=45.0, step=0.5)
+        track = [_car(f, 35.0 - f, 0.0, z=-0.9 + (0.5 if f == 2 else 0.0), shape_id=10 + f, track_id=7)
+                 for f in range(5)]
+        issues = check_ground(track, lambda _f: ground, QCConfig())
+        self.assertEqual([(i.frame, i.severity, i.value > 0) for i in issues], [(2, "REVIEW", True)])
+
+    def test_ground_rule_reports_a_floating_track_once(self) -> None:
+        ground = _flat_ground(-1.7)
+        track = [_car(f, 5.0 + f, 0.0, z=-0.2, shape_id=10 + f, track_id=7) for f in range(4)]  # 0.7 m up
+        issues = check_ground(track, lambda _f: ground, QCConfig())
+        self.assertEqual([(i.track_id, i.severity) for i in issues], [(7, "POOR")])
+        self.assertIn("Cả track", issues[0].message)
+
+    def test_size_rule_reports_a_track_once_and_follows_the_guideline_table(self) -> None:
+        long_track = [_car(f, 0, 0, l=9.5, shape_id=10 + f, track_id=3) for f in range(5)]
+        slim_person = QCCuboid(frame=0, label="Pedestrian", box=(5, 0, -0.9, 0.38, 0.6, 1.75, 0.0), shape_id=20)
+        issues = check_size(long_track + [slim_person])
+        self.assertEqual([(i.track_id, i.frame) for i in issues], [(3, 0)])
+        self.assertIn("5 frame", issues[0].message)
 
     def test_duplicate_rule(self) -> None:
         issues = check_duplicates([
@@ -187,7 +229,10 @@ class QCApiTests(unittest.TestCase):
             self.assertEqual(body["box_count"], 3)
             self.assertTrue(body["ground_checked"])
             self.assertEqual(body["ground_frames_checked"], 1)
-            self.assertEqual(body["by_rule"], {"duplicate": 1, "floating_or_sunk": 1})
+            # The frame holds only road points, so every box is also reported as having (almost) none.
+            self.assertEqual(body["by_rule"], {"duplicate": 1, "floating_or_sunk": 1, "sparse": 3})
+            self.assertEqual(body["by_issue_type"]["UNCERTAIN_SCOPE"], 3)
+            self.assertEqual(body["by_criterion"]["Cuboid Accuracy"], 1)
             floating = next(i for i in body["issues"] if i["rule"] == "floating_or_sunk")
             self.assertEqual((floating["shape_id"], floating["severity"]), (3, "POOR"))
             # Read-only: the job's annotations are untouched.
@@ -299,24 +344,24 @@ class TrackSizeRuleTests(unittest.TestCase):
 
 
 class PrelabelHintTests(unittest.TestCase):
-    def test_hints_only_for_untouched_unsure_prelabels(self) -> None:
+    def test_hints_go_to_the_untouched_box_they_were_made_for(self) -> None:
         from app.modules.lidar_3d.qc_rules import check_prelabel_hints
 
-        def box(sid, source, **attrs):
-            return QCCuboid(frame=0, label="car", box=(sid * 10.0, 0, -0.9, 4.5, 1.9, 1.6, 0),
-                            shape_id=sid, source=source, attributes=attrs)
+        def box(sid, source, x):
+            return QCCuboid(frame=0, label="Car", box=(x, 0, -0.9, 4.5, 1.9, 1.6, 0), shape_id=sid, source=source)
 
-        boxes = [
-            box(1, "auto", lqs_score="0.31"),                    # low confidence
-            box(2, "auto", lqs_flag="POOR", lqs_score="0.80"),   # pipeline flag
-            box(3, "auto", size_clamped="max"),                  # size from the prior
-            box(4, "semi-auto", lqs_score="0.10"),               # already edited by a person
-            box(5, "auto", lqs_score="0.90", lqs_flag="GREEN"),  # confident
-            box(6, "manual"),
+        boxes = [box(1, "auto", 10.0), box(2, "semi-auto", 20.0), box(3, "auto", 30.0)]
+        hints = [
+            {"frame": 0, "label": "Car", "center": [10.2, 0.1, -0.9], "issue_type": "UNCERTAIN_CLASS", "message": "a"},
+            {"frame": 0, "label": "Car", "center": [20.0, 0.0, -0.9], "issue_type": "LOW_VISIBILITY", "message": "b"},
+            {"frame": 0, "label": "Car", "center": [33.0, 0.0, -0.9], "issue_type": "ATTRIBUTE_CHECK", "message": "c"},
+            {"frame": 1, "label": "Car", "center": [10.0, 0.0, -0.9], "issue_type": "UNCERTAIN_TRACK", "message": "d"},
         ]
-        issues = check_prelabel_hints(boxes, QCConfig())
-        self.assertEqual([i.shape_id for i in issues], [1, 2, 3])
-        self.assertTrue(all(i.severity == "REVIEW" for i in issues))
+        issues = check_prelabel_hints(boxes, hints, QCConfig())
+        # Box 2 was edited by a person; the third hint's box has moved; nothing on frame 1.
+        self.assertEqual([(i.shape_id, i.issue_type, i.criterion) for i in issues],
+                         [(1, "UNCERTAIN_CLASS", "Taxonomy & Completeness")])
+        self.assertTrue(issues[0].message.startswith("Auto label: "))
 
     def test_track_attributes_are_read_from_keyframes(self) -> None:
         cuboid = [0, 0, -0.9, 0, 0, 0, 4.5, 1.9, 1.6, 0, 0, 0, 0, 0, 0, 0]

@@ -157,6 +157,17 @@ class TestNuScenesProfile(unittest.TestCase):
         self.assertEqual(_resolve_3d_label("Cyclist", labels), "bicycle")
         self.assertEqual(_resolve_3d_label("traffic_cone", labels), "movable_object.trafficcone")
 
+    def test_resolve_3d_label_guideline_names(self) -> None:
+        labels = [CVATLabelInfo(id=i, name=n, type="cuboid") for i, n in enumerate(
+            ["Car", "Truck", "Trailer", "Bus", "Construction_vehicle", "Pedestrian", "Two_wheels", "Barrier"])]
+        self.assertEqual(_resolve_3d_label("bicycle", labels), "Two_wheels")
+        self.assertEqual(_resolve_3d_label("motorcycle", labels), "Two_wheels")
+        self.assertEqual(_resolve_3d_label("construction_vehicle", labels), "Construction_vehicle")
+        self.assertEqual(_resolve_3d_label("barrier", labels), "Barrier")
+        self.assertIsNone(_resolve_3d_label("traffic_cone", labels))
+        own = [CVATLabelInfo(id=1, name="bicycle", type="cuboid"), CVATLabelInfo(id=2, name="Two_wheels", type="cuboid")]
+        self.assertEqual(_resolve_3d_label("bicycle", own), "bicycle")
+
     def test_multicam_zip_context_image_download(self) -> None:
         state = MockCVATState()
         state.add_task(

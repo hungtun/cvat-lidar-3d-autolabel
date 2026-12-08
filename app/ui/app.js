@@ -685,7 +685,14 @@
     floating_or_sunk: "Floating / sunk",
     duplicate: "Duplicate box",
     track_flip: "180° flip in track",
-    track_size: "Size jump in track",
+    track_size: "Size off the track's size (>5%)",
+    size_table: "Not in the size table (4.3)",
+    taxonomy: "Class name",
+    out_of_range: "Out of range",
+    near_range: "Near the range limit",
+    track_gap: "Hidden, then same track ID",
+    occluded_check: "Occluded vs LiDAR",
+    sparse: "Too few points",
     prelabel_hint: "Check first",
   };
 
@@ -744,7 +751,8 @@
         sev.textContent = issue.severity.charAt(0) + issue.severity.slice(1).toLowerCase();
         const where = document.createElement("span");
         where.className = "qc-where";
-        where.textContent = `Frame ${issue.frame} · ${issue.label}${issue.track_id != null ? ` · track #${issue.track_id}` : issue.shape_id != null ? ` · #${issue.shape_id}` : ""}`;
+        where.textContent = `Frame ${issue.frame} · ${issue.label}${issue.track_id != null ? ` · track #${issue.track_id}` : issue.shape_id != null ? ` · #${issue.shape_id}` : ""}${issue.issue_type ? ` · ${issue.issue_type}` : ""}`;
+        if (issue.criterion) where.title = `Guideline: ${issue.criterion}`;
         const what = document.createElement("span");
         what.className = "qc-what";
         what.textContent = `${QC_RULE_NAMES[issue.rule] || issue.rule}: ${issue.message}`;
