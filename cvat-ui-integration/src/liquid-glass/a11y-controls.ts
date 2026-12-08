@@ -86,6 +86,16 @@ const BUTTONS: ButtonSpec[] = [
     { sel: '.cvat-context-image-setup-button', name: 'Choose the camera for this view', popup: true },
 ];
 
+// Header buttons that lack a hover tooltip when their text label is hidden below 1440px.
+const HEADER_TITLES: { sel: string; title: string }[] = [
+    { sel: '.cvat-annotation-header-menu-button', title: 'Menu' },
+    { sel: '.cvat-annotation-header-multiframe-button', title: 'Multi-frame view' },
+    { sel: '.cvat-annotation-header-global-map-button', title: 'Global map' },
+    { sel: '.cvat-annotation-header-fullscreen-button', title: 'Fullscreen' },
+    { sel: '.cvat-annotation-header-info-button', title: 'Job info' },
+    { sel: '.cvat-annotation-header-filters-button', title: 'Filters' },
+];
+
 // Real buttons and inputs that only lack a name.
 const NAMES: { sel: string; name: string }[] = [
     { sel: '.cvat-canvas3d-perspective-arrow-directions-icons-up', name: 'Tilt camera up' },
@@ -127,6 +137,12 @@ function apply(): void {
     for (const { sel, name } of NAMES) {
         document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
             if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', name);
+        });
+    }
+    for (const { sel, title } of HEADER_TITLES) {
+        document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
+            if (!el.getAttribute('title')) el.setAttribute('title', title);
+            if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', title);
         });
     }
 }

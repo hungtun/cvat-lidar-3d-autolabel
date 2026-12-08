@@ -65,12 +65,12 @@
     white-space: pre-line;
 }
 
-@media (min-width: 1280px) {
+@media (min-width: 1440px) {
     .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-header-multiframe-button,
     .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-header-global-map-button {
         width: auto;
         min-width: 60px;
-        padding: 0 6px;
+        padding: 0 5px;
         white-space: nowrap;
     }
 }
