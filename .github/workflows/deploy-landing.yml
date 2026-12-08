@@ -1,0 +1,230 @@
+name: Build, Push (Docker Hub & GHCR) & Deploy Landing Page (Azure VM)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'landing/**'
+      - '.github/workflows/deploy-landing.yml'
+  workflow_dispatch:
+    inputs:
+      deploy_azure:
+        description: 'Deploy landing image to Azure VM via SSH after build'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-landing:
+    name: Build & Push cvat-landing (Docker Hub & GHCR)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare image metadata & login URL
+        id: meta
+        env:
+          VITE_MICVAT_LOGIN_URL: ${{ vars.VITE_MICVAT_LOGIN_URL || secrets.VITE_MICVAT_LOGIN_URL }}
+          CVAT_HOST: ${{ vars.CVAT_HOST || secrets.CVAT_HOST }}
+        run: |
+          echo "owner=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')" >> "${GITHUB_OUTPUT}"
+          echo "short_sha=$(git rev-parse --short HEAD)" >> "${GITHUB_OUTPUT}"
+
+          if [ -n "${VITE_MICVAT_LOGIN_URL}" ]; then
+            login_url="${VITE_MICVAT_LOGIN_URL}"
+          elif [ -n "${CVAT_HOST}" ]; then
+            case "${CVAT_HOST}" in
+              http://*|https://*)
+                login_url="${CVAT_HOST%/}/auth/login"
+                ;;
+              *)
+                login_url="http://${CVAT_HOST}:8080/auth/login"
+                ;;
+            esac
+          else
+            login_url="http://localhost:8080/auth/login"
+          fi
+          echo "login_url=${login_url}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push landing image
+        uses: docker/build-push-action@v6
+        with:
+          context: landing
+          file: landing/Dockerfile
+          push: true
+          build-args: |
+            VITE_MICVAT_LOGIN_URL=${{ steps.meta.outputs.login_url }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-landing:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-landing:sha-${{ steps.meta.outputs.short_sha }}
+            ghcr.io/${{ steps.meta.outputs.owner }}/cvat-landing:latest
+            ghcr.io/${{ steps.meta.outputs.owner }}/cvat-landing:sha-${{ steps.meta.outputs.short_sha }}
+          cache-from: type=gha,scope=cvat-landing
+          cache-to: type=gha,mode=max,scope=cvat-landing
+
+  deploy-azure-landing:
+    name: Deploy Landing Page to Azure VM
+    needs: [build-landing]
+    if: github.event_name == 'push' || inputs.deploy_azure
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Azure & Docker Hub secrets
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          missing=()
+          [ -z "${AZURE_HOST}" ] && missing+=("AZURE_HOST")
+          [ -z "${AZURE_USER}" ] && missing+=("AZURE_USER")
+          [ -z "${AZURE_SSH_KEY}" ] && missing+=("AZURE_SSH_KEY")
+          [ -z "${DOCKERHUB_USERNAME}" ] && missing+=("DOCKERHUB_USERNAME")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "ERROR: Missing required GitHub Secrets: ${missing[*]}" >&2
+            exit 1
+          fi
+
+      - name: Prepare SSH key & known_hosts
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${AZURE_SSH_KEY}" > ~/.ssh/azure_deploy_key
+          chmod 600 ~/.ssh/azure_deploy_key
+          ssh-keyscan -p "${AZURE_SSH_PORT}" -H "${AZURE_HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Upload landing compose file to Azure VM
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          AZURE_DEPLOY_DIR: ${{ secrets.AZURE_DEPLOY_DIR }}
+        run: |
+          REMOTE_DEPLOY_DIR="${AZURE_DEPLOY_DIR:-cvat-lidar-3d-autolabel}"
+          ssh \
+            -i ~/.ssh/azure_deploy_key \
+            -p "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "${AZURE_USER}@${AZURE_HOST}" \
+            "mkdir -p '${REMOTE_DEPLOY_DIR}/landing'"
+          scp \
+            -i ~/.ssh/azure_deploy_key \
+            -P "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            landing/docker-compose.landing.yml \
+            "${AZURE_USER}@${AZURE_HOST}:${REMOTE_DEPLOY_DIR}/landing/"
+
+      - name: Authenticate Docker Hub on Azure VM
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "${DOCKERHUB_TOKEN}" ]; then
+            echo "DOCKERHUB_TOKEN is empty; skipping docker login on Azure VM."
+            exit 0
+          fi
+          printf '%s\n' "${DOCKERHUB_TOKEN}" | ssh \
+            -i ~/.ssh/azure_deploy_key \
+            -p "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "${AZURE_USER}@${AZURE_HOST}" \
+            "docker login -u '${DOCKERHUB_USERNAME}' --password-stdin"
+
+      - name: Pull & deploy cvat_landing container on Azure VM
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          AZURE_DEPLOY_DIR: ${{ secrets.AZURE_DEPLOY_DIR }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          LANDING_PORT: ${{ vars.LANDING_PORT || secrets.LANDING_PORT || '1412' }}
+        run: |
+          ssh \
+            -i ~/.ssh/azure_deploy_key \
+            -p "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "${AZURE_USER}@${AZURE_HOST}" \
+            bash -s -- "${DOCKERHUB_USERNAME}" "${LANDING_PORT}" "${AZURE_DEPLOY_DIR}" <<'EOF'
+          set -euo pipefail
+
+          DOCKERHUB_USERNAME="$1"
+          LANDING_PORT="$2"
+          DEPLOY_DIR="$(cd "${3:-$HOME/cvat-lidar-3d-autolabel}" && pwd)"
+
+          cd "${DEPLOY_DIR}/landing"
+
+          export CVAT_LANDING_IMAGE="${DOCKERHUB_USERNAME}/cvat-landing:latest"
+          export LANDING_PORT
+
+          echo "=== [1/3] Pulling ${CVAT_LANDING_IMAGE} ==="
+          docker compose -f docker-compose.landing.yml pull
+
+          echo "=== [2/3] Starting cvat_landing on port ${LANDING_PORT} ==="
+          docker compose -f docker-compose.landing.yml up -d --force-recreate
+
+          echo "=== [3/3] Verifying cvat_landing health ==="
+          healthy=0
+          for i in $(seq 1 15); do
+            if curl -fsS "http://127.0.0.1:${LANDING_PORT}/healthz" >/dev/null 2>&1; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "${healthy}" -ne 1 ]; then
+            echo "ERROR: cvat_landing failed health check on port ${LANDING_PORT}!" >&2
+            docker logs --tail 50 cvat_landing >&2 || true
+            exit 1
+          fi
+
+          docker image prune -f >/dev/null 2>&1 || true
+          docker ps --filter "name=cvat_landing" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+          echo "Landing page deploy succeeded on port ${LANDING_PORT}."
+          EOF
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/azure_deploy_key

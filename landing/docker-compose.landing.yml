@@ -1,0 +1,7 @@
+services:
+  cvat_landing:
+    container_name: cvat_landing
+    image: "${CVAT_LANDING_IMAGE:-sual/cvat-landing:latest}"
+    restart: always
+    ports:
+      - "127.0.0.1:${LANDING_PORT:-1412}:8080"
