@@ -91,6 +91,20 @@ class QCRulesTests(unittest.TestCase):
         issues = check_ground([car_on_ramp], lambda _f: pts, QCConfig())
         self.assertEqual(issues, [])
 
+    def test_ground_rule_does_not_take_an_awning_for_the_road(self) -> None:
+        # A person under a flat awning 2.2 m up: the awning is all the ring sees, the road shows as a few points.
+        xs, ys = np.meshgrid(np.arange(-4.0, 4.0, 0.2), np.arange(-4.0, 4.0, 0.2))
+        awning = np.stack([xs.ravel() + 10.0, ys.ravel(), np.full(xs.size, 0.5)], axis=1)
+        road = np.array([[10.0 + r * math.cos(a), r * math.sin(a), -1.7]
+                         for r in (0.6, 0.9, 1.2) for a in np.linspace(0, 2 * math.pi, 4, endpoint=False)])
+        person = QCCuboid(frame=0, label="Pedestrian", box=(10.0, 0.0, -0.82, 0.6, 0.6, 1.76, 0.0), shape_id=1)
+        ground = _flat_ground(-1.7, half=8.0)
+        ground = ground[np.hypot(ground[:, 0] - 10.0, ground[:, 1]) > 4.5]
+        pts = np.vstack([ground, awning, road])
+        self.assertEqual(check_ground([person], lambda _f: pts, QCConfig()), [])
+        lax = QCConfig(ground_under_road_max_pts=10 ** 6)
+        self.assertEqual([i.value < 0 for i in check_ground([person], lambda _f: pts, lax)], [True])
+
     def test_ground_rule_ignores_frame_pitch_far_away(self) -> None:
         # The LiDAR pitches 1 degree on frame 1: the road and a car 40 m ahead both rise 0.7 m in sensor coordinates.
         def pts(frame: int) -> np.ndarray:

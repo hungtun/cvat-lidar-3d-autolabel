@@ -219,6 +219,7 @@ class QCConfig:
     ground_road_max_m: float = 25.0    # the road around a box (Fit ground L1) is judged only this close to the sensor
     ground_track_min_boxes: int = 2    # a track's offset from the road needs the road seen on this many of its boxes
     ground_jump_frames: int = 2        # a box's height is compared with its track's boxes this many frames away
+    ground_under_road_max_pts: int = 3 # this many points under a road found above a box: not the road
     duplicate_iou_review: float = 0.30
     duplicate_iou_poor: float = 0.60
     duplicate_ios_review: float = 0.70
@@ -385,7 +386,7 @@ def check_ground(
 
     Elsewhere the height is not judged. On the nuScenes GT this flags 0.1 % of boxes instead of 25 %.
     """
-    from app.modules.lidar_3d.tools.ground import GroundConfig, ego_plane, fit_ground, plane_z
+    from app.modules.lidar_3d.tools.ground import GroundConfig, crop_xy, ego_plane, fit_ground, plane_z
     from app.modules.lidar_3d.tools.pointcloud_cache import FrameCloud
 
     gcfg = GroundConfig()
@@ -417,8 +418,17 @@ def check_ground(
                 continue
             others = [box9(o) for o in frame_boxes if o is not b]
             res = fit_ground(box9(b), cloud, cfg=gcfg, force="L1", exclude=others)
-            if res.box9 is not None and res.sunk_share <= gcfg.max_sunk_share:
-                road_gap[_box_key(b)] = -res.dz
+            if res.box9 is None or res.sunk_share > gcfg.max_sunk_share:
+                continue
+            if res.dz > 0.0 and res.plane is not None:
+                # "Sunk": the level found must be solid. LiDAR points under it, in the ring L1 looked at, mean it is
+                # an awning or a platform above the object, not the road it stands on.
+                reach = math.hypot(0.5 * b.box[3], 0.5 * b.box[4]) + gcfg.ring_gap_m + gcfg.ring_m
+                near = crop_xy(cloud.points, box9(b), reach)
+                under = near[:, 2] < plane_z(res.plane, near[:, 0], near[:, 1]) - cfg.float_gap_review_m
+                if int(np.count_nonzero(under)) >= cfg.ground_under_road_max_pts:
+                    continue
+            road_gap[_box_key(b)] = -res.dz
 
     def severity(gap: float) -> str:
         return "POOR" if abs(gap) >= cfg.float_gap_poor_m else "REVIEW"

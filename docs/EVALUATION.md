@@ -133,24 +133,24 @@ nhiêu. Script chỉ đọc, không ghi gì vào CVAT.
 
 | Job (scene) | Box | Kích thước | Nổi / chìm | Trùng | Lật 180° | Báo nhầm thêm |
 | --- | --- | --- | --- | --- | --- | --- |
-| 73 (scene-0103) | 1514 | 100% | 95% | 93% | 99% | 0,61% |
+| 73 (scene-0103) | 1514 | 100% | 95% | 93% | 99% | 0,55% |
 | 74 (scene-0916) | 2063 | 100% | 98% | 97% | 97% | 0,33% |
 | 75 (scene-0061) | 2093 | 100% | 99% | 98% | 98% | 0,40% |
 
-Lỗi nổi/chìm giả lệch 0,45–1,0 m. Ngưỡng 0,30 m bắt thêm 1–2 điểm nhưng báo nhầm thêm 0,5–0,9%. Ngưỡng 0,50 m chỉ
+Lỗi nổi/chìm giả lệch 0,45–1,0 m. Ngưỡng 0,30 m bắt thêm 1–2 điểm nhưng báo nhầm thêm 0,5–0,8%. Ngưỡng 0,50 m chỉ
 bắt được 87–88%. "Báo nhầm thêm" phần lớn là các box kề box bị gây lỗi trong cùng track.
 
 **QC báo gì trên chính GT** (annotation đúng theo guideline, chưa gây lỗi):
 
 | Luật | Job 73 | Job 74 | Job 75 | Nhận xét |
 | --- | --- | --- | --- | --- |
-| `floating_or_sunk` | 6 (trước 386) | 4 (trước 553) | 2 | Luật mới, xem bên dưới |
+| `floating_or_sunk` | 5 (trước 386) | 4 (trước 553) | 2 | Luật mới, xem bên dưới |
 | `size_abnormal` | 2 (trước 65) | 2 (trước 37) | 0 | Luật mới, xem bên dưới |
 | `occluded_check` | 56 | 81 | 32 | Đúng một phần: box GT bật `occluded` theo camera nhưng LiDAR vẫn thấy rõ, hoặc ngược lại |
 | `size_table` | 20 | 10 | 18 | Box GT nuScenes nằm ngoài bảng 4.3 của guideline |
 | `near_range` / `sparse` | 33 | 16 | 56 | Gợi ý xem lại, đúng như thiết kế |
 | `duplicate` | 0 | 0 | 13 | Cặp box GT chồng nhau, chưa xem |
-| **Box bị gắn ít nhất một lỗi** | **113 (7,5%, trước 33%)** | **110 (5,3%, trước 31%)** | **110 (5,3%)** | |
+| **Box bị gắn ít nhất một lỗi** | **112 (7,4%, trước 33%)** | **110 (5,3%, trước 31%)** | **110 (5,3%)** | |
 
 QC chạy 11–17 giây mỗi job (khoảng 40 frame) khi đã có point cloud.
 
@@ -165,6 +165,8 @@ Fit ground lệch đáy GT trên 0,3 m ở 4% box gần (dưới 20 m, nguồn L
 - **Cả track lệch đường:** trung vị khoảng cách đáy–đường trên các box mà Fit ground thấy đường quanh hộp ở ba phía
   (L1, trong 25 m), cần ít nhất 2 box. Mỗi track báo một lần. Box đơn lẻ (không thuộc track) cũng xét theo cách này.
 - Nơi không thấy đường quanh hộp thì không xét độ cao tuyệt đối.
+- Khi kết luận hộp "chìm", mặt đường tìm được phải đặc: còn từ 3 điểm LiDAR nằm dưới nó trong vành quanh hộp thì đó là
+  mái che hoặc bục phía trên vật (gặp ở một người đi bộ GT bị báo chìm 2,1 m), không phải đường.
 
 **Luật kích thước mới:**
 - Kích thước mà bảng 4.3 của guideline chấp nhận (cộng sai số cho phép) thì không coi là bất thường.
