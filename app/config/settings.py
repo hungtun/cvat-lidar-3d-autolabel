@@ -43,6 +43,8 @@ class AppSettings(BaseModel):
     cvat_org: str = ""
     cvat_verify_ssl: bool = True
 
+    gemini_api_key: str = Field(default="", repr=False)  # reads the labeling guideline (app/guideline)
+
     autolabel_host: str = "127.0.0.1"
     autolabel_port: int = 8766
     device: str = "auto"
@@ -149,6 +151,7 @@ def load_settings(env_path: Optional[Path] = None, root_dir: Optional[Path] = No
         cvat_token=get_val("CVAT_TOKEN", ""),
         cvat_org=get_val("CVAT_ORG", "").strip(),
         cvat_verify_ssl=_parse_bool(get_val("CVAT_VERIFY_SSL", "true"), default=True),
+        gemini_api_key=get_val("GEMINI_API_KEY", "").strip(),
         autolabel_host=get_val("AUTOLABEL_HOST", "127.0.0.1"),
         autolabel_port=port,
         device=get_val("AUTOLABEL_DEVICE", "auto"),

@@ -1,54 +1,155 @@
 # Kế hoạch dùng VLM đọc guideline cho Auto Label 3D
 
-## Mục tiêu
+Sơ đồ từng bước: [GUIDELINE_PRELABEL_WORKFLOW.md](GUIDELINE_PRELABEL_WORKFLOW.md).
 
-Khi nhóm cập nhật guideline, người phụ trách đưa bản mới vào dự án. VLM đọc toàn bộ tài liệu, gồm chữ, bảng, hình minh họa và ngoại lệ. Trước lần pre-label tiếp theo, người chạy thấy phiên bản nào sẽ được dùng, điều gì thay đổi trong nhãn và điểm nào còn cần làm rõ. Khi chạy, pipeline 3D dùng bộ quy tắc đã lưu cho phiên bản đó. VLM chỉ tham gia ở bước đọc guideline.
+## Vấn đề
 
-Mốc đầu tiên cần chứng minh một việc cụ thể. Trên cùng một đoạn xe con mất quan sát, đổi guideline từ “tối đa 2 frame” sang “tối đa 3 frame” phải làm xuất hiện hộp ở đúng ba frame quy định. Đây là phép thử về việc **làm đúng guideline**. Độ chính xác nhận diện xe, đầu–đuôi và kích thước là các chỉ số của một phép đánh giá riêng.
+Pre-label hiện làm theo quy ước chuẩn của nuScenes, viết sẵn trong code. Ở công ty, guideline thường bắt đầu bằng một bản tạm rồi được cập nhật nhiều lần trong lúc gán nhãn. Pre-label không biết có bản mới, vẫn gán theo quy ước cũ, nên nhãn sai so với guideline hiện hành và annotator phải sửa tay cùng một lỗi trên mọi cảnh.
 
-## Điểm xuất phát
+## Ý tưởng
 
-- **Repo chính.** [Cấu hình nuScenes](../app/modules/lidar_3d/nuscenes_tuned_config.json) đặt `gap_fill_max_frames` bằng 2 cho các lớp dùng chung tracker. [Tracker](../app/modules/lidar_3d/nuscenes_tracker.py) đếm số frame thiếu giữa hai lần quan sát thuộc cùng track. [Adapter 3D](../app/modules/lidar_3d/adapter.py) nạp cấu hình và tạo mốc `outside` để CVAT biết lúc nào phải ẩn hộp. Cần nối phiên bản guideline vào luồng này và kiểm trên nhãn xuất ra.
-- **Bản thử cục bộ.** Trong thư mục `../cvat-lidar-3d-Test-autolabel-guideline` đã có bộ đọc Word, đọc ảnh theo mục, lưu phiên bản, đối chiếu điều khoản và ghi lại nguồn. Kết quả 8/8 ghi trong báo cáo thử dùng câu trả lời soạn sẵn. Có thể tái sử dụng các phần đó và phải thử riêng khả năng đọc của VLM thật.
+VLM đọc guideline rồi chỉnh pre-label làm theo. Guideline đổi thì VLM đọc lại, chỉnh lại, chạy lại.
 
-## Các bước triển khai
+1. Người dùng tải guideline lên.
+2. VLM đọc toàn bộ và điền các thông số mà pipeline cho phép chỉnh.
+3. Màn hình hiện VLM hiểu thế nào. Không có bước duyệt, nhưng nếu VLM hiểu sai thì người chạy thấy trước khi bấm Start.
+4. Pre-label chạy theo các thông số đó, không gọi VLM nữa.
 
-| Bước | Việc cần làm | Khi nào xong |
-|---|---|---|
-| 1. Chốt ví dụ và đáp án | Viết hai guideline mẫu v1, v2 và đánh dấu trước frame nào phải có hộp, frame nào phải trống. Dùng cùng dữ liệu và cùng kết quả phát hiện đầu vào cho hai lần chạy. | Người phụ trách có thể đọc guideline và tự điền được bảng nghiệm thu bên dưới. |
-| 2. Đọc toàn bộ phiên bản | Đưa phần đọc tài liệu từ bản thử sang repo chính. Bắt đầu với Word có bảng và ảnh. Khi tài liệu dài, đọc theo mục rồi đối chiếu các mục liên quan, ví dụ và ngoại lệ. Nếu tài liệu là phụ lục, ghép với bản gốc mà phụ lục chỉ định. | Mỗi điều khoản có vị trí để mở lại trong nguồn. Trang hoặc hình đọc lỗi được chỉ rõ. Cả điều khoản thêm, sửa và bỏ đều xuất hiện khi so hai phiên bản. |
-| 3. Chuyển điều khoản thành hành vi | Lập bảng khả năng nhỏ ngay trong code. Mỗi dòng ghi pipeline biết làm gì, áp dụng cho lớp nào, cần dữ liệu gì, nhận tham số nào và có ca kiểm thử nào. VLM đề xuất cách áp dụng, code đối chiếu với bảng. Thêm khả năng đầu tiên là ngưỡng nội suy riêng cho lớp xe con. | Quy tắc rõ và được hỗ trợ sinh ra cấu hình hợp lệ. Giá trị 3 dành cho xe con chỉ đổi hành vi của lớp đó. Khi bổ sung khả năng mới, người sửa code cập nhật dòng tương ứng cùng ca kiểm thử. |
-| 4. Nối vào luồng Auto Label | Bổ sung chọn phiên bản trong [giao diện](../app/ui/app.js). Bước kiểm tra trước khi chạy hiển thị thay đổi và điểm còn vướng. Khi tạo job, [job runner](../app/pipeline/job_runner.py) lưu bản sao của quy tắc, mã nhận dạng nội dung tài liệu và cấu hình thực thi. Adapter lấy ngưỡng từ bản sao này. | Phiên bản hiển thị trước khi chạy khớp phiên bản job sử dụng. Hai job dùng v1 và v2 đồng thời vẫn cho đúng kết quả riêng. Chạy lại job với cùng phiên bản dùng bản đã lưu, số lần gọi VLM khi pre-label bằng 0. |
-| 5. Chạy thử và nghiệm thu | Chạy ca kiểm thử có đáp án soạn sẵn để bắt lỗi code. Sau đó cho VLM thật đọc hai tài liệu mẫu từ đầu, đối chiếu với đáp án của người phụ trách, rồi chạy qua tracker, xuất track và xem các frame trong một task CVAT thử. | Báo cáo riêng kết quả đọc guideline và kết quả hộp theo frame. Ghi rõ lỗi ở bước đọc tài liệu, ghép track, nội suy hay xuất CVAT để sửa đúng chỗ. |
+**Phạm vi bản đầu:** VLM chỉ đọc guideline để chỉnh thông số. Việc nhìn ảnh từng vật để chọn lớp, ví dụ tách công nhân khỏi người đi bộ, để lại làm hướng mở rộng.
 
-## Khi nào áp dụng, khi nào hỏi
+**Ngoài phạm vi:** giúp detector nhìn thấy thêm vật. VLM giúp nhãn khớp guideline, không làm detector giỏi hơn.
 
-| Điều khoản ví dụ | Cách xử lý |
+## Những điều VLM chỉnh được
+
+Người gán hộp là pipeline, nên VLM chỉ chỉnh được những gì pipeline có chỗ để chỉnh. Bản đầu có năm thông số, chọn theo những gì guideline hay quy định. Khi gặp thay đổi mới trong guideline thật thì thêm dòng vào bảng này.
+
+| Thông số | Ví dụ trong guideline | Hiện trạng trong code | Cần làm |
+|---|---|---|---|
+| Khoảng cách gán tối đa theo lớp | "Rào chắn gán đến 40 m" | Viết cứng, trùng lặp ở `nuscenes_pipeline.py` và `nuscenes_tracker.py` | Gộp về một chỗ trong cấu hình. Tối đa 60 m, vì pipeline bỏ điểm LiDAR xa hơn |
+| Số frame được nội suy theo lớp | "Xe con mất dấu tối đa 3 frame thì vẫn giữ hộp" | `gap_fill_max_frames` = 2, dùng chung mọi lớp | Cho đặt riêng từng lớp, tối đa 6. Trên 3 frame thì tracker cũng phải chờ lâu hơn, vì hiện nó đóng track của xe đang chạy khi mất quá 3 frame |
+| Tên lớp trong guideline | "Two_wheels: xe máy, xe đạp" | Pipeline chỉ khớp tên giống sẵn. Task dùng lớp `Two_wheels` thì mọi xe máy và xe đạp bị bỏ, không báo gì | Đổi tên lớp của pipeline sang tên trong guideline |
+| Bỏ một lớp | "Không gán cọc tiêu" | Chưa có | Bỏ lớp đó khỏi nhãn xuất ra |
+| Người ngồi trên xe hai bánh | "Người lái và xe là một hộp" | `enable_rider_coupling`, đang bật | Dùng luôn |
+
+Các lớp pipeline biết: `car`, `truck`, `bus`, `trailer`, `construction_vehicle`, `pedestrian`, `motorcycle`, `bicycle`, `traffic_cone`, `barrier`.
+
+## VLM trả về gì
+
+VLM nhận toàn bộ guideline cùng bảng thông số ở trên và trả về hai danh sách:
+
+- **Sẽ áp dụng:** thông số, lớp, giá trị và câu gốc trong guideline.
+- **Chưa làm theo được:** điều khoản và lý do. Gồm điều pipeline chưa có thông số tương ứng và câu không nói rõ giá trị, ví dụ "xe khuất ngắn thì giữ hộp".
+
+Quy tắc:
+
+- Guideline không nhắc tới thông số nào thì thông số đó giữ mặc định nuScenes. VLM không tự nghĩ ra con số.
+- Mỗi lần đọc bắt đầu lại từ mặc định, nên phải tải lên **toàn bộ** guideline, không chỉ phần mới sửa.
+- Code kiểm lại câu trả lời: thông số và lớp phải có trong bảng, giá trị nằm trong khoảng cho phép, câu gốc có thật trong phần chữ của tài liệu và chứa đúng con số hoặc tên lớp đó. Mục nào không đạt thì chuyển sang "chưa làm theo được".
+- Guideline ghi hai giá trị khác nhau cho cùng một thứ thì không dùng giá trị nào, cả hai được liệt kê để sửa guideline.
+- Vì vậy guideline nên ghi thẳng con số và đơn vị pipeline dùng: "3 frame" thay vì "ba frame" hay "1,5 giây".
+
+## Backend
+
+| File | Việc |
 |---|---|
-| “Với xe con, nội suy khi cùng xe có quan sát ở cả hai đầu và thiếu tối đa 3 frame liên tiếp ở giữa.” | Khi pipeline đã hỗ trợ ngưỡng theo lớp và có đủ hai quan sát cùng track, áp dụng giá trị 3. |
-| “Xe khuất ngắn thì giữ hộp.” | Trả về câu hỏi gắn với đúng mục của tài liệu. Chẳng hạn “Ngắn là tối đa mấy frame? Nếu xe chưa xuất hiện trở lại thì có giữ hộp không?” Lưu câu trả lời cùng phiên bản để lần chạy sau dùng lại. |
-| “Chỉ nội suy khi xác nhận xe bị một vật khác che.” | Ý nghĩa đã rõ. Một đoạn mất quan sát cũng có thể do detector bỏ sót. Nếu pipeline chỉ biết track có khoảng trống, ghi rõ cần bổ sung khả năng xác nhận vật che trước khi áp dụng điều khoản này. |
+| `app/guideline/document.py` | Tách chữ, bảng và ảnh từ file Word. Viết gọn lại từ bản thử |
+| `app/guideline/vlm.py` | Gửi guideline cho VLM và nhận câu trả lời. Viết mới |
+| `app/guideline/settings.py` | Bảng thông số và kiểm câu trả lời. Viết mới |
+| `app/guideline_api.py` | Các API bên dưới, theo mẫu `app/tools_api.py` |
 
-Chỉ kích hoạt bản mới cho phạm vi chạy khi các điều khoản ảnh hưởng đến phạm vi đó đã có cách thực hiện. Nếu nguồn đọc lỗi, hai mục mâu thuẫn hoặc còn thiếu khả năng, hiển thị đúng lý do. Bản đang sử dụng vẫn sẵn cho các job chọn rõ phiên bản đó. Lần chạy cũ giữ bản quy tắc riêng để có thể kiểm tra lại về sau. Dự án chưa khai báo guideline tiếp tục dùng cấu hình mặc định hiện có.
+| API | Việc |
+|---|---|
+| `POST /api/guidelines` | Nhận file `.docx`, lưu lại và cho VLM đọc ở luồng nền |
+| `GET /api/guidelines` | Danh sách guideline, trạng thái đọc, kết quả VLM hiểu |
+| `POST /api/guidelines/{id}/read` | Đọc lại khi lỗi hoặc khi pipeline có thêm thông số |
+| `POST /api/jobs` | API đang có, nhận thêm `guideline_id`. Bỏ trống thì dùng mặc định nuScenes |
 
-## Ca nghiệm thu đầu tiên
+- **VLM.** Dùng Gemini (`gemini-3.8-flash`), mỗi guideline một lần gọi. Khóa `GEMINI_API_KEY` nằm trong `.env` trên máy chủ, không nhập trên giao diện.
+- **Lưu trữ.** File và kết quả đọc nằm ở `workspaces/guidelines/`, không vào Git. Tải lại đúng file cũ thì dùng kết quả đã có.
+- **Mỗi lần chạy giữ bản sao thông số** trong thư mục của nó. Guideline đổi sau đó không ảnh hưởng lần đang chạy, và sau này vẫn biết nhãn được tạo theo bản nào.
 
-Hai guideline giả lập quy định chỉ nội suy giữa hai quan sát của **cùng xe con**, tính theo số frame thiếu liên tiếp ở giữa. Nếu vượt ngưỡng thì để trống toàn bộ khoảng thiếu. Cả hai đều yêu cầu dừng hộp nếu chưa thấy xe trở lại. v1 đặt ngưỡng 2, v2 đặt ngưỡng 3. Đây là đáp án dự kiến để triển khai, chưa phải kết quả đã đo.
+## Frontend
 
-| Dữ liệu đầu vào | Nhãn mong đợi với v1 | Nhãn mong đợi với v2 |
+Làm trong dashboard Auto Label (`app/ui/`), thêm một khối ở bước Run, phía trên nút Start. Code để ở file mới `app/ui/guideline.js`. Không cần patch thêm CVAT.
+
+```text
+Guideline  [ guideline_v2.docx ▾ ]   [Upload]
+
+What the VLM understood
+  Barrier: label up to 40 m (default 30 m)          "Rào chắn gán đến 40 m"
+  Car: fill gaps up to 3 frames (default 2)         "Xe con mất dấu tối đa 3 frame..."
+Not applied, left to annotators
+  Short occlusion: the guideline gives no number    "Xe khuất ngắn thì giữ hộp"
+
+[Start auto-labeling]
+```
+
+- Chọn sẵn guideline tải lên gần nhất. Danh sách có thêm mục "nuScenes default".
+- Đang đọc thì hiện thời gian và chưa cho bấm Start.
+- Đọc lỗi thì báo lỗi và có nút đọc lại. Không tự chuyển sang bản cũ, vì người chạy sẽ tưởng đang dùng bản mới.
+
+## Cần xong trước khi đưa lên máy chủ chung
+
+- **Kiểm tra đăng nhập cho sidecar.** API phải từ chối khi chưa đăng nhập. Đề xuất dùng phiên đăng nhập CVAT của trình duyệt, cần thử trên CVAT thật.
+- **Gửi guideline tới Gemini:** đã được phép (2026-12-08). Guideline thật vẫn chỉ để trên máy, không đưa vào Git.
+
+## Nghiệm thu
+
+Soạn hai guideline giả lập v1 và v2, chạy cùng dữ liệu và cùng kết quả phát hiện đầu vào. Các bảng dưới là đáp án mong đợi, chưa phải kết quả đã đo.
+
+**Ca 1, khoảng cách rào chắn.** v1 ghi 30 m, v2 ghi 40 m.
+
+| Rào chắn mà detector thấy ở | v1 | v2 |
+|---|---|---|
+| 25 m | Có hộp | Có hộp |
+| 35 m | Không | Có hộp |
+| 45 m | Không | Không |
+
+**Ca 2, nội suy xe con.** v1 cho tối đa 2 frame, v2 cho tối đa 3 frame. Vượt ngưỡng thì để trống cả khoảng.
+
+| Dữ liệu đầu vào | v1 | v2 |
 |---|---|---|
 | Thấy cùng xe ở frame 10 và 13 | Có hộp ở 11, 12 | Có hộp ở 11, 12 |
-| Thấy cùng xe ở frame 10 và 14 | Trống ở 11–13 | Có hộp ở 11, 12, 13, cùng ID với xe ở hai đầu |
+| Thấy cùng xe ở frame 10 và 14 | Trống ở 11–13 | Có hộp ở 11–13, cùng ID |
 | Thấy cùng xe ở frame 10 và 15 | Trống ở 11–14 | Trống ở 11–14 |
 | Thấy xe lần cuối ở frame 10, clip kết thúc ở 13 | Trống ở 11–13 | Trống ở 11–13 |
-| Thấy xe A ở 10 rồi thấy xe B ở 14 | Không nối A với B | Không nối A với B |
+| Thấy xe A ở 10 rồi xe B ở 14 | Không nối | Không nối |
+| Cùng xe ở 10 và 14, độ tin cậy sát ngưỡng lọc | Giữ track | Giữ track, có hộp ở 11–13 |
 
-Kiểm thêm một lớp ngoài phạm vi, chẳng hạn xe tải, và một bản guideline chỉ sửa câu chữ. Cả hai ca phải cho cùng nhãn như trước. Với ca 10–14, kiểm cả việc tracker ghép đúng xe ở hai đầu và việc CVAT thật sự hiện hoặc ẩn từng hộp. Nếu tracker gán hai ID khác nhau, ghi nhận lỗi ghép xe trước khi đánh giá bước nội suy.
+Dòng cuối là một lỗi cần sửa. Hộp nội suy có độ tin cậy thấp hơn hộp thật và đang được tính vào trung bình của track, nên thêm hộp nội suy có thể làm cả track bị lọc mất. Cách sửa là không tính hộp nội suy vào trung bình đó.
 
-Khi báo cáo, ghi số điều khoản VLM diễn giải đúng trên tổng số điều khoản mẫu, liệt kê từng chỗ hiểu sai và đếm số frame có hộp thừa hoặc thiếu so với bảng. Ca 10–14 đạt khi v1 có 0/3 hộp, v2 có 3/3 hộp ở khoảng thiếu và cả hai giữ đúng ID ở hai đầu.
+**Ca đối chứng.** Các lớp không được nhắc tới giữ nguyên nhãn. Guideline chỉ sửa câu chữ cho ra cùng thông số. Câu mơ hồ nằm ở mục "chưa làm theo được".
 
-## Thứ tự bàn giao
+**Hai con số cần báo cáo:**
 
-Triển khai theo bốn commit cục bộ có thể kiểm tra độc lập. Commit 1 gồm hai guideline mẫu, đáp án và bộ đọc tài liệu. Commit 2 gồm bảng khả năng, quy tắc theo lớp và xử lý điều khoản chưa rõ. Commit 3 nối phiên bản vào giao diện, job và tracker. Commit 4 bổ sung ca kiểm tra xuyên suốt và ghi lại kết quả nghiệm thu. Chỉ đưa tài liệu giả lập vào Git. Guideline nội bộ và kết quả chạy trên dữ liệu công ty nằm trong workspace cục bộ.
+1. **VLM hiểu đúng bao nhiêu:** số điều khoản đọc đúng trên tổng số, kèm từng chỗ hiểu sai. Đo bằng VLM thật, không dùng câu trả lời soạn sẵn.
+2. **Annotator đỡ bao nhiêu việc:** số hộp phải thêm hoặc xóa tay để đạt v2, khi pre-label chạy theo v1 so với chạy theo v2.
 
-Sau khi ví dụ đầu tiên đạt đáp án ở cả bước đọc lẫn bước xuất nhãn, chọn điều khoản tiếp theo từ một thay đổi guideline thực tế. Bảng khả năng sẽ lớn dần theo những thao tác dự án thật sự dùng.
+Theo ghi chú của bản thử, scene-0061 của nuScenes mini có 46 rào chắn ở khoảng 30–40 m, dùng được cho ca 1. Pipeline bắt được bao nhiêu trong số đó thì chưa đo.
+
+## Thứ tự làm
+
+Xong mỗi việc thì dừng để duyệt rồi mới làm tiếp.
+
+| Việc | Nội dung | Xong khi | Trạng thái |
+|---|---|---|---|
+| 1 | Guideline giả lập, bộ đọc Word, gọi VLM, bảng thông số | Câu trả lời VLM soạn sẵn cho ra đúng thông số của v1 và v2 | Xong. Còn sửa sau: hỏi VLM từng dòng để không sót, đọc hai lần rồi so |
+| 2 | Pipeline nhận năm thông số | Ca 1, ca 2 và ca đối chứng đạt. Không chọn guideline thì nhãn y như trước | Chưa làm |
+| 3 | Thử VLM thật trên guideline giả lập và guideline thật | Có số điều khoản đọc đúng. Làm sớm vì cả ý tưởng phụ thuộc vào bước này | Chờ `GEMINI_API_KEY` |
+| 4 | Kiểm tra đăng nhập cho sidecar | Gọi API khi chưa đăng nhập bị từ chối | Chưa làm |
+| 5 | API và khối Guideline trên dashboard | Tải lên, xem VLM hiểu gì, chạy và thấy đúng nhãn trong CVAT | Chưa làm |
+| 6 | Đo số hộp phải sửa tay | Có bảng so sánh v1 và v2 trên cảnh thật | Chưa làm |
+
+Guideline giả lập ở `tests/fixtures/guideline/`: `v1.docx`, `v2.docx`, và `v1_reworded.docx` là v1 viết lại câu chữ để làm ca đối chứng cho việc 3. Thử một file bằng VLM thật (cần khóa, có tốn phí):
+
+```bash
+python scripts/read_guideline.py tests/fixtures/guideline/v2.docx
+```
+
+Bản thử cũ ở `../cvat-lidar-3d-Test-autolabel-guideline` làm theo hướng so phiên bản, duyệt rồi khóa, nên không dùng lại. Chỉ bộ đọc Word được giữ, sau khi rút gọn.
+
+## Hướng mở rộng
+
+- **VLM nhìn ảnh từng vật** để chọn lớp theo guideline, cho các thay đổi như tách công nhân khỏi người đi bộ. Cách này gọi VLM trong lúc chạy nên chậm và tốn hơn.
+- Nhận file PDF.
+- Rà lại nhãn cũ khi guideline đổi.
