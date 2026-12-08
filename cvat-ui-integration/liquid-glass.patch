@@ -65,3 +65,25 @@ index 2e2f8ad..7d42dce 100644
  ));
  
  window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
+diff --git a/cvat-ui/src/components/signing-common/signing-layout.tsx b/cvat-ui/src/components/signing-common/signing-layout.tsx
+--- a/cvat-ui/src/components/signing-common/signing-layout.tsx
++++ b/cvat-ui/src/components/signing-common/signing-layout.tsx
+@@ -10,6 +10,7 @@ import { Col, Row } from 'antd/lib/grid';
+ import Title from 'antd/lib/typography/Title';
+ import CVATLogo from 'components/common/cvat-logo';
+ import SVGSigningBackground from '../../assets/signing-background.svg';
++import ThemeToggle from 'liquid-glass/theme-toggle';
+ 
+ interface SignInLayoutComponentProps {
+     children: JSX.Element | JSX.Element[];
+@@ -75,8 +76,9 @@ function SignInLayout(props: SignInLayoutComponentProps): JSX.Element {
+             <SVGSigningBackground className='cvat-signing-background' />
+             <Header className='cvat-signing-header'>
+                 <Row className='cvat-signing-header-logo-wrapper' justify='center' align='middle'>
+-                    <Col {...logoSizes}>
++                    <Col {...logoSizes} className='cvat-signing-header-inner'>
+                         <CVATLogo />
++                        <ThemeToggle />
+                     </Col>
+                 </Row>
+             </Header>

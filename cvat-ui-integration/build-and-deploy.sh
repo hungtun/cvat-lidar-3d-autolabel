@@ -225,6 +225,8 @@ if [ "$BUILD_UI" -eq 1 ]; then
   mkdir -p "$STAGE_DIR/cvat-ui/src/components/common"
   cp "$SCRIPT_DIR/src/components/common/auto-label-button.tsx" \
      "$STAGE_DIR/cvat-ui/src/components/common/auto-label-button.tsx"
+  cp "$SCRIPT_DIR/src/components/common/auto-label-queue.tsx" \
+     "$STAGE_DIR/cvat-ui/src/components/common/auto-label-queue.tsx"
   cp "$SCRIPT_DIR/src/components/common/cvat-logo.tsx" \
      "$STAGE_DIR/cvat-ui/src/components/common/cvat-logo.tsx"
   cp "$SCRIPT_DIR/src/components/common/cvat-logo.scss" \
@@ -246,10 +248,30 @@ if [ "$BUILD_UI" -eq 1 ]; then
   fi
 
   if [ "$APPLY_GLASS" -eq 1 ]; then
-    echo "[UI 4b/5] Applying Liquid Glass theme..."
+    echo "[UI 4b/5] Applying Mi - CVAT Paper/Lab theme & browser favicon..."
     cp -R "$SCRIPT_DIR/src/liquid-glass" "$STAGE_DIR/cvat-ui/src/liquid-glass"
     git -C "$STAGE_DIR" apply --check "$SCRIPT_DIR/liquid-glass.patch"
     git -C "$STAGE_DIR" apply "$SCRIPT_DIR/liquid-glass.patch"
+    # Inject static SVG favicon, editorial fonts, and "Mi - CVAT" title before first paint
+    if [ -f "$STAGE_DIR/cvat-ui/src/index.html" ]; then
+      python3 - "$STAGE_DIR/cvat-ui/src/index.html" <<'PYEOF'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1])
+html = p.read_text(encoding='utf-8')
+favicon = (
+    '        <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,'
+    "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E"
+    "%3Crect width='32' height='32' rx='6' fill='%23F4F1EA'/%3E"
+    "%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23181816' stroke-width='1.6' stroke-dasharray='3 2.5'/%3E"
+    "%3Ccircle cx='16' cy='16' r='3.6' fill='%23C93F1A'/%3E%3C/svg%3E\" />\n"
+    '        <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700'
+    '&family=JetBrains+Mono:wght@400;500;600'
+    '&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />\n'
+)
+html = html.replace('<title>Computer Vision Annotation Tool</title>', favicon + '        <title>Mi - CVAT</title>')
+p.write_text(html, encoding='utf-8')
+PYEOF
+    fi
   else
     echo "[UI 4b/5] Skipping Liquid Glass theme (--no-glass)."
   fi

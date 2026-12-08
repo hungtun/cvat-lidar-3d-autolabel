@@ -26,54 +26,62 @@
 // tokens, so the two read as one product.
 
 // ---------------------------------------------------------------------------
-// Tokens: light.
+// Tokens: Paper (light, default — synchronized with Mi - CVAT landing page).
 // ---------------------------------------------------------------------------
 html.cvat-lg {
-    --lg-page-base: #f5f7fa;
-    --lg-card: #ffffff;
-    --lg-raised: #eceff4;
-    --lg-ink: #111827;
-    --lg-ink-2: #4b5565;
-    --lg-ink-3: #596275;
-    --lg-ink-vibrant: #3b4352;
-    --lg-line: rgba(17, 24, 39, 8%);
-    --lg-line-strong: rgba(17, 24, 39, 14%);
-    --lg-control-border: rgba(17, 24, 39, 48%);
-    --lg-hover: rgba(17, 24, 39, 5%);
-    --lg-track: rgba(17, 24, 39, 4%);
-    --lg-input: #ffffff;
+    --lg-page-base: #f4f1ea;
+    --lg-card: #f9f7f2;
+    --lg-raised: #ebe6dc;
+    --lg-ink: #11110f;
+    --lg-ink-2: #2b2925;
+    --lg-ink-3: #4e4b43;
+    --lg-ink-vibrant: #1c1b18;
+    --lg-line: rgba(17, 17, 15, 12%);
+    --lg-line-strong: rgba(17, 17, 15, 24%);
+    --lg-control-border: rgba(17, 17, 15, 32%);
+    --lg-hover: rgba(17, 17, 15, 5%);
+    --lg-track: rgba(17, 17, 15, 6%);
+    --lg-input: #fbf9f4;
 
-    --lg-accent: #5b45e0;
-    --lg-on-accent: #ffffff;
+    // Precision optical accents (Leica / Braun drafting palette)
+    --lg-signal: #c93f1a;
+    --lg-cobalt: #16407a;
+    --lg-sage: #1e5948;
+    --lg-ochre: #8c5508;
 
-    // Primary action: ink, not accent, so colour stays meaningful.
-    --lg-primary: #111827;
-    --lg-primary-ink: #ffffff;
-    --lg-primary-hover: #273244;
+    --lg-accent: var(--lg-signal);
+    --lg-on-accent: #f4f1ea;
 
-    // Controls drawn over the (always dark) 3D canvas: thin dark glass in both modes.
-    --lg-chip: rgba(17, 20, 28, 62%);
-    --lg-chip-solid: rgba(17, 20, 28, 88%);
-    --lg-chip-line: rgba(238, 240, 245, 12%);
-    --lg-chip-hover: rgba(238, 240, 245, 12%);
+    // Primary action: deep ink pill/button, matching the landing page CTA.
+    --lg-primary: #11110f;
+    --lg-primary-ink: #f4f1ea;
+    --lg-primary-hover: #2b2925;
 
-    --lg-shadow-sm: 0 1px 2px rgba(0, 0, 0, 5%);
-    --lg-shadow-md: 0 8px 24px rgba(0, 0, 0, 6%);
+    // Controls drawn over the (always dark) 3D canvas: warm obsidian vellum in both modes.
+    --lg-chip: rgba(22, 21, 19, 74%);
+    --lg-chip-solid: rgba(22, 21, 19, 92%);
+    --lg-chip-line: rgba(247, 244, 236, 16%);
+    --lg-chip-hover: rgba(247, 244, 236, 14%);
 
-    // Glass tiers. Fill + filter; the *-solid values are the fallbacks.
-    // 80 / 84%: over the black canvas the worst case still keeps --lg-ink-2 near 4.5:1.
-    --lg-glass-mid: rgba(255, 255, 255, 80%);
-    --lg-glass-thick: rgba(255, 255, 255, 84%);
+    --lg-shadow-sm: 0 1px 2px rgba(17, 17, 15, 5%);
+    --lg-shadow-md: 0 10px 30px -10px rgba(17, 17, 15, 12%), 0 1px 2px rgba(17, 17, 15, 5%);
+
+    // Translucent vellum glass tiers (matches landing page .vellum).
+    --lg-glass-mid: rgba(249, 247, 242, 86%);
+    --lg-glass-thick: rgba(244, 241, 234, 92%);
     --lg-glass-mid-solid: var(--lg-card);
     --lg-glass-thick-solid: var(--lg-card);
-    --lg-blur-thin: blur(12px) saturate(160%);
-    --lg-blur-mid: blur(20px) saturate(170%);
-    --lg-blur-thick: blur(28px) saturate(180%);
-    // A bright top edge: light catching the material.
-    --lg-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 60%);
-    --lg-glass-line: rgba(17, 24, 39, 10%);
-    --lg-glass-shadow-mid: 0 8px 24px rgba(15, 23, 42, 10%);
-    --lg-glass-shadow-thick: 0 18px 48px rgba(15, 23, 42, 16%);
+    --lg-blur-thin: blur(12px) saturate(135%);
+    --lg-blur-mid: blur(16px) saturate(140%);
+    --lg-blur-thick: blur(22px) saturate(145%);
+    --lg-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 72%);
+    --lg-glass-line: rgba(17, 17, 15, 14%);
+    --lg-glass-shadow-mid: 0 10px 30px -10px rgba(17, 17, 15, 14%), 0 1px 2px rgba(17, 17, 15, 6%);
+    --lg-glass-shadow-thick: 0 20px 52px -12px rgba(17, 17, 15, 20%);
+
+    --lg-font-sans: "Be Vietnam Pro", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --lg-font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+    --lg-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
     --lg-r-sm: 6px;
     --lg-r-ctl: 8px;
@@ -87,68 +95,87 @@ html.cvat-lg {
     color-scheme: light;
 }
 
+html.cvat-lg[data-lg-tone='cobalt'],
 html.cvat-lg[data-lg-tone='ocean'] {
-    --lg-accent: #076f7a;
+    --lg-accent: #16407a;
 }
 
-html.cvat-lg[data-lg-tone='sunset'] {
-    --lg-accent: #b53b0a;
+html.cvat-lg[data-lg-tone='sage'] {
+    --lg-accent: #1e5948;
+}
+
+html.cvat-lg[data-lg-tone='signal'],
+html.cvat-lg[data-lg-tone='sunset'],
+html.cvat-lg[data-lg-tone='aurora'] {
+    --lg-accent: #c93f1a;
 }
 
 // ---------------------------------------------------------------------------
-// Tokens: dark (default).
+// Tokens: Lab (dark — warm Leica darkroom slate, zero blue-purple neon).
 // ---------------------------------------------------------------------------
 html.cvat-lg[data-lg-mode='dark'] {
-    --lg-page-base: #0b0d14;
-    --lg-card: #11141c;
-    --lg-raised: #1a1e28;
-    --lg-ink: #eef0f5;
-    --lg-ink-2: #a3a9b8;
-    --lg-ink-3: #8a93a8;
-    --lg-ink-vibrant: #c4c9d4;
-    --lg-line: rgba(238, 240, 245, 8%);
-    --lg-line-strong: rgba(238, 240, 245, 14%);
-    --lg-control-border: rgba(238, 240, 245, 38%);
-    --lg-hover: rgba(238, 240, 245, 6%);
-    --lg-track: rgba(238, 240, 245, 4%);
-    --lg-input: rgba(238, 240, 245, 4%);
+    --lg-page-base: #161513;
+    --lg-card: #1e1c19;
+    --lg-raised: #272420;
+    --lg-ink: #f7f4ec;
+    --lg-ink-2: #d6d1c6;
+    --lg-ink-3: #a6a094;
+    --lg-ink-vibrant: #eae5da;
+    --lg-line: rgba(247, 244, 236, 12%);
+    --lg-line-strong: rgba(247, 244, 236, 22%);
+    --lg-control-border: rgba(247, 244, 236, 32%);
+    --lg-hover: rgba(247, 244, 236, 6%);
+    --lg-track: rgba(247, 244, 236, 6%);
+    --lg-input: rgba(247, 244, 236, 5%);
 
-    --lg-accent: #8b7bff;
-    --lg-on-accent: #0b0d14;
+    --lg-signal: #f06e48;
+    --lg-cobalt: #7baaf0;
+    --lg-sage: #64b89e;
+    --lg-ochre: #e8ac4e;
 
-    --lg-primary: #eef0f5;
-    --lg-primary-ink: #0b0d14;
+    --lg-accent: var(--lg-signal);
+    --lg-on-accent: #161513;
+
+    --lg-primary: #f7f4ec;
+    --lg-primary-ink: #161513;
     --lg-primary-hover: #ffffff;
 
     --lg-shadow-sm: none;
-    --lg-shadow-md: none;
+    --lg-shadow-md: 0 14px 36px -10px rgba(0, 0, 0, 50%);
 
-    --lg-glass-mid: rgba(26, 30, 40, 80%);
-    --lg-glass-thick: rgba(17, 20, 28, 84%);
+    --lg-glass-mid: rgba(30, 28, 25, 86%);
+    --lg-glass-thick: rgba(22, 21, 19, 92%);
     --lg-glass-mid-solid: var(--lg-raised);
     --lg-glass-thick-solid: var(--lg-card);
-    --lg-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 10%);
-    --lg-glass-line: rgba(238, 240, 245, 12%);
-    --lg-glass-shadow-mid: 0 8px 24px rgba(0, 0, 0, 35%);
-    --lg-glass-shadow-thick: 0 18px 48px rgba(0, 0, 0, 45%);
+    --lg-glass-edge: inset 0 1px 0 rgba(247, 244, 236, 9%);
+    --lg-glass-line: rgba(247, 244, 236, 14%);
+    --lg-glass-shadow-mid: 0 12px 32px rgba(0, 0, 0, 45%);
+    --lg-glass-shadow-thick: 0 22px 54px rgba(0, 0, 0, 58%);
 
     color-scheme: dark;
 }
 
+html.cvat-lg[data-lg-mode='dark'][data-lg-tone='cobalt'],
 html.cvat-lg[data-lg-mode='dark'][data-lg-tone='ocean'] {
-    --lg-accent: #2bb3bf;
+    --lg-accent: #7baaf0;
 }
 
-html.cvat-lg[data-lg-mode='dark'][data-lg-tone='sunset'] {
-    --lg-accent: #f07a4a;
+html.cvat-lg[data-lg-mode='dark'][data-lg-tone='sage'] {
+    --lg-accent: #64b89e;
+}
+
+html.cvat-lg[data-lg-mode='dark'][data-lg-tone='signal'],
+html.cvat-lg[data-lg-mode='dark'][data-lg-tone='sunset'],
+html.cvat-lg[data-lg-mode='dark'][data-lg-tone='aurora'] {
+    --lg-accent: #f06e48;
 }
 
 html.cvat-lg {
     --lg-accent-text: var(--lg-accent);
-    --lg-accent-soft: color-mix(in srgb, var(--lg-accent) 14%, transparent);
-    --lg-accent-line: color-mix(in srgb, var(--lg-accent) 55%, transparent);
-    // The page carries a faint, static wash of the tone: what the glass frosts.
-    --lg-page: color-mix(in srgb, var(--lg-accent) 3%, var(--lg-page-base));
+    --lg-accent-soft: color-mix(in srgb, var(--lg-accent) 13%, transparent);
+    --lg-accent-line: color-mix(in srgb, var(--lg-accent) 52%, transparent);
+    // Keep the exact pure warm alabaster (#f4f1ea) / Leica slate (#161513) surface.
+    --lg-page: var(--lg-page-base);
 }
 
 // Solid materials: the flat surfaces replace every glass tier.
@@ -210,12 +237,12 @@ html.cvat-lg-switching *::after {
 }
 
 @mixin lg-chip {
-    color: #eef0f5;
+    color: #f7f4ec;
     border: 0;
     background: var(--lg-chip);
     -webkit-backdrop-filter: var(--lg-blur-thin);
     backdrop-filter: var(--lg-blur-thin);
-    box-shadow: 0 0 0 1px var(--lg-chip-line), inset 0 1px 0 rgba(255, 255, 255, 8%);
+    box-shadow: 0 0 0 1px var(--lg-chip-line), inset 0 1px 0 rgba(247, 244, 236, 9%);
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +295,11 @@ html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn.cvat-annotation-
     border-color: transparent;
     background: var(--lg-hover);
     color: var(--lg-ink);
+}
+
+// CVAT fills the menu icon white for its black button; on the transparent button it follows the text.
+html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn.cvat-annotation-header-menu-button svg {
+    fill: currentColor;
 }
 
 html.cvat-lg .ant-layout-header.cvat-annotation-header .ant-btn-link.cvat-annotation-header-autolabel-button {
@@ -777,19 +809,19 @@ html.cvat-lg .ant-select-item {
     border-radius: var(--lg-r-ctl);
 }
 
-// Tooltips are dark in both modes; 80% keeps white text legible over a white page.
+// Tooltips are warm Leica obsidian in both modes for crisp legibility over Paper & Lab.
 html.cvat-lg .ant-tooltip .ant-tooltip-inner {
     border-radius: var(--lg-r-sm);
-    background: rgba(26, 30, 40, 80%);
+    background: rgba(22, 21, 19, 90%);
     -webkit-backdrop-filter: var(--lg-blur-thin);
     backdrop-filter: var(--lg-blur-thin);
-    color: #eef0f5;
-    box-shadow: 0 0 0 1px rgba(238, 240, 245, 10%);
+    color: #f7f4ec;
+    box-shadow: 0 0 0 1px rgba(247, 244, 236, 12%);
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
     html.cvat-lg .ant-tooltip .ant-tooltip-inner {
-        background: #1a1e28;
+        background: #1e1c19;
     }
 }
 
@@ -2132,5 +2164,553 @@ html.cvat-lg [data-lg-button]:focus-visible {
 
     html.cvat-lg .cvat-actions-menu-button {
         white-space: nowrap;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mi - CVAT Landing Page Aesthetic Sync: Typography, Logo Dash, Tactile Pill,
+// Global Map, and Architectural Auth / Login Screens (Paper & Lab).
+// ---------------------------------------------------------------------------
+html.cvat-lg {
+    font-family: var(--lg-font-sans);
+
+    body {
+        font-family: var(--lg-font-sans);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+    }
+
+    ::selection {
+        background: var(--lg-signal);
+        color: #f4f1ea;
+    }
+
+    // Subtle archival cotton paper grain over the workspace chrome
+    body::after {
+        content: '';
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        pointer-events: none;
+        opacity: 0.024;
+        background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+        background-size: 180px 180px;
+    }
+
+    // Protect the signature Leica vermilion dash inside Mi - CVAT wordmark everywhere
+    .cvat-mi-logo-icon {
+        color: var(--lg-ink) !important;
+
+        svg.cvat-mi-logo {
+            fill: currentColor;
+        }
+
+        .cvat-mi-logo-dash {
+            fill: var(--lg-signal) !important;
+        }
+    }
+
+    // Paper / Lab tactile pill button in the main header (matches landing page)
+    .cvat-theme-toggle-button.ant-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 12px !important;
+        border-radius: 999px !important;
+        border: 1px solid var(--lg-line-strong) !important;
+        background: var(--lg-card) !important;
+        color: var(--lg-ink) !important;
+        font-family: var(--lg-font-mono);
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        box-shadow: var(--lg-shadow-sm);
+
+        .ant-btn-icon {
+            margin-inline-end: 0 !important;
+        }
+
+        .anticon {
+            color: var(--lg-signal) !important;
+            font-size: 13px;
+        }
+
+        &:hover {
+            border-color: var(--lg-signal) !important;
+            background: var(--lg-raised) !important;
+        }
+    }
+
+    // Disabled link buttons (e.g. Clear filters) must read muted, never active vermilion
+    .ant-btn.ant-btn-link:disabled,
+    .ant-btn.ant-btn-link.ant-btn-disabled {
+        color: var(--lg-ink-3) !important;
+        opacity: 0.45 !important;
+    }
+
+    // High-contrast semantic status counts & progress bars on Tasks / Projects lists
+    .cvat-task-completed-progress {
+        color: var(--lg-sage) !important;
+    }
+
+    .cvat-task-validation-progress {
+        color: var(--lg-ochre) !important;
+    }
+
+    .cvat-task-annotation-progress {
+        color: var(--lg-cobalt) !important;
+    }
+
+    .cvat-task-item-progress-wrapper .ant-progress-bg,
+    .cvat-project-item .ant-progress-bg {
+        background-color: var(--lg-cobalt) !important;
+    }
+
+    .cvat-task-item-progress-wrapper .ant-progress-success-bg,
+    .cvat-project-item .ant-progress-success-bg {
+        background-color: var(--lg-sage) !important;
+    }
+
+    // Editorial Newsreader display touch on top-level list headings
+    .cvat-tasks-page-top-bar h1,
+    .cvat-projects-page-top-bar h1,
+    .cvat-jobs-page-top-bar h1,
+    .cvat-models-page-top-bar h1,
+    .cvat-cloud-storages-page-top-bar h1 {
+        font-family: var(--lg-font-serif);
+        font-weight: 400;
+        letter-spacing: -0.02em;
+    }
+
+    // Monospace tabular precision for frame inputs, counters, and IDs
+    .cvat-player-frame-selector input,
+    .cvat-object-item-button-id,
+    .cvat-task-item-description .ant-typography-secondary,
+    .cvat-job-item-id {
+        font-family: var(--lg-font-mono);
+        font-variant-numeric: tabular-nums;
+    }
+
+    // Global Map overlay chrome sync (Paper / Lab)
+    .cvat-global-map {
+        background: var(--lg-page) !important;
+        color: var(--lg-ink) !important;
+    }
+
+    .cvat-global-map-header,
+    .cvat-global-map-player {
+        background: var(--lg-card) !important;
+        color: var(--lg-ink) !important;
+        border-color: var(--lg-line) !important;
+    }
+
+    .cvat-global-map-title {
+        font-family: var(--lg-font-serif);
+        font-size: 16px !important;
+        font-weight: 400 !important;
+        color: var(--lg-ink) !important;
+    }
+
+    .cvat-global-map-muted,
+    .cvat-global-map-pose,
+    .cvat-global-map-frame {
+        font-family: var(--lg-font-mono);
+        color: var(--lg-ink-2) !important;
+    }
+
+    .cvat-global-map-id {
+        background: var(--lg-glass-thick) !important;
+        border-color: var(--lg-line-strong) !important;
+        color: var(--lg-ink) !important;
+        font-family: var(--lg-font-mono) !important;
+    }
+
+    // -----------------------------------------------------------------------
+    // Auth / Login / Register / Password Reset — Full Landing-Page Redesign
+    // -----------------------------------------------------------------------
+    .cvat-signing-background {
+        display: none !important;
+    }
+
+    .ant-layout:has(> .cvat-signing-layout) {
+        position: relative;
+        min-height: 100vh;
+        overflow-x: clip;
+        background-color: var(--lg-page-base) !important;
+        // Subtle architectural BEV drafting grid + dashed LiDAR range rings + soft vermilion halo
+        background-image:
+            radial-gradient(ellipse 68% 64% at 24% 52%, color-mix(in srgb, var(--lg-signal) 8%, transparent) 0%, transparent 72%),
+            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 900' fill='none'%3E%3Ccircle cx='180' cy='460' r='130' stroke='%23181816' stroke-opacity='0.09' stroke-width='1'/%3E%3Ccircle cx='180' cy='460' r='250' stroke='%23181816' stroke-opacity='0.075' stroke-width='1' stroke-dasharray='6 6'/%3E%3Ccircle cx='180' cy='460' r='385' stroke='%23181816' stroke-opacity='0.055' stroke-width='1' stroke-dasharray='4 8'/%3E%3Cline x1='180' y1='40' x2='180' y2='880' stroke='%23181816' stroke-opacity='0.045' stroke-width='1'/%3E%3Cline x1='0' y1='460' x2='860' y2='460' stroke='%23181816' stroke-opacity='0.045' stroke-width='1'/%3E%3Ccircle cx='180' cy='460' r='3.5' fill='%23C93F1A' fill-opacity='0.28'/%3E%3C/svg%3E"),
+            linear-gradient(to right, var(--lg-line) 1px, transparent 1px),
+            linear-gradient(to bottom, var(--lg-line) 1px, transparent 1px) !important;
+        background-size: 100% 100%, min(96vw, 960px) auto, 48px 48px, 48px 48px !important;
+        background-position: center, left 6% center, center, center !important;
+        background-repeat: no-repeat, no-repeat, repeat, repeat !important;
+
+        // Corner '+' optical registration marks matching the landing page
+        &::before,
+        &::after {
+            position: fixed;
+            z-index: 2;
+            pointer-events: none;
+            font-family: var(--lg-font-mono);
+            font-size: 11px;
+            color: var(--lg-ink-3);
+            opacity: 0.6;
+        }
+
+        &::before {
+            content: '+   MI-CVAT · 3D LIDAR PLATFORM';
+            left: 28px;
+            bottom: 22px;
+            letter-spacing: 0.12em;
+        }
+
+        &::after {
+            content: 'SCALE 1:200 BEV   +';
+            right: 28px;
+            bottom: 22px;
+            letter-spacing: 0.12em;
+        }
+    }
+
+    &[data-lg-mode='dark'] .ant-layout:has(> .cvat-signing-layout) {
+        background-image:
+            radial-gradient(ellipse 68% 64% at 24% 52%, color-mix(in srgb, var(--lg-signal) 13%, transparent) 0%, transparent 72%),
+            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 900' fill='none'%3E%3Ccircle cx='180' cy='460' r='130' stroke='%23F7F4EC' stroke-opacity='0.10' stroke-width='1'/%3E%3Ccircle cx='180' cy='460' r='250' stroke='%23F7F4EC' stroke-opacity='0.08' stroke-width='1' stroke-dasharray='6 6'/%3E%3Ccircle cx='180' cy='460' r='385' stroke='%23F7F4EC' stroke-opacity='0.06' stroke-width='1' stroke-dasharray='4 8'/%3E%3Cline x1='180' y1='40' x2='180' y2='880' stroke='%23F7F4EC' stroke-opacity='0.05' stroke-width='1'/%3E%3Cline x1='0' y1='460' x2='860' y2='460' stroke='%23F7F4EC' stroke-opacity='0.05' stroke-width='1'/%3E%3Ccircle cx='180' cy='460' r='3.5' fill='%23F06E48' fill-opacity='0.36'/%3E%3C/svg%3E"),
+            linear-gradient(to right, var(--lg-line) 1px, transparent 1px),
+            linear-gradient(to bottom, var(--lg-line) 1px, transparent 1px) !important;
+    }
+
+    .cvat-signing-header {
+        z-index: 10;
+        background: transparent !important;
+        box-shadow: none !important;
+        padding: 24px 0 0 0 !important;
+        height: auto !important;
+        line-height: 1 !important;
+
+        .cvat-signing-header-inner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+        }
+
+        .cvat-theme-toggle-button.ant-btn {
+            height: 32px;
+            padding: 0 13px !important;
+            background: var(--lg-glass-thick) !important;
+            -webkit-backdrop-filter: var(--lg-blur-thin);
+            backdrop-filter: var(--lg-blur-thin);
+        }
+
+        // Preserve authentic brand colors & Leica vermilion dash (cancel CVAT's invert filter!)
+        .cvat-logo-icon {
+            filter: none !important;
+            color: var(--lg-ink) !important;
+        }
+
+        svg.cvat-mi-logo {
+            height: 17px !important;
+        }
+    }
+
+    .cvat-signing-layout {
+        min-height: 100vh;
+        background: transparent !important;
+        font-family: var(--lg-font-sans) !important;
+
+        > .ant-layout-content {
+            display: flex;
+            align-items: center;
+            min-height: 100vh;
+            padding: 72px 24px 56px;
+
+            > .ant-row {
+                width: 100%;
+                max-width: 1180px;
+                margin: 0 auto;
+            }
+        }
+    }
+
+    .cvat-signing-title {
+        padding-right: 48px;
+
+        .ant-typography {
+            color: var(--lg-ink) !important;
+            font-family: var(--lg-font-serif) !important;
+            font-size: clamp(42px, 4.4vw, 64px) !important;
+            font-weight: 400 !important;
+            line-height: 1.04 !important;
+            letter-spacing: -0.025em !important;
+        }
+
+        &::after {
+            content: '360° LiDAR · Global Map · Multi-Frame · QC';
+            display: block;
+            margin-top: 22px;
+            padding-top: 14px;
+            border-top: 1px solid var(--lg-line-strong);
+            font-family: var(--lg-font-mono);
+            font-size: 10.5px;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            white-space: nowrap;
+            color: var(--lg-ink-3);
+        }
+    }
+
+    .cvat-login-form-wrapper,
+    .cvat-register-form-wrapper,
+    .cvat-register-form-wrapper-extended,
+    .cvat-password-reset-form-wrapper {
+        border-radius: 16px !important;
+        border: 1px solid var(--lg-line-strong) !important;
+        background: var(--lg-glass-thick) !important;
+        -webkit-backdrop-filter: var(--lg-blur-thick);
+        backdrop-filter: var(--lg-blur-thick);
+        box-shadow: var(--lg-glass-edge), var(--lg-glass-shadow-thick) !important;
+        color: var(--lg-ink) !important;
+        padding: 40px 44px !important;
+        height: auto !important;
+        min-height: 460px;
+
+        h1, h2, .ant-typography {
+            color: var(--lg-ink);
+        }
+
+        h2.ant-typography {
+            font-family: var(--lg-font-serif) !important;
+            font-size: 38px !important;
+            font-weight: 400 !important;
+            letter-spacing: -0.02em !important;
+            line-height: 1.1 !important;
+            margin-bottom: 4px !important;
+        }
+
+        .cvat-signing-form,
+        .cvat-login-form,
+        .cvat-register-form,
+        .cvat-password-reset-form {
+            height: auto !important;
+            margin-top: 32px !important;
+
+            .ant-form-item:last-child:not(.cvat-credentials-form-item) {
+                position: static !important;
+                margin-top: 28px !important;
+            }
+        }
+
+        .cvat-login-form .ant-form-item:first-child {
+            margin-bottom: 24px !important;
+        }
+
+        .cvat-credentials-navigation {
+            margin-bottom: 22px !important;
+            font-size: 13px;
+            color: var(--lg-ink-2);
+
+            a,
+            .anticon {
+                color: var(--lg-ink) !important;
+                cursor: pointer;
+                transition: color var(--lg-fast) var(--lg-ease);
+
+                svg [fill='black'],
+                svg [fill='#000'],
+                svg [fill='#000000'] {
+                    fill: currentColor !important;
+                }
+
+                svg [stroke='black'],
+                svg [stroke='#000'],
+                svg [stroke='#000000'] {
+                    stroke: currentColor !important;
+                }
+
+                &:hover {
+                    color: var(--lg-signal) !important;
+                }
+            }
+        }
+
+        .cvat-credentials-link {
+            .ant-typography {
+                font-size: 13px;
+                font-weight: 500;
+                color: var(--lg-ink-2);
+            }
+
+            a {
+                color: var(--lg-ink) !important;
+                text-decoration: underline !important;
+                text-decoration-color: var(--lg-signal) !important;
+                text-decoration-thickness: 1.5px !important;
+                text-underline-offset: 3px;
+
+                &:hover {
+                    color: var(--lg-signal) !important;
+                }
+            }
+        }
+
+        .cvat-credentials-form-item {
+            height: auto !important;
+            min-height: 68px;
+            margin-bottom: 14px !important;
+
+            .ant-input-affix-wrapper {
+                background: transparent !important;
+                border: 0 !important;
+                border-radius: 0 !important;
+                box-shadow: 0 1px 0 0 var(--lg-line-strong) !important;
+                padding: 4px 0 !important;
+                transition: box-shadow 180ms var(--lg-ease) !important;
+            }
+
+            .ant-input-affix-wrapper:hover {
+                box-shadow: 0 1.5px 0 0 var(--lg-ink-2) !important;
+            }
+
+            .ant-input-affix-wrapper-focused,
+            .ant-input-affix-wrapper-focused:hover {
+                box-shadow: 0 2px 0 0 var(--lg-signal) !important;
+            }
+
+            .ant-input {
+                background: transparent !important;
+                color: var(--lg-ink) !important;
+                font-family: var(--lg-font-sans) !important;
+                font-size: 17px !important;
+                font-weight: 400;
+
+                &:-webkit-autofill,
+                &:-webkit-autofill:hover,
+                &:-webkit-autofill:focus {
+                    -webkit-text-fill-color: var(--lg-ink) !important;
+                    box-shadow: 0 0 0 1000px var(--lg-card) inset !important;
+                }
+            }
+
+            .ant-input-prefix .ant-typography {
+                color: var(--lg-ink-3) !important;
+                font-size: 16px !important;
+                font-family: var(--lg-font-sans) !important;
+            }
+
+            .ant-input-suffix,
+            .ant-input-password-icon {
+                color: var(--lg-ink-2) !important;
+
+                .anticon {
+                    color: inherit !important;
+                    cursor: pointer;
+                }
+
+                // ClearIcon ships with hardcoded fill="black" and <g opacity="0.2">
+                svg [fill='black'],
+                svg [fill='#000'],
+                svg [fill='#000000'] {
+                    fill: currentColor !important;
+                }
+
+                svg g[opacity] {
+                    opacity: 0.68 !important;
+                    transition: opacity var(--lg-fast) var(--lg-ease);
+                }
+
+                &:hover {
+                    color: var(--lg-ink) !important;
+
+                    svg g[opacity] {
+                        opacity: 0.95 !important;
+                    }
+                }
+            }
+        }
+
+        .cvat-credentials-form-item.ant-form-item-has-error .ant-input-affix-wrapper {
+            box-shadow: 0 1.5px 0 0 var(--lg-signal) !important;
+        }
+
+        .cvat-credentials-action-button.ant-btn {
+            height: 48px !important;
+            border-radius: 999px !important;
+            background: var(--lg-primary) !important;
+            color: var(--lg-primary-ink) !important;
+            font-family: var(--lg-font-sans) !important;
+            font-size: 14.5px !important;
+            font-weight: 600 !important;
+            letter-spacing: 0.01em;
+            border: 1px solid transparent !important;
+            transition: background-color var(--lg-fast) var(--lg-ease), transform var(--lg-fast) var(--lg-ease), opacity var(--lg-fast) var(--lg-ease) !important;
+
+            &:hover:not(:disabled) {
+                background: var(--lg-primary-hover) !important;
+                color: var(--lg-primary-ink) !important;
+                opacity: 0.94;
+            }
+
+            &:disabled {
+                opacity: 0.4;
+            }
+        }
+
+        .cvat-social-authentication-button.ant-btn {
+            border-radius: 999px !important;
+            border: 1px solid var(--lg-line-strong) !important;
+            background: var(--lg-card) !important;
+            color: var(--lg-ink) !important;
+        }
+    }
+
+    .cvat-register-form > .ant-row:first-child {
+        margin-inline: -10px !important;
+
+        > .ant-col-12 {
+            padding-inline: 10px !important;
+        }
+    }
+
+    // Editorial vermilion period only on statements (avoid "Forgot password?.")
+    .cvat-login-form-wrapper h2.ant-typography::after,
+    .cvat-password-reset-form-wrapper > .ant-row:nth-child(3) h2.ant-typography::after {
+        content: '.';
+        // Upstream CVAT wraps <Title level={2}> text with leading/trailing spaces
+        margin-left: -0.22em;
+        color: var(--lg-signal);
+    }
+
+    .cvat-password-reset-form-wrapper {
+        // Give flex-row heading cols full card width so trailing ::after '.' never wraps alone
+        > .ant-row > .ant-col {
+            flex: 1 1 100%;
+            max-width: 100%;
+        }
+
+        h2.ant-typography {
+            font-size: 32px !important;
+            line-height: 1.15 !important;
+            margin-top: 0 !important;
+            margin-bottom: 6px !important;
+        }
+
+        .cvat-password-reset-tip {
+            margin-bottom: 12px !important;
+            font-weight: 400 !important;
+
+            .ant-typography {
+                font-size: 13px;
+                color: var(--lg-ink-2) !important;
+            }
+        }
+    }
+
+    .cvat-reset-password-confirm-form .ant-input-prefix .anticon {
+        color: var(--lg-ink-3) !important;
     }
 }

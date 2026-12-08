@@ -53,6 +53,8 @@ import {
 } from '../edited-frames';
 import { ExportedCollectionLike, labelNamesMap } from '../limits';
 import { FrameCloud, loadFrameCloud } from '../pcd';
+import { PreviewData } from '../preview-dialog';
+import { runApplyRotationDelta } from '../sync-size';
 import { getObjectFrameSizeStatus, refreshSizeTimeline, useSizeTimeline } from '../timeline/store';
 import {
     GROUP_TITLES, IS_DEV_BUILD, TOOLS, ToolGroup, VfTool, isToolAvailable,
@@ -61,10 +63,17 @@ import {
     closeMultiFrame, setMultiFrameClientID, useMultiFrameState,
 } from './controller';
 import {
-    DEFAULT_VIEW_ZOOM, MAX_VIEW_ZOOM, MIN_VIEW_ZOOM, OrthoView, ViewZoomState,
+    DEFAULT_VIEW_ZOOM,
+    formatRotationDeltaSteps,
+    MAX_VIEW_ZOOM,
+    mergeRotationDeltaStep,
+    MIN_VIEW_ZOOM,
+    OrthoView,
+    RotationDeltaStep,
+    ViewZoomState,
 } from './edit-math';
 import { Cvat3DViewAppearance } from './render2d';
-import MultiFrameTile, { TileBoxState } from './tile';
+import MultiFrameTile, { TileBoxState, TileEditMeta } from './tile';
 import './multi-frame.scss';
 
 export type MultiFrameLayoutMode = 'grid4' | 'grid10' | 'grid30' | 'row';
@@ -79,6 +88,7 @@ interface CatalogObject {
 
 interface Props {
     onRunTool(toolId: string, clientID: number, frameOverride?: number): void;
+    onShowPreview?(title: string, work: Promise<PreviewData>, onApplied?: () => void): void;
 }
 
 const PAGE_SIZE: Record<MultiFrameLayoutMode, number> = {
@@ -118,7 +128,7 @@ function computeVisibleFrames(
 }
 
 export default function MultiFrameOverlay(props: Props): JSX.Element | null {
-    const { onRunTool } = props;
+    const { onRunTool, onShowPreview } = props;
     const dispatch = useDispatch();
 
     const mf = useMultiFrameState();
@@ -159,6 +169,11 @@ export default function MultiFrameOverlay(props: Props): JSX.Element | null {
     const [objectLocked, setObjectLocked] = useState(false);
     const [showAxes, setShowAxes] = useState(true);
     const [resetNonce, setResetNonce] = useState(0);
+    const [pendingRotDelta, setPendingRotDelta] = useState<{
+        clientID: number;
+        frame: number;
+        steps: RotationDeltaStep[];
+    } | null>(null);
 
     // Per-object zoom memory matching CVAT's sideViewsZoomMemory in cvat-canvas3d.
     const zoomMemoryRef = useRef<Map<number, ViewZoomState>>(new Map());
@@ -166,6 +181,24 @@ export default function MultiFrameOverlay(props: Props): JSX.Element | null {
 
     const prevOpenRef = useRef(false);
     const prevSelectedRef = useRef<number | null>(null);
+    const prevUndoLenRef = useRef(undoLen);
+
+    useEffect(() => {
+        if (undoLen < prevUndoLenRef.current) {
+            setPendingRotDelta(null);
+        }
+        prevUndoLenRef.current = undoLen;
+    }, [undoLen]);
+
+    useEffect(() => {
+        if (!mf.open) {
+            setPendingRotDelta(null);
+        }
+    }, [mf.open]);
+
+    useEffect(() => {
+        setPendingRotDelta(null);
+    }, [mf.clientID]);
 
     useEffect(() => {
         if (cvatSettings.orientX || cvatSettings.orientY || cvatSettings.orientZ) {
@@ -480,7 +513,7 @@ export default function MultiFrameOverlay(props: Props): JSX.Element | null {
         }
     }, [job, mf.clientID, currentFrame, perPage, totalPages, expandedFrame, dispatch]);
 
-    const handleEditCommit = useCallback(async (targetFrame: number, newPoints: number[]) => {
+    const handleEditCommit = useCallback(async (targetFrame: number, newPoints: number[], meta?: TileEditMeta) => {
         if (!job || mf.clientID === null) return;
         const targetID = mf.clientID;
 
@@ -510,6 +543,18 @@ export default function MultiFrameOverlay(props: Props): JSX.Element | null {
             await st.save();
             await dispatch(fetchAnnotationsAsync() as any);
             refreshSizeTimeline();
+
+            if (meta?.kind === 'rotate') {
+                setPendingRotDelta((prev) => {
+                    const base = prev && prev.clientID === targetID && prev.frame === targetFrame ? prev.steps : [];
+                    const merged = mergeRotationDeltaStep(base, { view: meta.view, deltaRad: meta.deltaRad });
+                    return merged.length ? { clientID: targetID, frame: targetFrame, steps: merged } : null;
+                });
+            } else {
+                setPendingRotDelta((prev) => (
+                    prev && (prev.clientID !== targetID || prev.frame !== targetFrame) ? null : prev
+                ));
+            }
         } catch (err: unknown) {
             notification.error({
                 message: `Could not update frame ${targetFrame}`,
@@ -555,38 +600,117 @@ export default function MultiFrameOverlay(props: Props): JSX.Element | null {
         selectedObj.frames.has(toolFrame),
     );
 
-    const applyToAllMenu = useMemo((): MenuProps => ({
-        items: [
-            {
-                key: 'apply-size-heading',
-                label: `Apply size + heading from F#${toolFrame} to other frames`,
-                disabled: !canApplyToAll,
-                onClick: () => {
-                    if (mf.clientID !== null) onRunTool('sync-size-heading', mf.clientID, toolFrame);
+    const activeRotDelta = useMemo(() => {
+        if (
+            !pendingRotDelta ||
+            mf.clientID === null ||
+            pendingRotDelta.clientID !== mf.clientID ||
+            pendingRotDelta.frame !== toolFrame ||
+            !pendingRotDelta.steps.length
+        ) {
+            return null;
+        }
+        return pendingRotDelta;
+    }, [pendingRotDelta, mf.clientID, toolFrame]);
+
+    const applyToAllMenu = useMemo((): MenuProps => {
+        const rotLabel = activeRotDelta ? formatRotationDeltaSteps(activeRotDelta.steps) : '';
+        const hasForwardFrames = Boolean(
+            selectedObj && Array.from(selectedObj.frames).some((f) => f > toolFrame),
+        );
+        const itemLabel = (title: string, hint: string): JSX.Element => (
+            <span className='vf-apply-menu-row'>
+                <span className='vf-apply-menu-title'>{title}</span>
+                <span className='vf-apply-menu-hint'>{hint}</span>
+            </span>
+        );
+        return {
+            items: [
+                {
+                    key: 'apply-size-heading',
+                    label: itemLabel(
+                        `Size + heading (F#${toolFrame} → all)`,
+                        'moving · keep XYZ, sync size & fix 180°',
+                    ),
+                    disabled: !canApplyToAll,
+                    onClick: () => {
+                        if (mf.clientID !== null) onRunTool('sync-size-heading', mf.clientID, toolFrame);
+                    },
                 },
-            },
-            {
-                key: 'apply-size',
-                label: `Apply size only from F#${toolFrame} to other frames`,
-                disabled: !canApplyToAll,
-                onClick: () => {
-                    if (mf.clientID !== null) onRunTool('sync-size', mf.clientID, toolFrame);
+                {
+                    key: 'apply-full-global',
+                    label: itemLabel(
+                        `Full 3D box (F#${toolFrame} → all)`,
+                        'parked · lock same XYZ, angles & size',
+                    ),
+                    disabled: !canApplyToAll,
+                    onClick: () => {
+                        if (mf.clientID !== null) onRunTool('apply-box-all', mf.clientID, toolFrame);
+                    },
                 },
-            },
-            {
-                key: 'apply-full-global',
-                label: `Apply full 3D box from F#${toolFrame} to other frames (parked)`,
-                disabled: !canApplyToAll,
-                onClick: () => {
-                    if (mf.clientID !== null) onRunTool('apply-box-all', mf.clientID, toolFrame);
+                {
+                    key: 'apply-orientation-all',
+                    label: itemLabel(
+                        `Orientation yaw/pitch/roll (F#${toolFrame} → all)`,
+                        'straight / parked · set same angles, keep XYZ',
+                    ),
+                    disabled: !canApplyToAll,
+                    onClick: () => {
+                        if (mf.clientID !== null) onRunTool('apply-orientation-all', mf.clientID, toolFrame);
+                    },
                 },
-            },
-        ],
-    }), [mf.clientID, toolFrame, canApplyToAll, onRunTool]);
+                { type: 'divider' as const },
+                {
+                    key: 'apply-rot-delta-all',
+                    label: activeRotDelta ?
+                        itemLabel(
+                            `Rotation Δ (${rotLabel}) · F#${toolFrame} → all`,
+                            'turning / offset · add +Δ° to every frame',
+                        ) :
+                        itemLabel(
+                            'Rotation Δ → all',
+                            'turning / offset · rotate a box first',
+                        ),
+                    disabled: !canApplyToAll || !activeRotDelta || !onShowPreview,
+                    onClick: () => {
+                        if (mf.clientID !== null && activeRotDelta && onShowPreview) {
+                            onShowPreview(
+                                `Apply rotation Δ (${rotLabel}) to all`,
+                                runApplyRotationDelta(mf.clientID, toolFrame, activeRotDelta.steps, 'all'),
+                                () => setPendingRotDelta(null),
+                            );
+                        }
+                    },
+                },
+                {
+                    key: 'apply-rot-delta-forward',
+                    label: activeRotDelta ?
+                        itemLabel(
+                            `Rotation Δ (${rotLabel}) · F#${toolFrame} → end`,
+                            `add +Δ° from F#${toolFrame} to end`,
+                        ) :
+                        itemLabel(
+                            'Rotation Δ → end',
+                            'add +Δ° from F# onward · rotate a box first',
+                        ),
+                    disabled: !canApplyToAll || !activeRotDelta || !hasForwardFrames || !onShowPreview,
+                    onClick: () => {
+                        if (mf.clientID !== null && activeRotDelta && onShowPreview) {
+                            onShowPreview(
+                                `Apply rotation Δ (${rotLabel}) from F#${toolFrame} → end`,
+                                runApplyRotationDelta(mf.clientID, toolFrame, activeRotDelta.steps, 'forward'),
+                                () => setPendingRotDelta(null),
+                            );
+                        }
+                    },
+                },
+            ],
+        };
+    }, [mf.clientID, toolFrame, canApplyToAll, selectedObj, activeRotDelta, onRunTool, onShowPreview]);
 
     const autoToolsMenu = useMemo((): MenuProps => {
         const sidecarTools = loadedTools();
-        const groups: ToolGroup[] = IS_DEV_BUILD ? ['frame', 'track', 'anchors', 'dev'] : ['frame', 'track', 'anchors'];
+        const groups: ToolGroup[] = IS_DEV_BUILD ? ['track', 'dev'] : ['track'];
         const items: NonNullable<MenuProps['items']> = groups.map((groupId) => ({
             type: 'group',
             key: `mf-group-${groupId}`,
@@ -822,7 +946,10 @@ export default function MultiFrameOverlay(props: Props): JSX.Element | null {
                         disabled={undoLen === 0}
                         title='Undo (Ctrl+Z)'
                         aria-label='Undo'
-                        onClick={() => dispatch(undoActionAsync() as any)}
+                        onClick={() => {
+                            setPendingRotDelta(null);
+                            dispatch(undoActionAsync() as any);
+                        }}
                     />
                     <Button
                         size='small'
@@ -830,7 +957,10 @@ export default function MultiFrameOverlay(props: Props): JSX.Element | null {
                         disabled={redoLen === 0}
                         title='Redo (Ctrl+Shift+Z)'
                         aria-label='Redo'
-                        onClick={() => dispatch(redoActionAsync() as any)}
+                        onClick={() => {
+                            setPendingRotDelta(null);
+                            dispatch(redoActionAsync() as any);
+                        }}
                     />
                     <Dropdown.Button
                         size='small'
@@ -889,8 +1019,8 @@ export default function MultiFrameOverlay(props: Props): JSX.Element | null {
                                 onToggleExpand={handleToggleExpand}
                                 onSelect={(targetFrame) => jumpToFrame(targetFrame, false)}
                                 onOpenFrame={(targetFrame) => jumpToFrame(targetFrame, true)}
-                                onEditCommit={(targetFrame, newPoints) => {
-                                    void handleEditCommit(targetFrame, newPoints);
+                                onEditCommit={(targetFrame, newPoints, meta) => {
+                                    void handleEditCommit(targetFrame, newPoints, meta);
                                 }}
                             />
                         );

@@ -10,8 +10,8 @@ function CVATLogo(): JSX.Element {
         <div className='cvat-logo-icon cvat-mi-logo-icon'>
             <svg
                 className='cvat-mi-logo'
-                width='116'
-                height='14'
+                width='124'
+                height='15'
                 viewBox='0 0 124 15'
                 fill='currentColor'
                 xmlns='http://www.w3.org/2000/svg'
@@ -23,7 +23,16 @@ function CVATLogo(): JSX.Element {
                 />
                 <rect x='21.6' y='0' width='2.65' height='2.65' rx='1.325' />
                 <rect x='21.6' y='4.5' width='2.65' height='10.5' rx='0.4' />
-                <rect x='30.2' y='6.3' width='7.4' height='2.4' rx='1.2' />
+                {/* Signature Leica vermilion precision dash (matches landing page BrandLogo) */}
+                <rect
+                    className='cvat-mi-logo-dash'
+                    x='30.2'
+                    y='6.3'
+                    width='7.4'
+                    height='2.4'
+                    rx='1.2'
+                    fill='var(--lg-signal, #c93f1a)'
+                />
                 <g transform='translate(44, 0)'>
                     <path d='M6.63399 15C2.37083 15 0 12.5333 0 7.48889C0 2.46667 2.34908 0 6.63399 0H10.6576V2.62222H6.63399C3.78464 2.62222 2.56659 4.06667 2.56659 7.48889C2.56659 10.9333 3.80639 12.3778 6.63399 12.3778H15.0638V15H6.63399Z' />
                     <path d='M22.412 0L27.2466 13.1004C27.7814 14.5415 28.8724 15 30.2842 15C31.7817 15 32.7657 14.476 33.3005 13.1004L38.3918 0H35.5895L30.9902 11.8559C30.8404 12.2052 30.6265 12.3581 30.2842 12.3581C29.942 12.3581 29.7067 12.2052 29.5783 11.8559L25.1929 0H22.412Z' />

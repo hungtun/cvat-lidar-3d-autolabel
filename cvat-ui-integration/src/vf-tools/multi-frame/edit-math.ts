@@ -247,6 +247,87 @@ export function rotateBoxLocalAxis(
     };
 }
 
+export interface RotationDeltaStep {
+    view: OrthoView;
+    deltaRad: number;
+}
+
+const MIN_ROTATION_DELTA_RAD = (0.05 * Math.PI) / 180;
+
+function transposeMat3(m: Mat3): Mat3 {
+    return [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ];
+}
+
+export function extractLocalRotationDelta(startBox: Cuboid, endBox: Cuboid, view: OrthoView): number {
+    const rStart = eulerXYZToMat3(startBox.roll, startBox.pitch, startBox.yaw);
+    const rEnd = eulerXYZToMat3(endBox.roll, endBox.pitch, endBox.yaw);
+    const rDelta = mulMat3(transposeMat3(rStart), rEnd);
+    if (view === 'top') return wrapAngle(Math.atan2(rDelta[1][0], rDelta[0][0]));
+    if (view === 'side') return wrapAngle(Math.atan2(rDelta[0][2], rDelta[0][0]));
+    return wrapAngle(Math.atan2(rDelta[2][1], rDelta[1][1]));
+}
+
+export function mergeRotationDeltaStep(
+    steps: readonly RotationDeltaStep[],
+    next: RotationDeltaStep,
+): RotationDeltaStep[] {
+    const delta = wrapAngle(next.deltaRad);
+    if (Math.abs(delta) < MIN_ROTATION_DELTA_RAD) return steps.slice();
+    const out = steps.slice();
+    if (out.length > 0 && out[out.length - 1].view === next.view) {
+        const combined = wrapAngle(out[out.length - 1].deltaRad + delta);
+        if (Math.abs(combined) < MIN_ROTATION_DELTA_RAD) {
+            out.pop();
+        } else {
+            out[out.length - 1] = { view: next.view, deltaRad: combined };
+        }
+        return out;
+    }
+    out.push({ view: next.view, deltaRad: delta });
+    return out;
+}
+
+export function applyRotationDeltaSteps(box: Cuboid, steps: readonly RotationDeltaStep[]): Cuboid {
+    let cur = box;
+    for (const step of steps) {
+        cur = rotateBoxLocalAxis(cur, step.view, step.deltaRad, false);
+    }
+    return cur;
+}
+
+export function formatRotationDeltaSteps(steps: readonly RotationDeltaStep[]): string {
+    const sums: Record<OrthoView, number> = { top: 0, side: 0, front: 0 };
+    for (const s of steps) {
+        sums[s.view] = wrapAngle(sums[s.view] + s.deltaRad);
+    }
+    const labels: [OrthoView, string][] = [
+        ['top', 'yaw'],
+        ['side', 'pitch'],
+        ['front', 'roll'],
+    ];
+    const parts: string[] = [];
+    for (const [view, name] of labels) {
+        const deg = (sums[view] * 180) / Math.PI;
+        if (Math.abs(deg) >= 0.05) {
+            parts.push(`${deg >= 0 ? '+' : ''}${deg.toFixed(1)}° ${name}`);
+        }
+    }
+    return parts.join(', ');
+}
+
+export function cuboidBodyAnglesDeg(box: Cuboid): { yaw: number; pitch: number; roll: number } {
+    const m = eulerXYZToMat3(box.roll, box.pitch, box.yaw);
+    return {
+        yaw: (Math.atan2(m[1][0], m[0][0]) * 180) / Math.PI,
+        pitch: (Math.asin(Math.max(-1, Math.min(1, -m[2][0]))) * 180) / Math.PI,
+        roll: (Math.atan2(m[2][1], m[2][2]) * 180) / Math.PI,
+    };
+}
+
 function viewWorldDims(view: OrthoView, box: Cuboid): [number, number] {
     if (view === 'top') return [Math.max(0.25, box.l), Math.max(0.25, box.w)];
     if (view === 'side') return [Math.max(0.25, box.l), Math.max(0.25, box.h)];

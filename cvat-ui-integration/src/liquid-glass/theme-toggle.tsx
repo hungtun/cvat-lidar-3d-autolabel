@@ -1,4 +1,4 @@
-// Header button that switches the CVAT theme between dark and light.
+// Header pill that switches Mi - CVAT between Paper (light) and Lab (dark).
 // SPDX-License-Identifier: MIT
 
 import React, { useEffect, useState } from 'react';
@@ -41,17 +41,22 @@ export default function ThemeToggle(): JSX.Element | null {
 
     if (!isThemeEnabled()) return null;
 
-    const next = mode === 'dark' ? 'light' : 'dark';
+    const isLab = mode === 'dark';
+    const label = isLab ? 'Lab' : 'Paper';
+    const nextLabel = isLab ? 'Paper (light)' : 'Lab (dark)';
+
     return (
-        <CVATTooltip overlay={`Switch to ${next} theme`}>
+        <CVATTooltip overlay={`Switch to ${nextLabel}`}>
             <Button
-                icon={mode === 'dark' ? <SunIcon /> : <MoonIcon />}
-                size='large'
-                type='link'
-                aria-label={`Switch to ${next} theme`}
+                icon={isLab ? <MoonIcon /> : <SunIcon />}
+                size='middle'
+                type='default'
+                aria-label={`Switch to ${nextLabel}`}
                 className='cvat-theme-toggle-button cvat-header-button'
                 onClick={() => setMode(toggleThemeMode())}
-            />
+            >
+                <span className='cvat-theme-toggle-label'>{label}</span>
+            </Button>
         </CVATTooltip>
     );
 }

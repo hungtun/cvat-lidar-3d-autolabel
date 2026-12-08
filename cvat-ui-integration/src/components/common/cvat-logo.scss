@@ -1,12 +1,18 @@
 .cvat-logo-icon.cvat-mi-logo-icon {
+    display: inline-flex;
+    align-items: center;
     max-width: 180px;
-    color: #000000;
+    color: var(--lg-ink, #11110f);
 
     svg.cvat-mi-logo {
         display: block;
-        height: 14px;
+        height: 15px;
         width: auto;
         max-width: 100%;
         max-height: 100%;
+    }
+
+    .cvat-mi-logo-dash {
+        fill: var(--lg-signal, #c93f1a);
     }
 }

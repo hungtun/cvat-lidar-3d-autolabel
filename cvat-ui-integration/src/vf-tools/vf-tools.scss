@@ -26,14 +26,6 @@
     gap: 8px;
 }
 
-.vf-tools-menu-shortcut {
-    margin-left: auto;
-    padding-left: 16px;
-    opacity: 0.6;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-}
-
 .vf-tools-auto-menu {
     .ant-dropdown-menu {
         max-height: 70vh;
@@ -43,6 +35,25 @@
     // Themes may give every item the same text colour; dim the ones that cannot run.
     .ant-dropdown-menu-item-disabled .vf-tools-menu-item {
         opacity: 0.45;
+    }
+
+    .vf-apply-menu-row {
+        display: inline-flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 14px;
+        width: 100%;
+    }
+
+    .vf-apply-menu-title {
+        font-weight: 500;
+        white-space: nowrap;
+    }
+
+    .vf-apply-menu-hint {
+        font-size: 12px;
+        opacity: 0.65;
+        white-space: nowrap;
     }
 }
 
@@ -64,19 +75,35 @@
     }
 }
 
-// Follow mode guide (anchors/follow-banner.tsx).
-.vf-follow-banner {
-    position: fixed;
-    top: 104px; // under both header bars (48 + 48 px): the frame controls stay visible
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 1050;
-    max-width: min(640px, 70vw);
-    padding: 6px 14px;
-    border-radius: 6px;
-    background: rgba(22, 119, 255, 0.92);
-    color: #fff;
-    font-size: 13px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-    pointer-events: none;
+// Single-frame VF tool icons on the 3D workspace left sidebar (matches CVAT's native sidebar controls).
+.cvat-canvas-controls-sidebar .cvat-vf-frame-control {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 4px;
+    transition: all 0.25s ease;
+    transform: scale(0.75);
+    padding: 2px;
+    cursor: pointer;
+
+    &:hover:not(.cvat-disabled-canvas-control) {
+        background: rgba(0, 0, 0, 0.08);
+        transform: scale(0.85);
+    }
+
+    &:active:not(.cvat-disabled-canvas-control) {
+        transform: scale(0.75);
+    }
+
+    &.cvat-disabled-canvas-control {
+        opacity: 0.35;
+        cursor: not-allowed;
+    }
+
+    > svg {
+        width: 24px;
+        height: 24px;
+    }
 }

@@ -2,12 +2,15 @@
 //
 // SPDX-License-Identifier: MIT
 
-// Every tool of the Auto menu, in menu order (docs/VINFAST_TOOLS_PLAN.md). A sidecar tool is enabled when
-// the sidecar lists it (GET /api/tools); a browser tool when it has an implementation in BROWSER_TOOLS.
+// Every VF 3D annotation tool:
+// - `frame`: shown on the 3D main workspace left sidebar (single-frame tools).
+// - `track`: shown in the Auto / Auto Tools menu (whole-track sidecar tools).
+// - `apply`: browser-side Multi-frame "Apply F# to all" propagation tools.
+// - `dev`: development-only test tools.
 
 import { ToolInfo } from './api';
 
-export type ToolGroup = 'frame' | 'track' | 'anchors' | 'dev';
+export type ToolGroup = 'frame' | 'track' | 'apply' | 'dev';
 // What the tool reads: the selected box on this frame, every box of this frame, or the selected
 // object on every frame where it is visible.
 export type ToolScope = 'box' | 'frame' | 'track';
@@ -25,52 +28,78 @@ export interface VfTool {
 export const GROUP_TITLES: Record<ToolGroup, string> = {
     frame: 'This frame',
     track: 'Track',
-    anchors: 'Ground anchors',
+    apply: 'Apply to all',
     dev: 'Developer',
 };
 
 export const TOOLS: VfTool[] = [
+    // Left sidebar (3D main workspace — single frame)
     { id: 'snap-frame', title: 'Snap this frame', group: 'frame', scope: 'box', runsIn: 'sidecar' },
-    { id: 'snap-measure', title: 'Snap + measure size', group: 'frame', scope: 'box', runsIn: 'sidecar' },
     { id: 'snap-all', title: 'Snap every box of this frame', group: 'frame', scope: 'frame', runsIn: 'sidecar' },
     { id: 'fit-ground', title: 'Fit ground', group: 'frame', scope: 'box', runsIn: 'sidecar' },
+    {
+        id: 'fit-ground-all',
+        title: 'Fit ground every box of this frame',
+        group: 'frame',
+        scope: 'frame',
+        runsIn: 'sidecar',
+    },
     { id: 'align-heading', title: 'Align heading to motion', group: 'frame', scope: 'box', runsIn: 'sidecar' },
-    { id: 'check-heading', title: 'Check heading', group: 'frame', scope: 'box', runsIn: 'sidecar' },
+    { id: 'rotate-90', title: 'Rotate axes +90° (keep box)', group: 'frame', scope: 'box', runsIn: 'browser' },
+
+    // Auto menu (Track tools)
     { id: 'snap-sequence', title: 'Snap the sequence', group: 'track', scope: 'track', runsIn: 'sidecar' },
     { id: 'fit-ground-track', title: 'Fit ground on the track', group: 'track', scope: 'track', runsIn: 'sidecar' },
     { id: 'fix-flips', title: 'Fix 180° flips', group: 'track', scope: 'track', runsIn: 'sidecar' },
     {
-        id: 'align-heading-track', title: 'Align heading to motion (track)', group: 'track', scope: 'track', runsIn: 'sidecar',
+        id: 'align-heading-track',
+        title: 'Align heading to motion (track)',
+        group: 'track',
+        scope: 'track',
+        runsIn: 'sidecar',
     },
-    { id: 'sync-size', title: 'Sync size to all', group: 'track', scope: 'track', runsIn: 'browser' },
+    { id: 'analyze-track', title: 'Analyze track', group: 'track', scope: 'track', runsIn: 'sidecar' },
+
+    // Multi-frame "Apply F# to all" browser tools
     {
         id: 'sync-size-heading',
         title: 'Apply size + heading to all',
-        group: 'track',
+        group: 'apply',
+        scope: 'track',
+        runsIn: 'browser',
+    },
+    {
+        id: 'apply-orientation-all',
+        title: 'Apply orientation (yaw/pitch/roll) to all',
+        group: 'apply',
         scope: 'track',
         runsIn: 'browser',
     },
     {
         id: 'apply-box-all',
         title: 'Apply full 3D box to all (parked)',
-        group: 'track',
+        group: 'apply',
         scope: 'track',
         runsIn: 'browser',
     },
-    { id: 'analyze-track', title: 'Analyze track', group: 'track', scope: 'track', runsIn: 'sidecar' },
-    { id: 'set-anchor', title: 'Set / remove the active box as anchor', group: 'anchors', scope: 'box', runsIn: 'browser' },
-    { id: 'anchor-settings', title: 'Settings', group: 'anchors', scope: 'box', runsIn: 'browser' },
+
+    // Dev only
     {
-        id: 'raise-test', title: 'Raise box 10 cm (test)', group: 'dev', scope: 'track', runsIn: 'sidecar', devOnly: true,
+        id: 'raise-test',
+        title: 'Raise box 10 cm (test)',
+        group: 'dev',
+        scope: 'track',
+        runsIn: 'sidecar',
+        devOnly: true,
     },
 ];
 
 // Browser tools by id (run in host.tsx).
 export const BROWSER_TOOLS: Record<string, true> = {
-    'sync-size': true,
+    'rotate-90': true,
     'sync-size-heading': true,
+    'apply-orientation-all': true,
     'apply-box-all': true,
-    'set-anchor': true,
 };
 
 export const IS_DEV_BUILD = process.env.NODE_ENV === 'development';

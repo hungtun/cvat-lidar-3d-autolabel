@@ -5,6 +5,7 @@
 // Calls to the auto label sidecar's /api/tools (app/tools_api.py). Tools never write to CVAT: they
 // return proposed boxes and a report; the UI previews them and applies what the person keeps.
 
+import { useEffect, useState } from 'react';
 import { getAutoLabelDashboardUrl } from 'components/common/auto-label-button';
 
 export interface ToolBox {
@@ -20,9 +21,8 @@ export interface ToolRequest {
     boxes: ToolBox[];
     frame?: number;
     frames?: number[];
-    // Boxes the tool reads but does not change, and ground anchors (app/tools_api.py).
+    // Boxes the tool reads but does not change (app/tools_api.py).
     context?: ToolBox[];
-    anchors?: ToolBox[];
     frame_range?: [number, number];
     options?: Record<string, unknown>;
 }
@@ -109,12 +109,18 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 3000
 
 let toolsPromise: Promise<ToolInfo[]> | null = null;
 let toolsLoaded: ToolInfo[] | null = null;
+const toolsListeners = new Set<() => void>();
+
+function notifyToolsListeners(): void {
+    toolsListeners.forEach((fn) => fn());
+}
 
 // Tools the sidecar offers. Fetched once per page; a failed fetch is retried on the next call.
 export function listTools(): Promise<ToolInfo[]> {
     if (!toolsPromise) {
         toolsPromise = request<{ tools: ToolInfo[] }>('/api/tools').then(({ tools }) => {
             toolsLoaded = tools;
+            notifyToolsListeners();
             return tools;
         }).catch((error) => {
             toolsPromise = null;
@@ -127,6 +133,17 @@ export function listTools(): Promise<ToolInfo[]> {
 // The list as known now, without waiting (null until the first fetch answers).
 export function loadedTools(): ToolInfo[] | null {
     return toolsLoaded;
+}
+
+export function useLoadedTools(): ToolInfo[] | null {
+    const [tools, setTools] = useState<ToolInfo[] | null>(toolsLoaded);
+    useEffect(() => {
+        const update = (): void => setTools(toolsLoaded);
+        toolsListeners.add(update);
+        if (toolsLoaded !== tools) setTools(toolsLoaded);
+        return () => { toolsListeners.delete(update); };
+    }, []);
+    return tools;
 }
 
 export function runTool(toolId: string, body: ToolRequest): Promise<ToolResponse> {

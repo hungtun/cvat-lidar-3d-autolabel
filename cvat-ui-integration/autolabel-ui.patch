@@ -119,18 +119,30 @@ index 0e000d2..86f946f 100644
                      taskInstance={taskInstance}
                      onUpdateTask={onUpdateTask}
 diff --git a/cvat-ui/src/components/tasks-page/actions-menu-items.tsx b/cvat-ui/src/components/tasks-page/actions-menu-items.tsx
-index 2bc7fae..aaeb8da 100644
+index 2bc7fae..8974ae2 100644
 --- a/cvat-ui/src/components/tasks-page/actions-menu-items.tsx
 +++ b/cvat-ui/src/components/tasks-page/actions-menu-items.tsx
-@@ -7,6 +7,7 @@ import { LoadingOutlined } from '@ant-design/icons';
+@@ -7,6 +7,8 @@ import { LoadingOutlined } from '@ant-design/icons';
  import { MenuProps } from 'antd/lib/menu';
  import { usePlugins } from 'utils/hooks';
  import { LabelWithCountHOF } from 'components/common/label-with-count';
 +import { openAutoLabelDashboard } from 'components/common/auto-label-button';
++import { queueAutoLabel } from 'components/common/auto-label-queue';
  import { CVATMenuEditLabel } from '../common/cvat-menu-edit-label';
  
  interface MenuItemsData {
-@@ -85,6 +86,13 @@ export default function TaskActionsItems(menuItemsData: MenuItemsData, taskMenuP
+@@ -28,7 +30,9 @@ interface MenuItemsData {
+     selectedIds: number[];
+ }
+ 
+-const bulkAllowedKeys = ['edit_assignee', 'backup_task', 'export_task_dataset', 'delete_task', 'edit_organization'];
++const bulkAllowedKeys = [
++    'edit_assignee', 'backup_task', 'export_task_dataset', 'delete_task', 'edit_organization', 'queue_super_ultra_autolabel',
++];
+ 
+ export default function TaskActionsItems(menuItemsData: MenuItemsData, taskMenuProps: unknown): MenuProps['items'] {
+     const {
+@@ -85,6 +89,20 @@ export default function TaskActionsItems(menuItemsData: MenuItemsData, taskMenuP
          label: withCount('Automatic annotation', 'run_auto_annotation'),
      }, 30]);
  
@@ -141,6 +153,53 @@ index 2bc7fae..aaeb8da 100644
 +        disabled: isDisabled('open_super_ultra_autolabel'),
 +    }, 35]);
 +
++    menuItems.push([{
++        key: 'queue_super_ultra_autolabel',
++        onClick: () => queueAutoLabel(isBulkMode && selectedIds.includes(taskId) ? selectedIds : [taskId]),
++        label: withCount('Auto label (add to queue)', 'queue_super_ultra_autolabel'),
++        disabled: isDisabled('queue_super_ultra_autolabel'),
++    }, 36]);
++
      menuItems.push([{
          key: 'backup_task',
          onClick: onBackupTask,
+diff --git a/cvat-ui/src/components/tasks-page/styles.scss b/cvat-ui/src/components/tasks-page/styles.scss
+index b8bc0ec..78f0059 100644
+--- a/cvat-ui/src/components/tasks-page/styles.scss
++++ b/cvat-ui/src/components/tasks-page/styles.scss
+@@ -33,6 +33,13 @@
+                     width: $grid-unit-size * 32;
+                 }
+             }
++
++            > .cvat-tasks-page-top-bar-actions {
++                display: flex;
++                align-items: center;
++                gap: $grid-unit-size;
++                white-space: nowrap;
++            }
+         }
+     }
+ }
+diff --git a/cvat-ui/src/components/tasks-page/top-bar.tsx b/cvat-ui/src/components/tasks-page/top-bar.tsx
+index 64c8841..dc591e1 100644
+--- a/cvat-ui/src/components/tasks-page/top-bar.tsx
++++ b/cvat-ui/src/components/tasks-page/top-bar.tsx
+@@ -26,6 +26,7 @@ import { usePrevious } from 'utils/hooks';
+ import { MultiPlusIcon } from 'icons';
+ import dimensions from 'utils/dimensions';
+ import CvatDropdownMenuPaper from 'components/common/cvat-dropdown-menu-paper';
++import AutoLabelQueueButton from 'components/common/auto-label-queue';
+ import TasksCSVExportButton from './tasks-csv-export-button';
+ import {
+     localStorageRecentKeyword, localStorageRecentCapacity, predefinedFilterValues, config,
+@@ -107,7 +108,8 @@ export default function TopBarComponent(props: Readonly<VisibleTopBarProps>): JS
+                         <TasksCSVExportButton query={query} />
+                     </div>
+                 </div>
+-                <div>
++                <div className='cvat-tasks-page-top-bar-actions'>
++                    <AutoLabelQueueButton />
+                     <Popover
+                         trigger={['click']}
+                         destroyTooltipOnHide

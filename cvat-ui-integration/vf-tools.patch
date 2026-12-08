@@ -1093,6 +1093,26 @@ index 52fbf16..3d354dc 100644
      return {
          items,
          onClick: (event): void => {
+diff --git a/cvat-ui/src/components/annotation-page/standard3D-workspace/controls-side-bar/controls-side-bar.tsx b/cvat-ui/src/components/annotation-page/standard3D-workspace/controls-side-bar/controls-side-bar.tsx
+index fcaa21e..1485a98 100644
+--- a/cvat-ui/src/components/annotation-page/standard3D-workspace/controls-side-bar/controls-side-bar.tsx
++++ b/cvat-ui/src/components/annotation-page/standard3D-workspace/controls-side-bar/controls-side-bar.tsx
+@@ -32,6 +32,7 @@ import { filterApplicableForType } from 'utils/filter-applicable-labels';
+ import { subKeyMap } from 'utils/component-subkeymap';
+ import { ShortcutScope } from 'utils/enums';
+ import { registerComponentShortcuts } from 'actions/shortcuts-actions';
++import VfFrameSidebarControls from 'vf-tools/frame-sidebar-controls';
+ 
+ interface Props {
+     keyMap: KeyMap;
+@@ -266,6 +267,7 @@ export default function ControlsSideBarComponent(props: Props): JSX.Element {
+                 dynamicIconProps={dynamicTrackIconProps}
+                 disabled={controlsDisabled}
+             />
++            <VfFrameSidebarControls />
+         </Layout.Sider>
+     );
+ }
 diff --git a/cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx b/cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx
 index 3e702bc..846682c 100644
 --- a/cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx
@@ -1114,23 +1134,22 @@ index 3e702bc..846682c 100644
      );
  }
 diff --git a/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx b/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
-index 90d8fce..c71b8cc 100644
+index 90d8fce..09a52b2 100644
 --- a/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
 +++ b/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
-@@ -27,6 +27,8 @@ import { ShortcutScope } from 'utils/enums';
+@@ -27,6 +27,7 @@ import { ShortcutScope } from 'utils/enums';
  import { subKeyMap } from 'utils/component-subkeymap';
  import { Chapter } from 'cvat-core/src/frames';
  import { usePlugins } from 'utils/hooks';
-+import { VfTimelineBar } from 'vf-tools/timeline/timeline-bar';
-+import { VfTimelineChips } from 'vf-tools/timeline/timeline-chips';
++import { VfKeyframeTimeline } from 'vf-tools/timeline/keyframe-timeline';
  
  interface Props {
      startFrame: number;
-@@ -235,6 +237,12 @@ function PlayerNavigation(props: Props): JSX.Element {
+@@ -235,6 +236,12 @@ function PlayerNavigation(props: Props): JSX.Element {
                                  const ComponentToRender = Component as React.ComponentType<any>;
                                  return <ComponentToRender key={index} targetProps={props} />;
                              })}
-+                        <VfTimelineBar
++                        <VfKeyframeTimeline
 +                            startFrame={startFrame}
 +                            stopFrame={stopFrame}
 +                            frameNumber={frameNumber}
@@ -1139,14 +1158,6 @@ index 90d8fce..c71b8cc 100644
                      </Col>
                  </Row>
                  <Row justify='center'>
-@@ -280,6 +288,7 @@ function PlayerNavigation(props: Props): JSX.Element {
-                     />
-                 </CVATTooltip>
-             </Col>
-+            <VfTimelineChips frameNumber={frameNumber} onSelectFrame={onSliderChange} />
-             <Col className='cvat-player-actions'>
-                 {
-                     showSearchFrameByName && (
 diff --git a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
 index 8a0f6cf..c823035 100644
 --- a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx

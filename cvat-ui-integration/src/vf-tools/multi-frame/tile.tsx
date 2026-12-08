@@ -28,6 +28,7 @@ import {
     controlPointRadiusPx,
     cursorForHandle,
     EditHandle,
+    extractLocalRotationDelta,
     formatDragHud,
     handlesEqual,
     hitTestTile,
@@ -41,6 +42,10 @@ import {
     wrapAngle,
 } from './edit-math';
 import { Cvat3DViewAppearance, renderThreeViewTile } from './render2d';
+
+export type TileEditMeta =
+    | { kind: 'rotate'; view: OrthoView; deltaRad: number }
+    | { kind: 'resize' | 'move'; view: OrthoView };
 
 export interface TileBoxState {
     points: number[];
@@ -67,7 +72,7 @@ interface Props {
     onToggleExpand?(frame: number): void;
     onSelect(frame: number): void;
     onOpenFrame(frame: number): void;
-    onEditCommit(frame: number, newPoints: number[]): void;
+    onEditCommit(frame: number, newPoints: number[], meta?: TileEditMeta): void;
 }
 
 type ActiveAction =
@@ -464,7 +469,20 @@ function MultiFrameTileComponent(props: Props): JSX.Element {
         }
 
         if (commit && drag.moved && state) {
-            onEditCommit(frame, toPoints(drag.draftBox, state.points));
+            const { handle } = drag.action;
+            let meta: TileEditMeta;
+            if (handle.kind === 'rotate') {
+                meta = {
+                    kind: 'rotate',
+                    view: handle.view,
+                    deltaRad: extractLocalRotationDelta(drag.startBox, drag.draftBox, handle.view),
+                };
+            } else if (handle.kind === 'move') {
+                meta = { kind: 'move', view: handle.view };
+            } else {
+                meta = { kind: 'resize', view: handle.view };
+            }
+            onEditCommit(frame, toPoints(drag.draftBox, state.points), meta);
         } else {
             if (commit && !drag.moved && drag.button === 0) {
                 onSelect(frame);

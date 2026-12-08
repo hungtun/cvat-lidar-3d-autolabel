@@ -21,9 +21,9 @@
     flex: none;
     display: flex;
     flex-direction: column;
-    background: var(--lg-card, #11141c);
-    color: var(--lg-ink, #eef0f5);
-    border-left: 1px solid var(--lg-line, rgba(255, 255, 255, 0.1));
+    background: var(--lg-card, #1e1c19);
+    color: var(--lg-ink, #f7f4ec);
+    border-left: 1px solid var(--lg-line, rgba(247, 244, 236, 0.12));
     min-height: 0;
 }
 
@@ -219,10 +219,10 @@
     gap: 5px;
     padding: 5px 8px;
     border-radius: 10px;
-    background: var(--lg-glass-mid-solid, rgba(17, 20, 28, 0.92));
-    color: var(--lg-ink, #eef0f5);
-    border: 1px solid rgba(34, 211, 238, 0.45);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    background: var(--lg-glass-thick, rgba(244, 241, 234, 0.94));
+    color: var(--lg-ink, #11110f);
+    border: 1px solid color-mix(in srgb, var(--lg-signal, #c93f1a) 55%, transparent);
+    box-shadow: var(--lg-glass-shadow-mid, 0 10px 28px rgba(17, 17, 15, 0.16));
     width: max-content;
     max-width: calc(100% - 16px);
     overflow-x: auto;

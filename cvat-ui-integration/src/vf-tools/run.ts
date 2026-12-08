@@ -11,7 +11,6 @@ import {
 } from 'cvat-core-wrapper';
 import { getCVATStore } from 'cvat-store';
 import { ToolBox, runTool } from './api';
-import { anchorKey, anchorKeys } from './anchors/store';
 import { getLastManualEditedFrame, getManualEditedFrames } from './edited-frames';
 import { PreviewData, PreviewRow } from './preview-dialog';
 import { VfTool } from './tools';
@@ -33,10 +32,25 @@ export function isVisibleCuboid(state: ObjectState | undefined): state is Object
     return Boolean(state && state.shapeType === ShapeType.CUBOID && !state.outside);
 }
 
-async function collectBoxes(job: Job, tool: VfTool, clientID: number, frame: number): Promise<ToolBox[]> {
+async function collectBoxes(job: Job, tool: VfTool, clientID: number | null, frame: number): Promise<ToolBox[]> {
     let onFrame: ObjectState[] = await job.annotations.get(frame, false, []);
+
+    if (tool.scope === 'frame') {
+        const unlocked = onFrame
+            .filter((state) => isVisibleCuboid(state) && !state.lock)
+            .map((state) => toToolBox(state, frame));
+        if (!unlocked.length) {
+            throw new Error(`No unlocked 3D cuboids on frame ${frame}.`);
+        }
+        return unlocked;
+    }
+
+    if (clientID === null) {
+        throw new Error('Select a 3D cuboid first.');
+    }
+
     let selected = onFrame.find((state) => state.clientID === clientID);
-    let anchorFrame = frame;
+    let refFrame = frame;
 
     // From Multi-frame mode, track-scope tools may be invoked when the player is on an absent frame.
     if (!isVisibleCuboid(selected) && tool.scope === 'track') {
@@ -46,7 +60,7 @@ async function collectBoxes(job: Job, tool: VfTool, clientID: number, frame: num
             if (isVisibleCuboid(found)) {
                 onFrame = states;
                 selected = found;
-                anchorFrame = f;
+                refFrame = f;
                 break;
             }
         }
@@ -55,16 +69,13 @@ async function collectBoxes(job: Job, tool: VfTool, clientID: number, frame: num
     if (!isVisibleCuboid(selected)) {
         throw new Error(`Object #${clientID} is not a visible cuboid on frame ${frame}.`);
     }
-    if (tool.scope === 'frame') {
-        return onFrame.filter(isVisibleCuboid).map((state) => toToolBox(state, anchorFrame));
-    }
     if (tool.scope === 'box' || selected.objectType !== ObjectType.TRACK) {
-        return [toToolBox(selected, anchorFrame)];
+        return [toToolBox(selected, refFrame)];
     }
     // The track on every frame where it is visible, interpolated frames included.
     const boxes: ToolBox[] = [];
     for (let f = job.startFrame; f <= job.stopFrame; f++) {
-        const states: ObjectState[] = f === anchorFrame ? onFrame : await job.annotations.get(f, false, []);
+        const states: ObjectState[] = f === refFrame ? onFrame : await job.annotations.get(f, false, []);
         const state = states.find((s) => s.clientID === clientID);
         if (isVisibleCuboid(state)) boxes.push(toToolBox(state, f));
     }
@@ -72,11 +83,8 @@ async function collectBoxes(job: Job, tool: VfTool, clientID: number, frame: num
 }
 
 // What the tool reads but does not change: the other objects on the frames it works on (their points are
-// not this object's), the worked-on objects on the neighbouring frames (their motion), and the ground
-// anchors on those frames. `onlyAnchors` keeps the anchors with these keys (Follow mode).
-async function collectContext(
-    job: Job, boxes: ToolBox[], onlyAnchors?: Set<string>,
-): Promise<{ context: ToolBox[]; anchors: ToolBox[] }> {
+// not this object's), and the worked-on objects on the neighbouring frames (their motion).
+async function collectContext(job: Job, boxes: ToolBox[]): Promise<ToolBox[]> {
     const worked = new Set(boxes.map((box) => `${box.client_id}:${box.frame}`));
     const objects = new Set(boxes.map((box) => box.client_id));
     const boxFrames = new Set(boxes.map((box) => box.frame));
@@ -86,41 +94,36 @@ async function collectContext(
             if (f + d >= job.startFrame && f + d <= job.stopFrame) frames.add(f + d);
         }
     });
-    const anchorSet = onlyAnchors ?? anchorKeys(job.id);
     const context: ToolBox[] = [];
-    const anchors: ToolBox[] = [];
     for (const f of [...frames].sort((a, b) => a - b)) {
         const states: ObjectState[] = await job.annotations.get(f, false, []);
         for (const state of states) {
             if (!isVisibleCuboid(state)) continue;
             const id = state.clientID as number;
             if (worked.has(`${id}:${f}`)) continue;
-            const onBoxFrame = boxFrames.has(f);
-            const isAnchorBox = anchorSet.has(anchorKey(id, state.serverID ?? null));
-            if (isAnchorBox && onBoxFrame) anchors.push(toToolBox(state, f));
-            if (onBoxFrame || objects.has(id)) context.push(toToolBox(state, f));
+            if (boxFrames.has(f) || objects.has(id)) context.push(toToolBox(state, f));
         }
     }
-    return { context, anchors };
+    return context;
 }
 
 export async function runSidecarTool(
     tool: VfTool,
-    clientID: number,
+    clientID: number | null,
     frameOverride?: number,
-    run?: { boxes?: ToolBox[]; options?: Record<string, unknown>; anchors?: Set<string>; title?: string },
+    run?: { boxes?: ToolBox[]; options?: Record<string, unknown>; title?: string },
 ): Promise<PreviewData> {
     const state = getCVATStore().getState();
     const job: Job | null = state.annotation.job.instance;
     if (!job) throw new Error('No job is open.');
 
-    const lastEdited = tool.scope === 'track' ? getLastManualEditedFrame(job.id, clientID) : null;
+    const lastEdited = tool.scope === 'track' && clientID !== null ? getLastManualEditedFrame(job.id, clientID) : null;
     const frame: number = frameOverride ?? lastEdited ?? state.annotation.player.frame.number;
 
     const boxes = run?.boxes ?? await collectBoxes(job, tool, clientID, frame);
-    const { context, anchors } = await collectContext(job, boxes, run?.anchors);
+    const context = await collectContext(job, boxes);
 
-    const pinnedFrames = tool.scope === 'track' ?
+    const pinnedFrames = tool.scope === 'track' && clientID !== null ?
         [...getManualEditedFrames(job.id, clientID)].sort((a, b) => a - b) :
         [];
     const pinnedSet = new Set<number>(pinnedFrames);
@@ -135,7 +138,6 @@ export async function runSidecarTool(
         frame,
         boxes,
         context,
-        anchors,
         frame_range: [job.startFrame, job.stopFrame],
         options: { ...extraOptions, ...(tool.options ?? {}), ...(run?.options ?? {}) },
     });

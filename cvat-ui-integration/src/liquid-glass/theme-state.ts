@@ -1,5 +1,5 @@
 // Theme mode / tone state shared by the theme switch, the antd provider and the
-// header toggle.
+// header toggle. Synchronized with the Mi - CVAT landing page ("Paper" / "Lab").
 // SPDX-License-Identifier: MIT
 //
 // The choice lives on <html> (class cvat-lg, data-lg-mode, data-lg-tone), so CSS
@@ -10,11 +10,31 @@
 export type ThemeMode = 'dark' | 'light';
 
 export const THEME_CHANGE_EVENT = 'cvat-lg-change';
-export const TONES = ['aurora', 'ocean', 'sunset'];
+export const TONES = ['signal', 'cobalt', 'sage', 'aurora', 'ocean', 'sunset'];
 
 const KEY_ON = 'cvat.liquidGlass';
 const KEY_MODE = 'cvat.liquidGlass.mode';
 const KEY_TONE = 'cvat.liquidGlass.tone';
+const KEY_PALETTE_VER = 'cvat.liquidGlass.paletteVersion';
+const CURRENT_PALETTE_VER = 'paper-v1';
+
+function migratePaletteDefaultsOnce(params: URLSearchParams): void {
+    try {
+        if (window.localStorage.getItem(KEY_PALETTE_VER) === CURRENT_PALETTE_VER) return;
+        // One-time migration from the old blue-black dark/aurora defaults to the
+        // warm alabaster Paper (light) + Leica vermilion (signal) palette.
+        // Subsequent user toggles are preserved in localStorage as usual.
+        if (!params.has('mode')) {
+            window.localStorage.setItem(KEY_MODE, 'light');
+        }
+        if (!params.has('tone')) {
+            window.localStorage.setItem(KEY_TONE, 'signal');
+        }
+        window.localStorage.setItem(KEY_PALETTE_VER, CURRENT_PALETTE_VER);
+    } catch (_error) {
+        // Private browsing or blocked storage: fall back to runtime defaults.
+    }
+}
 
 function readOption(param: string, storageKey: string, allowed: string[], fallback: string): string {
     try {
@@ -32,11 +52,14 @@ function readOption(param: string, storageKey: string, allowed: string[], fallba
 /** Read ?glass= / ?mode= / ?tone= (remembered) and apply them to <html>. Returns whether the theme is on. */
 export function initThemeState(): boolean {
     const root = document.documentElement;
+    const params = new URLSearchParams(window.location.search);
+    migratePaletteDefaultsOnce(params);
+
     const enabled = readOption('glass', KEY_ON, ['on', 'off'], 'on') === 'on';
     root.classList.toggle('cvat-lg', enabled);
     if (enabled) {
-        root.dataset.lgMode = readOption('mode', KEY_MODE, ['dark', 'light'], 'dark');
-        root.dataset.lgTone = readOption('tone', KEY_TONE, TONES, 'aurora');
+        root.dataset.lgMode = readOption('mode', KEY_MODE, ['dark', 'light'], 'light');
+        root.dataset.lgTone = readOption('tone', KEY_TONE, TONES, 'signal');
     }
     return enabled;
 }
@@ -46,7 +69,7 @@ export function isThemeEnabled(): boolean {
 }
 
 export function getThemeMode(): ThemeMode {
-    return document.documentElement.dataset.lgMode === 'light' ? 'light' : 'dark';
+    return document.documentElement.dataset.lgMode === 'dark' ? 'dark' : 'light';
 }
 
 type ViewTransitionDocument = Document & {
@@ -54,8 +77,8 @@ type ViewTransitionDocument = Document & {
 };
 
 /**
- * Switch dark / light. With View Transitions (and motion allowed) the whole page
- * crossfades over 200ms instead of jumping in brightness; otherwise it switches at once.
+ * Switch Paper (light) / Lab (dark). With View Transitions (and motion allowed)
+ * the whole page crossfades over 200ms instead of jumping in brightness.
  */
 export function setThemeMode(mode: ThemeMode): void {
     const doc = document as ViewTransitionDocument;
@@ -66,8 +89,6 @@ export function setThemeMode(mode: ThemeMode): void {
     }
     doc.startViewTransition(() => {
         applyThemeMode(mode);
-        // The antd provider re-renders on the change event; give React a frame
-        // to commit before the new snapshot is taken.
         return new Promise<void>((resolve) => { window.setTimeout(resolve, 32); });
     });
 }
