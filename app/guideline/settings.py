@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictFloat, StrictInt, StrictStr, create_model
 
@@ -60,12 +60,14 @@ class Applied(_Record):
     classes: List[str]
     value: Value
     quote: str
+    section: str = ""  # heading the quote stands under, found by code
 
 
 class NotApplied(_Record):
     rule: str
     reason: str
     quote: str
+    section: str = ""  # as in Applied; empty if the quote is not in the text
 
 
 class _Proposal(_Record):
@@ -83,6 +85,7 @@ class Understanding(_Record):
 
     applied: List[Applied]
     not_applied: List[NotApplied]
+    silent_sections: List[str] = []  # headings of sections no rule was quoted from: a person should look at them
 
     def by_class(self) -> Dict[str, Dict[str, Value]]:
         """{setting: {class: value}}, the form the adapter takes as ``params["guideline"]``."""
@@ -111,6 +114,24 @@ ANSWER_SCHEMA = _object(
 
 def _norm(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", IMAGE_MARK.sub(" ", text)).casefold().split())
+
+
+def _sections(document: Document) -> List[Tuple[str, List[str]]]:
+    """(heading, lines with the heading first) for each part of the guideline that has something under its heading."""
+    out: List[Tuple[str, List[str]]] = [("(before the first heading)", [""])]
+    for line in document.text.splitlines():
+        if line.startswith("## "):
+            out.append((IMAGE_MARK.sub("", line[3:]).strip(), [_norm(line[3:])]))
+        else:
+            out[-1][1].append(_norm(line))
+    return [(heading, lines) for heading, lines in out if len(lines) > 1]
+
+
+def _source(quote: str, sections: List[Tuple[str, List[str]]]) -> Optional[int]:
+    """Index of the first section that holds the quote. Only the first: a short quote found in many sections must not
+    make them all look read."""
+    wanted = _norm(quote)
+    return next((i for i, (_h, lines) in enumerate(sections) if wanted and any(wanted in line for line in lines)), None)
 
 
 def _problem(setting: Setting, p: _Proposal, lines: List[str]) -> str:
@@ -149,7 +170,19 @@ def check_answer(answer_json: str, document: Document) -> Understanding:
                 value = int(p.value) if setting.type == "integer" else p.value  # 3.0 is a valid JSON integer
                 good.append(Applied(setting=name, classes=p.classes, value=value, quote=p.quote))
     applied, clashes = _settle(good)
-    return Understanding(applied=applied, not_applied=not_applied + clashes)
+    sections = _sections(document)
+
+    def with_section(item: Any) -> Any:
+        i = _source(item.quote, sections)
+        return item if i is None else item.model_copy(update={"section": sections[i][0]})
+
+    proposals = [p for name in SETTINGS for p in getattr(answer, name)]
+    quoted = {_source(p.quote, sections) for p in [*proposals, *answer.not_applied]}
+    return Understanding(
+        applied=[with_section(a) for a in applied],
+        not_applied=[with_section(n) for n in not_applied + clashes],
+        silent_sections=[heading for i, (heading, _lines) in enumerate(sections) if i not in quoted],
+    )
 
 
 def _describe(name: str, classes: List[str], value: Value) -> str:

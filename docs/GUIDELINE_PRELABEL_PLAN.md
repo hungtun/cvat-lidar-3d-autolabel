@@ -50,6 +50,8 @@ Quy tắc:
 - Guideline ghi hai giá trị khác nhau cho cùng một thứ thì không dùng giá trị nào, cả hai được liệt kê để sửa guideline.
 - Vì vậy guideline nên ghi thẳng con số và đơn vị pipeline dùng: "3 frame" thay vì "ba frame" hay "1,5 giây".
 
+**Để không bỏ sót.** Cả guideline được gửi trong **một lần gọi**, giữ nguyên thứ tự mục, bảng và hình. VLM liệt kê quy tắc kèm câu gốc, code tìm câu đó nằm ở mục nào để ghi nguồn. Mục nào không được trích câu nào thì code liệt kê để người dùng tự xem. Cách này chỉ bắt được khi VLM bỏ qua cả một mục, không bắt được một câu bị sót trong mục đã đọc. File Word phải dùng kiểu Heading cho tiêu đề, nếu không sẽ có cảnh báo.
+
 ## Backend
 
 | File | Việc |
@@ -147,15 +149,34 @@ Một cảnh thật, 41 frame, 8 tên lớp như guideline của nhóm. Hộp đ
 - Không truyền guideline thì kết quả giống hệt bản trước khi sửa, từng byte.
 - Đây là một cảnh, không có rào chắn thật, nên ca 1 mới chỉ được kiểm bằng dữ liệu giả lập.
 
+### Thử Gemini thật (2026-12-08)
+
+Mỗi guideline một lần gọi `gemini-3.8-flash`. Năm lần gọi hết khoảng 0,25 USD.
+
+| Guideline | Kết quả |
+|---|---|
+| v1 và v2 giả lập | Đúng mọi thông số. Giữa hai bản chỉ khác rào chắn 30 → 40 m và nội suy 2 → 3 frame |
+| v1 viết lại câu chữ | Cùng thông số với v1 |
+| Guideline thật của nhóm, đọc hai lần | Thông số hai lần giống hệt nhau. Khoảng 0,09 USD và 2,5 phút mỗi lần |
+
+Đưa nguyên kết quả đọc guideline thật vào pre-label trên scene-0916 thì ra đúng các nhãn như bảng ở trên.
+
+Chưa tốt, tính trên guideline thật:
+
+- **Sót mục.** Cả hai lần không nhắc tới bảng kích thước. Danh sách mục không được trích đã báo được mục này ở cả hai lần, cùng 5 mục khác phần lớn là giới thiệu, quy trình và tiêu chí chấm.
+- **Không báo mâu thuẫn** giữa hai chỗ nói về số frame bị che.
+- **Danh sách "chưa làm theo được" không ổn định:** 16 quy tắc rồi 12 quy tắc.
+- **Lý do đôi khi sai,** vì VLM chưa được cho biết pipeline đã tự làm những gì.
+
 ## Thứ tự làm
 
 Xong mỗi việc thì dừng để duyệt rồi mới làm tiếp.
 
 | Việc | Nội dung | Xong khi | Trạng thái |
 |---|---|---|---|
-| 1 | Guideline giả lập, bộ đọc Word, gọi VLM, bảng thông số | Câu trả lời VLM soạn sẵn cho ra đúng thông số của v1 và v2 | Xong. Còn sửa sau: hỏi VLM từng dòng để không sót, đọc hai lần rồi so |
+| 1 | Guideline giả lập, bộ đọc Word, gọi VLM, bảng thông số | Câu trả lời VLM soạn sẵn cho ra đúng thông số của v1 và v2 | Xong |
 | 2 | Pipeline nhận năm thông số | Ca 1, ca 2 và ca đối chứng đạt. Không chọn guideline thì nhãn y như trước | Xong |
-| 3 | Thử VLM thật trên guideline giả lập và guideline thật | Có số điều khoản đọc đúng. Làm sớm vì cả ý tưởng phụ thuộc vào bước này | Chờ `GEMINI_API_KEY` |
+| 3 | Thử VLM thật trên guideline giả lập và guideline thật | Có số điều khoản đọc đúng. Làm sớm vì cả ý tưởng phụ thuộc vào bước này | Đã thử lần đầu (xem dưới). Còn thiếu đáp án do người soạn để đếm số quy tắc bị sót |
 | 4 | Kiểm tra đăng nhập cho sidecar | Gọi API khi chưa đăng nhập bị từ chối | Chưa làm |
 | 5 | API và khối Guideline trên dashboard | Tải lên, xem VLM hiểu gì, chạy và thấy đúng nhãn trong CVAT | Chưa làm |
 | 6 | Đo số hộp phải sửa tay | Có bảng so sánh v1 và v2 trên cảnh thật | Chưa làm |

@@ -80,7 +80,19 @@ class SimulatedGuidelineTests(unittest.TestCase):
         self.assertEqual(values(v1), {**common, ("max_distance_m", "barrier"): 30, ("max_gap_frames", "car"): 2})
         self.assertEqual(values(v2), {**common, ("max_distance_m", "barrier"): 40, ("max_gap_frames", "car"): 3})
         self.assertEqual(v1.not_applied, [])
-        self.assertEqual([n.model_dump() for n in v2.not_applied], [worker])
+        self.assertEqual([n.model_dump() for n in v2.not_applied], [{**worker, "section": "1. Các lớp và khoảng cách"}])
+
+    def test_every_rule_names_its_section_and_the_silent_ones_are_listed(self) -> None:
+        v2, _ = self._read("v2.docx", canned(40, 3))
+        sections = {a.setting: a.section for a in v2.applied}
+        self.assertEqual((sections["max_distance_m"], sections["max_gap_frames"]),
+                         ("1. Các lớp và khoảng cách", "2. Vật bị che"))
+        self.assertEqual(v2.silent_sections, ["Guideline giả lập, bản 2", "3. Cách vẽ hộp"])
+        box = {"rule": "Hộp ôm sát", "reason": "Không có thông số", "quote": "Hộp ôm sát vật"}
+        made_up = {"rule": "x", "reason": "y", "quote": "câu không có trong tài liệu"}
+        v2, _ = self._read("v2.docx", canned(40, 3, [box, made_up]))
+        self.assertEqual([n.section for n in v2.not_applied], ["3. Cách vẽ hộp", ""])
+        self.assertEqual(v2.silent_sections, ["Guideline giả lập, bản 2"])
 
     def test_an_answer_for_the_old_version_is_not_believed(self) -> None:
         v2, _ = self._read("v2.docx", canned(30, 2))
@@ -146,6 +158,21 @@ class CheckAnswerTests(unittest.TestCase):
         self.assertEqual(values(result), {("max_distance_m", "car"): 40})
         self.assertEqual([n.rule for n in result.not_applied],
                          ["barrier: max_distance_m = 40", "barrier: max_distance_m = 30"])
+
+    def test_silent_sections(self) -> None:
+        doc = Document(text="mở đầu\n## A\nBarrier 40 m\n## Nhóm\n## Lưu ý\nx\n## Lưu ý\nBarrier: 40 m\n## Car 50 m\ny",
+                       images={}, warnings=[])
+
+        def silent(*quotes):
+            return check_answer(answer(not_applied=[{"rule": "", "reason": "", "quote": q} for q in quotes]), doc).silent_sections
+        # "Nhóm" has nothing under it; two sections of one name are told apart; a heading can be the rule itself.
+        self.assertEqual(silent(), ["(before the first heading)", "A", "Lưu ý", "Lưu ý", "Car 50 m"])
+        self.assertEqual(silent("mở đầu", "Barrier: 40 m", "Car 50 m"), ["A", "Lưu ý"])
+        # A word found in many sections counts for one of them only; an empty quote for none.
+        self.assertEqual(silent("Barrier", ""), ["(before the first heading)", "Lưu ý", "Lưu ý", "Car 50 m"])
+        # A rule said twice is applied once, but both places were read.
+        twice = check_answer(answer(max_distance_m=[rule(["barrier"], 40, "Barrier 40 m"), rule(["barrier"], 40, "Barrier: 40 m")]), doc)
+        self.assertEqual((len(twice.applied), twice.silent_sections), (1, ["(before the first heading)", "Lưu ý", "Car 50 m"]))
 
     def test_the_same_rule_twice_is_listed_once(self) -> None:
         item = rule(["barrier"], 40, "Barrier | đến 40 m")
@@ -225,6 +252,10 @@ class ReadDocxTests(unittest.TestCase):
         self.assertEqual((doc.text, doc.images), ("a\nb\nc\nd", {}))
         for part in ("5 characters", "footnotes", "image1.emf", "missing image rId9", "drawing without a picture"):
             self.assertTrue(any(part in w for w in doc.warnings), part)
+
+    def test_a_guideline_without_headings_gives_a_warning(self) -> None:
+        self.assertTrue(any("No headings" in w for w in read_docx(_docx(_p("a"))).warnings))
+        self.assertEqual(read_docx(_docx(_p("1. A", "u1") + _p("a"))).warnings, [])
 
     def test_unusable_files_are_refused(self) -> None:
         bad_span = f'<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="x"/></w:tcPr>{_p("a")}</w:tc></w:tr></w:tbl>'

@@ -36,10 +36,13 @@ def main() -> int:
         print(f"! {warning}")
     print("Applied:")
     for a in result.applied:
-        print(f"  {', '.join(a.classes)}: {a.setting} = {a.value}\n      \"{a.quote}\"")
+        print(f"  {', '.join(a.classes)}: {a.setting} = {a.value}\n      [{a.section}] \"{a.quote}\"")
     print("Not applied, left to annotators:")
     for n in result.not_applied:
-        print(f"  {n.rule}\n      {n.reason}\n      \"{n.quote}\"")
+        print(f"  {n.rule}\n      {n.reason}\n      [{n.section or 'quote not found'}] \"{n.quote}\"")
+    print("Sections no rule was quoted from, please check them yourself:")
+    for heading in result.silent_sections:
+        print(f"  {heading}")
     return 0
 
 

@@ -80,6 +80,8 @@ class _WordReader:
         if missed:
             self._warn(f"Not read: {missed} characters of text (text boxes or shapes)")
         text = "\n".join(line.strip() for line in lines if line.strip())
+        if not re.search(r"^## ", text, re.MULTILINE):
+            self._warn("No headings found (Word styles Heading 1, 2, ...): skipped sections cannot be listed")
         if not text:
             raise ConfigurationError("The guideline has no text and no images")
         return Document(text=text, images=self.images, warnings=self.warnings)
