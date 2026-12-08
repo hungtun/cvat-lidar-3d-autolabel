@@ -292,6 +292,9 @@
       ls.title = summary;
       if (!rep.compatible) {
         showAlert(el("capabilityNotice"), [rep.summary, ...(rep.warnings || [])].join(" "), "warn");
+      } else if ((rep.warnings || []).length) {
+        // Runs, but worse: e.g. an optional model's weights are missing on this server.
+        showAlert(el("capabilityNotice"), rep.warnings.join(" "), "warn");
       }
     } catch (_) {
       // Preflight is informational; the run itself reports real errors.

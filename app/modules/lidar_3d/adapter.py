@@ -24,6 +24,7 @@ from app.modules.base_adapter import (
     PreflightReport,
 )
 from app.modules.lidar_3d.nuscenes_detector2d import NuScenesDetector2D, resolve_nuscenes_2d_weights
+from app.modules.lidar_3d.optional_weights import missing_optional_weights
 from app.modules.lidar_3d.nuscenes_pipeline import NuScenesFrustumPipeline, load_tuned_config
 from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
 from app.modules.lidar_3d.nuscenes_profile import (
@@ -373,6 +374,8 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                 "Task labels do not match standard 3D driving classes (Car, Van, Truck, Bus, Pedestrian, Cyclist, nuScenes classes). "
                 "Ensure at least one matching cuboid label exists on the CVAT task."
             )
+        for w in missing_optional_weights(local_models.settings.project_root):
+            warnings.append(f"weights/{w.file} is missing on this server: {w.without}.")
         return PreflightReport(
             compatible=bool(matched),
             matched_labels=matched,

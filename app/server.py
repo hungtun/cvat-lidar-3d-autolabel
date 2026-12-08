@@ -25,6 +25,7 @@ from app.core.exceptions import (
 from app.cvat.client import CVATClient
 from app.cvat.task_service import TaskMetadata, TaskService
 from app.modules.base_adapter import ModuleAdapter
+from app.modules.lidar_3d.optional_weights import optional_weights_status
 from app.modules.lidar_3d.tools.pointcloud_cache import PointCloudCache
 from app.modules.registry import CapabilityRegistry
 from app.pipeline.batch_queue import BatchQueue, default_params, pick_option
@@ -230,6 +231,7 @@ def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
             "device": ctx.local_models.select_device(),
             "adapters_registered": [a.module_id for a in ctx.registry.list_adapters()],
             "backend_mode": "local",
+            "optional_weights": optional_weights_status(ctx.local_models.settings.project_root),
         }
 
     @app.get("/api/settings")

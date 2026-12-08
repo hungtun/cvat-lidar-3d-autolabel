@@ -19,8 +19,16 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
    - `weights/yolov8s-seg.pt`
    - `weights/yolov8s-pose.pt`
    - `weights/clip/ViT-B-32.pt`
-   - optional: `weights/nuimages_det_yolov8s.pt` (barrier / construction vehicle detector) and
-     `weights/orient_anything_small_crop.pt` (heading from the camera); the pipeline runs without them, with YOLO-World and LiDAR-only heading
+   - optional, but auto label is clearly worse without them (`app/modules/lidar_3d/optional_weights.py`):
+     - `weights/nuimages_det_yolov8s.pt`: barrier / construction vehicle detector trained on nuImages
+       (`scripts/train_nuimages_det.py`, non-commercial licence, not published). Without it YOLO-World takes over:
+       mini_train barrier AP 0.61 → 0.22.
+     - `weights/orient_anything_small_crop.pt`: Orient Anything (CC-BY-4.0), heading of standing vehicles from the
+       camera. It is the published checkpoint `cropsmallEx03/dino_weight.pt` of
+       [Viglong/Orient-Anything](https://huggingface.co/Viglong/Orient-Anything), renamed. Without it heading comes
+       from the LiDAR only: mini_val 180° flips 9.6 % → 13.7 %.
+   - `GET /api/health` lists which optional weights are present, and the dashboard warns before a run when one is
+     missing.
 
 3. Start core CVAT services if not already running (auto-clones upstream CVAT `v2.74.1` into `.cvat-upstream/` when `CVAT_DIR` is not set, or uses `../cvat` / `~/cvat-day2` if present):
    ```bash
@@ -50,7 +58,17 @@ GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-ima
    - Ensure core CVAT `v2.74.1` containers (`cvat_server`, `cvat_db`, `traefik`, ...) are running.
    - If the GHCR packages are private, authenticate once: `docker login ghcr.io`.
 
-2. Pull & update `cvat_ui` + `cvat_autolabel` without building locally:
+2. Weights: the images hold no weights; `weights/` on the server is mounted into `cvat_autolabel`. The Azure deploy
+   job downloads the four required files and Orient Anything (checked against its SHA-256). For the nuImages
+   detector, either copy it once (it stays across deploys):
+   ```bash
+   scp -i <key>.pem weights/nuimages_det_yolov8s.pt <user>@<host>:cvat-lidar-3d-autolabel/weights/
+   ```
+   or set the GitHub secret `NUIMAGES_DET_WEIGHTS_URL` to a private download link (signed URL, private Hugging Face
+   file...) and the job fetches it when the file is missing. The job ends with a warning for every optional file
+   still missing. A new auto label run picks up added weights without restarting `cvat_autolabel`.
+
+3. Pull & update `cvat_ui` + `cvat_autolabel` without building locally:
    ```bash
    git pull
    ./cvat-ui-integration/build-and-deploy.sh --pull

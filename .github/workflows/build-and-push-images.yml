@@ -272,6 +272,45 @@ jobs:
             "${AZURE_USER}@${AZURE_HOST}" \
             "docker login -u '${DOCKERHUB_USERNAME}' --password-stdin"
 
+      - name: Download nuImages detector weights on Azure VM (optional)
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          AZURE_DEPLOY_DIR: ${{ secrets.AZURE_DEPLOY_DIR }}
+          NUIMAGES_DET_WEIGHTS_URL: ${{ secrets.NUIMAGES_DET_WEIGHTS_URL }}
+        run: |
+          # weights/nuimages_det_yolov8s.pt is trained on nuImages (non-commercial licence), so it is not published.
+          # Set NUIMAGES_DET_WEIGHTS_URL to a private link (signed URL, private Hugging Face file...) to have a new VM
+          # fetch it; without it the file must be copied once with scp. The URL goes over stdin, never on a command line.
+          if [ -z "${NUIMAGES_DET_WEIGHTS_URL}" ]; then
+            echo "NUIMAGES_DET_WEIGHTS_URL is not set; leaving weights/nuimages_det_yolov8s.pt as it is on the VM."
+            exit 0
+          fi
+          REMOTE_SCRIPT="$(cat <<'EOF'
+          set -euo pipefail
+          cd "$1"
+          read -r url
+          target=weights/nuimages_det_yolov8s.pt
+          if [ -s "$target" ]; then
+            echo "  [skip] $target already exists ($(du -h "$target" | cut -f1))"
+            exit 0
+          fi
+          mkdir -p weights
+          printf 'url = "%s"\n' "$url" | curl -fSL --retry 3 --retry-delay 2 -o "$target.tmp" -K -
+          mv "$target.tmp" "$target"
+          chmod a+r "$target"
+          echo "  [download] $target ($(du -h "$target" | cut -f1))"
+          EOF
+          )"
+          printf '%s\n' "${NUIMAGES_DET_WEIGHTS_URL}" | ssh \
+            -i ~/.ssh/azure_deploy_key \
+            -p "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "${AZURE_USER}@${AZURE_HOST}" \
+            "bash -c $(printf '%q' "${REMOTE_SCRIPT}") _ $(printf '%q' "${AZURE_DEPLOY_DIR:-cvat-lidar-3d-autolabel}")"
+
       - name: Pull & deploy CVAT Core + AutoLabel (CPU) on Azure VM
         env:
           AZURE_HOST: ${{ secrets.AZURE_HOST }}
@@ -315,18 +354,31 @@ jobs:
           download_weight() {
             local target="$1"
             local url="$2"
+            local sha256="${3:-}"
             if [ -s "${target}" ]; then
               echo "  [skip] ${target} already exists ($(du -h "${target}" | cut -f1))"
               return 0
             fi
             echo "  [download] ${target} ..."
             curl -fSL --retry 3 --retry-delay 2 -o "${target}.tmp" "${url}"
+            if [ -n "${sha256}" ] && ! echo "${sha256}  ${target}.tmp" | sha256sum -c --status; then
+              rm -f "${target}.tmp"
+              echo "ERROR: ${target} from ${url} does not match its SHA-256" >&2
+              exit 1
+            fi
             mv "${target}.tmp" "${target}"
           }
           download_weight "weights/yolov8s-worldv2.pt" "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8s-worldv2.pt"
           download_weight "weights/yolov8s-seg.pt" "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8s-seg.pt"
           download_weight "weights/yolov8s-pose.pt" "https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8s-pose.pt"
           download_weight "weights/clip/ViT-B-32.pt" "https://openaipublic.azureedge.net/clip/models/40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af/ViT-B-32.pt"
+          # Optional: Orient Anything (CC-BY-4.0), heading of standing vehicles from the camera. The file is the
+          # small crop checkpoint as published (app/modules/lidar_3d/heading_camera.py).
+          download_weight "weights/orient_anything_small_crop.pt" \
+            "https://huggingface.co/Viglong/Orient-Anything/resolve/main/cropsmallEx03/dino_weight.pt" \
+            "ff45ca7809b2f1f29106405e0c2efb4697d46bba68ae3b728393c6757cc9b839"
+          # Optional: weights/nuimages_det_yolov8s.pt (barrier / construction vehicle) has no public source; the step
+          # before this one downloads it when the NUIMAGES_DET_WEIGHTS_URL secret is set, else copy it with scp.
           chmod -R a+rX weights
           sudo -n chown -R 1000:1000 weights 2>/dev/null || true
 
@@ -369,6 +421,14 @@ jobs:
             docker logs --tail 50 cvat_autolabel >&2 || true
             exit 1
           fi
+
+          # Optional weights: auto label runs without them, but worse (app/modules/lidar_3d/optional_weights.py).
+          docker exec cvat_autolabel curl -fsS http://127.0.0.1:8766/api/health \
+            | python3 -c 'import json, sys
+          for name, present in json.load(sys.stdin).get("optional_weights", {}).items():
+              print(f"  [ok] weights/{name}" if present else
+                    f"::warning title=Optional weights missing on the VM::weights/{name} is missing; auto label runs without it, worse")' \
+            || echo "::warning::could not read optional weights from /api/health"
 
           docker image prune -f >/dev/null 2>&1 || true
           docker ps --filter "name=cvat_" --format "table {{.Names}}\t{{.Status}}"

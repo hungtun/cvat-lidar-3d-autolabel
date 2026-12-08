@@ -59,6 +59,8 @@ class Test3DPlatformAndCVATIntegration(unittest.TestCase):
             health = tc.get("/api/health").json()
             self.assertEqual(health["adapters_registered"], ["det_lidar_3d"])
             self.assertEqual(health["backend_mode"], "local")
+            self.assertEqual(set(health["optional_weights"]),
+                             {"nuimages_det_yolov8s.pt", "orient_anything_small_crop.pt"})
             self.assertEqual(tc.get("/api/gemini/models").status_code, 404)
             self.assertEqual(tc.get("/tampermonkey/cvat_app.user.js").status_code, 404)
 

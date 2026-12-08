@@ -15,6 +15,9 @@ mentor yêu cầu:
 - CVAT đã deploy bằng `./cvat-ui-integration/build-and-deploy.sh` (có Auto Label, review tools, VinFast tools, theme).
   Kiểm tra bằng `curl -s http://localhost:8080/autolabel/api/health`.
 - Sau khi sửa code Python, khởi động lại sidecar (`docker restart cvat_autolabel`) để code mới có hiệu lực.
+- Máy chạy demo phải có hai weights tuỳ chọn `nuimages_det_yolov8s.pt` và `orient_anything_small_crop.pt` trong
+  `weights/`: thiếu thì auto label vẫn chạy nhưng kém hẳn (barrier, hướng xe). Kiểm tra bằng
+  `curl -s http://localhost:8080/autolabel/api/health` (trường `optional_weights`); dashboard cũng cảnh báo trước khi chạy.
 - Task nuScenes có calib camera trong file PCD, tạo bằng `scripts/nuscenes_prepare_cvat_task.py --create-task`.
   - Script tạo đúng 8 nhãn của guideline, không có thuộc tính riêng.
   - Camera tự nổi và hộp chiếu lên ảnh **chỉ chạy khi PCD có calib**.
