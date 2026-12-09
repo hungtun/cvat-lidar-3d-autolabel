@@ -12,7 +12,7 @@ VLM đọc guideline rồi chỉnh pre-label làm theo. Guideline đổi thì VL
 
 1. Người dùng tải guideline lên.
 2. VLM đọc toàn bộ và điền các thông số mà pipeline cho phép chỉnh.
-3. Màn hình hiện VLM hiểu thế nào. Không có bước duyệt, nhưng nếu VLM hiểu sai thì người chạy thấy trước khi bấm Start.
+3. Màn hình hiện VLM hiểu thế nào. Hiện chưa có bước duyệt, người chạy chỉ xem trước khi bấm Start. Bước QC được thêm ở bước 4 của [Thứ tự làm](#thứ-tự-làm).
 4. Pre-label chạy theo các thông số đó, không gọi VLM nữa.
 
 **Phạm vi bản đầu:** VLM chỉ đọc guideline để chỉnh thông số. Việc nhìn ảnh từng vật để chọn lớp, ví dụ tách công nhân khỏi người đi bộ, để lại làm hướng mở rộng.
@@ -153,6 +153,8 @@ Theo ghi chú của bản thử, scene-0061 của nuScenes mini có 46 rào ch�
 
 ### Đo trên scene-0916 (2026-12-08)
 
+"Guideline của nhóm" và "guideline thật" trong phần này là guideline của một bài tập khác, không phải guideline gốc của dự án. Số đo chỉ để tham khảo.
+
 Một cảnh thật, 41 frame, 8 tên lớp như guideline của nhóm. Hộp đúng là hộp cách đáp án cùng lớp dưới 2 m. Thông số được điền tay, chưa qua VLM.
 
 | Lớp | Không có guideline | Có guideline: tên lớp, nội suy tối đa 6 frame |
@@ -170,6 +172,8 @@ Một cảnh thật, 41 frame, 8 tên lớp như guideline của nhóm. Hộp đ
 - Đây là một cảnh, không có rào chắn thật, nên ca 1 mới chỉ được kiểm bằng dữ liệu giả lập.
 
 ### Thử Gemini thật (2026-12-08)
+
+"Guideline của nhóm" và "guideline thật" trong phần này là guideline của một bài tập khác, không phải guideline gốc của dự án. Số đo chỉ để tham khảo.
 
 Mỗi guideline một lần gọi `gemini-3.8-flash`. Năm lần gọi hết khoảng 0,25 USD.
 
@@ -190,18 +194,32 @@ Chưa tốt, tính trên guideline thật:
 
 ## Thứ tự làm
 
-Xong mỗi việc thì dừng để duyệt rồi mới làm tiếp.
+Chốt ngày 2026-12-09, thay cho bảng việc 1–6 trước đó. Xong mỗi bước thì dừng để duyệt rồi mới làm tiếp.
 
-| Việc | Nội dung | Xong khi | Trạng thái |
+**Đã có:** bộ đọc bốn định dạng, gọi Gemini, năm thông số trong pipeline, API và khối Guideline trên dashboard. Khối này mới thử với CVAT giả, chưa thử trên CVAT thật.
+
+**Đang vướng:** VLM đọc để điền năm thông số, nên nội dung nào không có ô thì dễ mất, ví dụ định nghĩa class.
+
+**Guideline của dự án** là [guideline.md](guidelines/project/guideline.md). Mọi bước dưới đây dựa vào file này. Nó được viết từ các quy ước đang nằm trong code pre-label, chỗ nào code không nói thì lấy từ [bản nuScenes gốc](guidelines/nuscenes/instructions_nuscenes.md). Khác bản gốc ở đâu và pre-label chưa làm được gì: [sources.md](guidelines/project/sources.md).
+
+| Bước | Nội dung | Xong khi | Trạng thái |
 |---|---|---|---|
-| 1 | Guideline giả lập, bộ đọc Word, gọi VLM, bảng thông số | Câu trả lời VLM soạn sẵn cho ra đúng thông số của v1 và v2 | Xong |
-| 2 | Pipeline nhận năm thông số | Ca 1, ca 2 và ca đối chứng đạt. Không chọn guideline thì nhãn y như trước | Xong |
-| 3 | Thử VLM thật trên guideline giả lập và guideline thật | Có số điều khoản đọc đúng. Làm sớm vì cả ý tưởng phụ thuộc vào bước này | Đã thử lần đầu (xem dưới). Còn thiếu đáp án do người soạn để đếm số quy tắc bị sót |
-| 4 | Kiểm tra đăng nhập cho sidecar | Gọi API khi chưa đăng nhập bị từ chối | Chưa làm |
-| 5 | API và khối Guideline trên dashboard. Làm trước việc 4 vì mới chạy trên máy cá nhân | Tải lên, xem VLM hiểu gì, chạy và thấy đúng nhãn trong CVAT | Làm xong, chờ duyệt. Đã thử với CVAT giả dùng 12 frame thật, chưa thử trên CVAT thật |
-| 6 | Đo số hộp phải sửa tay | Có bảng so sánh v1 và v2 trên cảnh thật | Chưa làm |
+| 1 | Viết guideline của dự án từ code, rồi soạn đáp án cho nó: từng nội dung nằm ở dòng nào, hiểu thế nào là đúng | Chủ dự án duyệt guideline, rồi duyệt đáp án | Guideline đã duyệt ngày 2026-12-09. Đang soạn đáp án |
+| 2 | Làm lại phần đọc. Code đánh số từng dòng và ảnh, VLM ghi nội dung kèm cách hiểu cho từng số, code kiểm thiếu và sai, rồi hỏi lại một lượt | Đọc hai lần, mục tiêu là 0 chỗ sót và 0 chỗ sai so với đáp án | Chưa làm |
+| 3 | Lấy năm thông số từ bản ghi đầy đủ, rồi đo trên một bản cập nhật của guideline dự án: cố ý đổi số, đổi nhãn, thêm và bớt quy tắc | Thông số của v1 và v2 giả lập vẫn đúng. VLM đọc theo bản cập nhật, có số sót và số sai | Chưa làm |
+| 4 | Màn hình QC: hiện mục phân vân và mục đã chốt, cho sửa, chặn chạy khi còn mục phân vân | Sửa được một chỗ VLM hiểu sai và pre-label chạy theo bản đã sửa | Chưa làm |
+| 5 | Đo trên CVAT thật số hộp phải sửa tay, khi có và không có guideline | Có bảng so sánh trên cảnh thật | Chưa làm |
 
-Guideline giả lập ở `tests/fixtures/guideline/`: `v1.docx`, `v2` ở cả bốn định dạng, và `v1_reworded.docx` là v1 viết lại câu chữ để làm ca đối chứng cho việc 3. Thử một file bằng VLM thật (cần khóa, có tốn phí):
+Những điều đã thống nhất:
+
+- Đọc đủ và hiểu đúng được làm và đo cùng lúc, nhưng báo thành hai con số riêng: số chỗ sót và số chỗ sai.
+- Mục không chắc thì giữ lại và đánh dấu phân vân, không xóa. Hai chỗ trong guideline nói ngược nhau cũng là phân vân.
+- Đáp án chỉ dựa vào chữ và ảnh trong guideline. VLM có thể đã biết nuScenes từ trước, nên bước 3 dùng bản đã sửa để biết nó có đọc thật không.
+- Đáp án để ở `workspaces/guideline_key/`, chưa vào Git.
+
+Để sau năm bước này: VLM nhìn ảnh từng vật để chọn class, thêm thông số như số điểm tối thiểu, và đăng nhập cho sidecar (phải có trước khi đưa lên máy chủ chung).
+
+Guideline giả lập ở `tests/fixtures/guideline/`: `v1.docx`, `v2` ở cả bốn định dạng, và `v1_reworded.docx` là v1 viết lại câu chữ để làm ca đối chứng. Thử một file bằng VLM thật (cần khóa, có tốn phí):
 
 ```bash
 python scripts/read_guideline.py tests/fixtures/guideline/v2.docx
