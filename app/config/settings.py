@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values, set_key
 from pydantic import BaseModel, Field
@@ -48,6 +49,12 @@ class AppSettings(BaseModel):
     autolabel_host: str = "127.0.0.1"
     autolabel_port: int = 8766
     device: str = "auto"
+    cors_origins: List[str] = Field(default_factory=list)  # AUTOLABEL_CORS_ORIGINS: more web pages that may call the API
+
+    def allowed_origins(self) -> List[str]:
+        """Web origins besides the backend's own that may call the API: the CVAT UI and ``cors_origins``."""
+        cvat = urlsplit(self.cvat_host)
+        return [f"{cvat.scheme}://{cvat.netloc}", *self.cors_origins]
 
     def to_public_dict(self) -> Dict[str, Any]:
         """Serialize settings with all secrets masked (safe for frontend responses)."""
@@ -155,6 +162,7 @@ def load_settings(env_path: Optional[Path] = None, root_dir: Optional[Path] = No
         autolabel_host=get_val("AUTOLABEL_HOST", "127.0.0.1"),
         autolabel_port=port,
         device=get_val("AUTOLABEL_DEVICE", "auto"),
+        cors_origins=[o.strip().rstrip("/") for o in get_val("AUTOLABEL_CORS_ORIGINS").split(",") if o.strip()],
     )
 
 

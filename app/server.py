@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -167,18 +168,37 @@ class PlatformContainer:
         self.point_clouds.clear()
 
 
+class SettingsCORSMiddleware(CORSMiddleware):
+    """CORS for the origins of the current settings, so a CVAT host changed in the dashboard needs no restart."""
+
+    def __init__(self, app: Any, container: PlatformContainer, **kwargs: Any) -> None:
+        super().__init__(app, **kwargs)
+        self.container = container
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        return origin in self.container.settings.allowed_origins()
+
+
 def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
     """Create the FastAPI application wrapping ``PlatformContainer``."""
     ctx = container or PlatformContainer()
     app = FastAPI(title="CVAT 3D LiDAR Auto-Labeling Tool", version=__version__)
     app.state.container = ctx
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    app.add_middleware(SettingsCORSMiddleware, container=ctx, allow_methods=["*"], allow_headers=["*"])
+
+    @app.middleware("http")
+    async def refuse_foreign_writes(request, call_next):
+        # CORS only hides the answer from another site: its form or text/plain POST would still run, so refuse it.
+        origin = request.headers.get("origin")
+        if (request.method not in ("GET", "HEAD", "OPTIONS") and origin
+                and urlsplit(origin).netloc != request.headers.get("host")
+                and origin not in ctx.settings.allowed_origins()):
+            return JSONResponse(status_code=403, content={
+                "detail": f"Requests from {origin} are not allowed: add it to AUTOLABEL_CORS_ORIGINS.",
+                "error_type": "PermissionError",
+            })
+        return await call_next(request)
 
     @app.middleware("http")
     async def add_embed_headers(request, call_next):
