@@ -209,7 +209,7 @@ Chốt ngày 2026-12-09, thay cho bảng việc 1–6 trước đó. Xong mỗi 
 | 2 | Làm lại phần đọc. Code đánh số từng dòng và ảnh, VLM ghi nội dung kèm cách hiểu cho từng số, code kiểm thiếu và sai, rồi hỏi lại một lượt | Đọc hai lần, mục tiêu là 0 chỗ sót và 0 chỗ sai so với đáp án | Xong ngày 2026-12-09. Hai lần đọc đều 0 chỗ sót và 0 chỗ sai (xem dưới) |
 | 3 | Lấy năm thông số từ bản ghi đầy đủ, rồi đo trên một bản cập nhật của guideline dự án: cố ý đổi số, đổi nhãn, thêm và bớt quy tắc | Thông số của v1 và v2 giả lập vẫn đúng. VLM đọc theo bản cập nhật, có số sót và số sai | Xong ngày 2026-12-09. Mọi thông số đúng, bản cập nhật 0 chỗ sót và 0 chỗ sai (xem dưới) |
 | 4 | Màn hình QC: hiện mục phân vân và mục đã chốt, cho sửa, chặn chạy khi còn mục phân vân | Sửa được một chỗ VLM hiểu sai và pre-label chạy theo bản đã sửa | Xong ngày 2026-12-09 (xem dưới) |
-| 5 | Đo trên CVAT thật số hộp phải sửa tay, khi có và không có guideline | Có bảng so sánh trên cảnh thật | Đang làm |
+| 5 | Đo trên CVAT thật số hộp phải sửa tay, khi có và không có guideline | Có bảng so sánh trên cảnh thật | Xong ngày 2026-12-09 trên scene-0916 (xem dưới) |
 
 Những điều đã thống nhất:
 
@@ -263,6 +263,25 @@ python workspaces/guideline_key/score.py workspaces/guideline_key/project readin
 - **Chặn chạy**, ở cả server lẫn nút Start: còn mục phân vân hoặc dòng nghi ngờ, còn thay đổi chưa áp dụng, hoặc guideline được đọc bằng bản cũ chưa lưu mục ghi chú (phải Read again).
 - Đã thử trên trình duyệt với câu trả lời Gemini ghi lại ở bước 3, không gọi Gemini thật. Sửa barrier 25 m thành 20 m, chốt mục phân vân, thêm mục cho dòng bị sót, rồi Apply: pre-label nhận 20 m và nút Start hết bị chặn. Test API kiểm cùng luồng đó và kiểm lần chạy dùng 35 m sau khi sửa.
 - Chưa làm: không xóa được mục bịa (chỉ sửa được), không thêm được mục cho dòng code không nghi ngờ. Đọc lại toàn bộ thì bỏ các mục đã sửa.
+
+**Kết quả đo bước 5 (2026-12-09).** Coi bản cập nhật là guideline mới của công ty. Guideline dự án cho đúng thông số mặc định, nên đo bằng nó thì hai lần chạy giống hệt nhau.
+
+- Cảnh: 41 frame của task CVAT 42 (scene-0916, có pose xe), tải từ CVAT cục bộ. Chạy bằng code hiện tại trong container không mạng. Lần không có guideline ra đúng từng con số của lần chạy trên dashboard ngày 2026-12-08.
+- Thông số lấy từ bài đọc Gemini thật của bước 3, không gọi Gemini thêm.
+- Đáp án: nhãn nuScenes của cảnh, bỏ hộp xa quá giới hạn của bản cập nhật (xe 45 m, người và xe hai bánh 40 m). Hộp đúng là hộp cùng lớp, tâm cách đáp án dưới 2 m. Hộp thừa nằm trong 2 m quanh một hộp đáp án khác lớp thì tính là một lần sửa nhãn.
+
+| 2123 hộp đáp án | Không guideline | Theo bản cập nhật |
+|---|---|---|
+| Hộp đúng | 1161 | 1174 |
+| Thừa, phải xóa | 91 | 86 |
+| Thiếu, phải thêm | 957 | 937 |
+| Sai nhãn, phải đổi | 5 | 12 |
+| **Phải sửa tay** | **1053** | **1035** |
+
+- Bớt 18 hộp phải sửa tay. Mốc 45 m bỏ đúng 12 hộp xe ở 45–50 m mà annotator đã phải xóa. Nội suy 3 frame thêm 13 hộp xe đúng nhưng cũng thêm 5 hộp xe thừa và 2 hộp rào chắn thừa.
+- 7 hộp sai nhãn thêm vào là một track `pedestrian` trên frame 18–24, nằm đúng chỗ một xe máy trong đáp án, có lẽ là người lái. Không có guideline thì track này bị lọc mất và 7 hộp đó nằm ở cột thiếu, nên tổng số lần sửa không đổi.
+- Hơn 900 hộp thiếu ở cả hai lần là vật detector không thấy, phần guideline không sửa được.
+- Chưa đo được: rào chắn 25 m, cọc tiêu 30 m, đổi tên `xe_cong_trinh`, vì scene-0916 không có các vật này. Cần scene-0061, cảnh có 46 rào chắn ở 30–40 m, mà máy chưa có bộ nuScenes mini. Một cảnh nên chưa kết luận chung được.
 
 **Bản cập nhật để đo** ở `workspaces/guideline_key/edited/`, cùng đáp án 92 mục. Script `make_edited.py` cạnh đó tạo cả hai từ guideline và đáp án đã duyệt, nên đổi danh sách sửa thì chạy lại là xong.
 
