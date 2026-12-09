@@ -624,6 +624,52 @@ input[type="checkbox"] {
   resize: vertical;
 }
 .guideline-edit textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.guideline-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; margin-bottom: 16px; }
+.guideline-stat { display: flex; flex-direction: column; gap: 2px; }
+.guideline-stat strong { font-size: 1.5rem; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.guideline-stat.is-change strong { color: var(--accent); }
+.guideline-ready { margin-left: auto; padding: 4px 10px; border: 1px solid currentColor; border-radius: 999px; color: var(--pos); font-size: 0.8125rem; font-weight: 500; }
+.guideline-main { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; margin: 8px 0 16px; }
+.guideline-table-wrap { flex: 999 1 480px; min-width: 0; overflow-x: auto; }
+.guideline-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.guideline-table th, .guideline-table td { border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.guideline-table th { padding: 6px 12px; font-weight: 500; }
+.guideline-table td { padding: 2px 4px; }
+.guideline-table thead th { font-size: 0.75rem; color: var(--ink-3); border-bottom-color: var(--line-strong); }
+.guideline-table tbody tr:last-child > * { border-bottom: none; }
+.guideline-table tbody th::first-letter { text-transform: uppercase; }
+.guideline-plain { display: block; padding: 6px 8px; color: var(--ink-2); white-space: nowrap; }
+.guideline-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+}
+.guideline-cell:hover { background: var(--raised); }
+.guideline-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.guideline-cell[aria-pressed="true"] { border-color: var(--accent); background: var(--raised); }
+.guideline-value { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.guideline-cell.is-change .guideline-value { font-weight: 600; color: var(--accent); }
+.guideline-was { font-size: 0.75rem; color: var(--ink-3); white-space: nowrap; }
+.guideline-source { flex: 1 1 260px; min-width: 240px; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--r-ctl); background: var(--raised); overflow-wrap: anywhere; }
+.guideline-source-head { font-size: 0.75rem; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); }
+.guideline-source-part { display: flex; flex-direction: column; gap: 4px; }
+.guideline-source-part p { margin: 0; font-size: 0.8125rem; }
+.guideline-source-quote { display: block; padding: 8px 10px; border-radius: var(--r-sm); font-size: 0.8125rem; background: var(--card); }
+.guideline-edit .hint { margin: 0; }
+.guideline-left { padding-top: 12px; border-top: 1px solid var(--line); }
+.guideline-left .guideline-actions { margin-top: 0; }
+.guideline-left .guideline-actions .btn-ghost { margin-left: -8px; padding: 2px 8px; border-color: transparent; }
+.guideline-left .guideline-actions .btn-ghost:hover { color: var(--ink); background: var(--raised); }
 
 .btn {
   display: inline-flex;
