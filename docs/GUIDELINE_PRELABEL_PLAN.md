@@ -74,6 +74,7 @@ Quy tắc:
 | `app/guideline/reader.py` | Chọn bộ đọc theo đuôi file: `document.py` (Word), `pdf.py`, `markup.py` (HTML, Markdown) |
 | `app/guideline/vlm.py` | Gửi guideline cho VLM và nhận câu trả lời. Viết mới |
 | `app/guideline/settings.py` | Bảng thông số và kiểm câu trả lời. Viết mới |
+| `app/guideline/reading.py` | Đánh số từng dòng và ảnh, kiểm bài đọc đầy đủ. Dashboard chưa dùng, xem bước 2 của [Thứ tự làm](#thứ-tự-làm) |
 | `app/guideline/store.py` | Lưu file và kết quả, cho VLM đọc ở luồng nền, mỗi lúc một guideline |
 | `app/guideline_api.py` | Các API bên dưới |
 
@@ -204,9 +205,9 @@ Chốt ngày 2026-12-09, thay cho bảng việc 1–6 trước đó. Xong mỗi 
 
 | Bước | Nội dung | Xong khi | Trạng thái |
 |---|---|---|---|
-| 1 | Viết guideline của dự án từ code, rồi soạn đáp án cho nó: từng nội dung nằm ở dòng nào, hiểu thế nào là đúng | Chủ dự án duyệt guideline, rồi duyệt đáp án | Guideline đã duyệt ngày 2026-12-09. Đang soạn đáp án |
-| 2 | Làm lại phần đọc. Code đánh số từng dòng và ảnh, VLM ghi nội dung kèm cách hiểu cho từng số, code kiểm thiếu và sai, rồi hỏi lại một lượt | Đọc hai lần, mục tiêu là 0 chỗ sót và 0 chỗ sai so với đáp án | Chưa làm |
-| 3 | Lấy năm thông số từ bản ghi đầy đủ, rồi đo trên một bản cập nhật của guideline dự án: cố ý đổi số, đổi nhãn, thêm và bớt quy tắc | Thông số của v1 và v2 giả lập vẫn đúng. VLM đọc theo bản cập nhật, có số sót và số sai | Chưa làm |
+| 1 | Viết guideline của dự án từ code, rồi soạn đáp án cho nó: từng nội dung nằm ở dòng nào, hiểu thế nào là đúng | Chủ dự án duyệt guideline, rồi duyệt đáp án | Xong ngày 2026-12-09. Đáp án có 93 nội dung |
+| 2 | Làm lại phần đọc. Code đánh số từng dòng và ảnh, VLM ghi nội dung kèm cách hiểu cho từng số, code kiểm thiếu và sai, rồi hỏi lại một lượt | Đọc hai lần, mục tiêu là 0 chỗ sót và 0 chỗ sai so với đáp án | Xong ngày 2026-12-09. Hai lần đọc đều 0 chỗ sót và 0 chỗ sai (xem dưới) |
+| 3 | Lấy năm thông số từ bản ghi đầy đủ, rồi đo trên một bản cập nhật của guideline dự án: cố ý đổi số, đổi nhãn, thêm và bớt quy tắc | Thông số của v1 và v2 giả lập vẫn đúng. VLM đọc theo bản cập nhật, có số sót và số sai | Đang làm |
 | 4 | Màn hình QC: hiện mục phân vân và mục đã chốt, cho sửa, chặn chạy khi còn mục phân vân | Sửa được một chỗ VLM hiểu sai và pre-label chạy theo bản đã sửa | Chưa làm |
 | 5 | Đo trên CVAT thật số hộp phải sửa tay, khi có và không có guideline | Có bảng so sánh trên cảnh thật | Chưa làm |
 
@@ -215,7 +216,37 @@ Những điều đã thống nhất:
 - Đọc đủ và hiểu đúng được làm và đo cùng lúc, nhưng báo thành hai con số riêng: số chỗ sót và số chỗ sai.
 - Mục không chắc thì giữ lại và đánh dấu phân vân, không xóa. Hai chỗ trong guideline nói ngược nhau cũng là phân vân.
 - Đáp án chỉ dựa vào chữ và ảnh trong guideline. VLM có thể đã biết nuScenes từ trước, nên bước 3 dùng bản đã sửa để biết nó có đọc thật không.
-- Đáp án để ở `workspaces/guideline_key/`, chưa vào Git.
+- Đáp án để ở `workspaces/guideline_key/project/`, chưa vào Git.
+
+**Cách đọc ở bước 2.** Với mỗi nội dung, VLM ghi số dòng, đoạn chép nguyên văn, nhãn áp dụng, cách hiểu, con số, và lý do nếu phân vân. Dòng không có nội dung thì VLM phải để riêng kèm lý do. Code kiểm rồi hỏi lại một lượt, chỉ những dòng có vấn đề:
+
+| Code tìm ra | Bằng cách |
+|---|---|
+| Dòng hoặc ảnh bị bỏ qua | Số đó không có trong nội dung nào và cũng không được để riêng |
+| Sót một vế trong dòng | Ghép các đoạn chép lại, xem còn chữ nào không nằm trong đoạn nào (trừ "và", "hoặc") |
+| Mất hoặc bịa con số | So số trong dòng với số trong cách hiểu |
+| Câu trích hoặc nhãn không có thật | Tìm lại trong guideline |
+
+Vấn đề nào còn sau lượt hỏi lại thì được giữ trong kết quả để QC xem. Code không biết một câu được hiểu đúng ý hay chưa, nên phần đó chấm bằng đáp án.
+
+```bash
+python scripts/read_guideline.py docs/guidelines/project/guideline.md --every-line reading.json
+python workspaces/guideline_key/score.py workspaces/guideline_key/project reading.json
+```
+
+**Kết quả đọc thật (2026-12-09).** `gemini-3.8-flash` đọc guideline dự án hai lần độc lập, chấm với 93 mục đáp án:
+
+| | Lần 1 | Lần 2 |
+|---|---|---|
+| Sót | 0 | 0 |
+| Sai | 0 | 0 |
+| Phân vân | 0 | 0 |
+| Thời gian | 7 phút | 7 phút |
+
+- Số chỗ sai do người soạn đáp án đọc từng cặp câu mà kết luận, chủ dự án chưa chấm lại. Code đánh dấu 3 mục khác nhãn ở mỗi lần, nhưng cách hiểu vẫn đúng: mục 49 và 59 ghi thêm nhãn liên quan, mục 65 đáp án loại `barrier` là quá chặt.
+- Hai lần hết khoảng 0,54 USD, tính theo giá 0,75 USD mỗi triệu token vào và 3,75 USD mỗi triệu token ra. Phần lớn là token suy nghĩ.
+- Ngay lượt đầu đã đủ. Lượt hỏi lại chỉ xác nhận hai dòng tiêu đề bảng, tốn khoảng một phần tư chi phí. Vì vậy chưa có lần nào bộ kiểm phải sửa một lỗi thật của Gemini.
+- Guideline này viết rõ, không có ảnh, không có câu mơ hồ hay mâu thuẫn. Kết quả chưa nói được gì về guideline khó hơn. Bước 3 thử trên bản cố ý sửa.
 
 Để sau năm bước này: VLM nhìn ảnh từng vật để chọn class, thêm thông số như số điểm tối thiểu, và đăng nhập cho sidecar (phải có trước khi đưa lên máy chủ chung).
 

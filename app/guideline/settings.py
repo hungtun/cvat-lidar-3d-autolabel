@@ -51,11 +51,11 @@ SETTINGS: Dict[str, Setting] = {
 }
 
 
-class _Record(BaseModel):
+class Record(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Applied(_Record):
+class Applied(Record):
     setting: str
     classes: List[str]
     value: Value
@@ -63,24 +63,24 @@ class Applied(_Record):
     section: str = ""  # heading the quote stands under, found by code
 
 
-class NotApplied(_Record):
+class NotApplied(Record):
     rule: str
     reason: str
     quote: str
     section: str = ""  # as in Applied; empty if the quote is not in the text
 
 
-class _Proposal(_Record):
+class _Proposal(Record):
     classes: List[str]
     value: Value
     quote: str
 
 
-_Answer = create_model("_Answer", __base__=_Record, not_applied=(List[NotApplied], ...),
+_Answer = create_model("_Answer", __base__=Record, not_applied=(List[NotApplied], ...),
                        **{name: (List[_Proposal], ...) for name in SETTINGS})
 
 
-class Understanding(_Record):
+class Understanding(Record):
     """What pre-label will follow, and what is left to the annotators."""
 
     applied: List[Applied]
@@ -95,19 +95,19 @@ class Understanding(_Record):
         return out
 
 
-def _object(**properties: Any) -> Dict[str, Any]:
+def json_object(**properties: Any) -> Dict[str, Any]:
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
 def _proposals(setting: Setting) -> Dict[str, Any]:
-    return {"type": "array", "items": _object(
+    return {"type": "array", "items": json_object(
         classes={"type": "array", "items": {"type": "string", "enum": list(setting.classes)}},
         value={"type": setting.type}, quote={"type": "string"})}
 
 
-ANSWER_SCHEMA = _object(
+ANSWER_SCHEMA = json_object(
     **{name: _proposals(setting) for name, setting in SETTINGS.items()},
-    not_applied={"type": "array", "items": _object(
+    not_applied={"type": "array", "items": json_object(
         rule={"type": "string"}, reason={"type": "string"}, quote={"type": "string"})},
 )
 
@@ -116,7 +116,7 @@ def _norm(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", IMAGE_MARK.sub(" ", text)).casefold().split())
 
 
-def _flat(text: str) -> str:
+def flat(text: str) -> str:
     """Text without any spaces: text taken from a PDF lacks some that a person, or the VLM, sees."""
     return _norm(text).replace(" ", "")
 
@@ -126,16 +126,16 @@ def _sections(document: Document) -> List[Tuple[str, List[str]]]:
     out: List[Tuple[str, List[str]]] = [("(before the first heading)", [""])]
     for line in document.text.splitlines():
         if line.startswith("## "):
-            out.append((IMAGE_MARK.sub("", line[3:]).strip(), [_flat(line[3:])]))
+            out.append((IMAGE_MARK.sub("", line[3:]).strip(), [flat(line[3:])]))
         else:
-            out[-1][1].append(_flat(line))
+            out[-1][1].append(flat(line))
     return [(heading, lines) for heading, lines in out if len(lines) > 1]
 
 
 def _source(quote: str, sections: List[Tuple[str, List[str]]]) -> Optional[int]:
     """Index of the first section that holds the quote. Only the first: a short quote found in many sections must not
     make them all look read."""
-    wanted = _flat(quote)
+    wanted = flat(quote)
     return next((i for i, (_h, lines) in enumerate(sections) if wanted and any(wanted in line for line in lines)), None)
 
 
@@ -144,7 +144,7 @@ def _problem(setting: Setting, p: _Proposal, lines: List[str]) -> str:
     if not p.classes or not set(p.classes) <= set(setting.classes):
         return "Pre-label has no such class for this rule"
     quote = _norm(p.quote)
-    if not quote or not any(_flat(quote) in line for line in lines):  # in one line: a number next door is another rule's
+    if not quote or not any(flat(quote) in line for line in lines):  # in one line: a number next door is another rule's
         return "The quoted sentence is not in the text of the guideline"
     if setting.type == "boolean":
         return "" if isinstance(p.value, bool) else "The value is not yes or no"
@@ -163,7 +163,7 @@ def _problem(setting: Setting, p: _Proposal, lines: List[str]) -> str:
 def check_answer(answer_json: str, document: Document) -> Understanding:
     """Turn the VLM's answer (ANSWER_SCHEMA) into settings. Raises pydantic's ValidationError if it has another form."""
     answer = _Answer.model_validate_json(answer_json)
-    lines = [_flat(line) for line in document.text.splitlines()]
+    lines = [flat(line) for line in document.text.splitlines()]
     not_applied = list(answer.not_applied)
     good: List[Applied] = []
     for name, setting in SETTINGS.items():

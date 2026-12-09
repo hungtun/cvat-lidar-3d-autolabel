@@ -4,11 +4,13 @@
 Sends the file to the Gemini API, which costs money (GEMINI_API_KEY in the environment or .env).
 
     python scripts/read_guideline.py tests/fixtures/guideline/v2.docx
+    python scripts/read_guideline.py docs/guidelines/project/guideline.md --every-line reading.json
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from pathlib import Path
 
@@ -19,21 +21,30 @@ if str(PROJECT_ROOT) not in sys.path:
 from app.config import load_settings  # noqa: E402
 from app.core.exceptions import AutoLabelError  # noqa: E402
 from app.guideline.reader import read_document  # noqa: E402
-from app.guideline.vlm import gemini_client, read_guideline  # noqa: E402
+from app.guideline.vlm import gemini_client, read_every_line, read_guideline  # noqa: E402
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("guideline", type=Path, help="Word (.docx), PDF, HTML or Markdown file")
+    ap.add_argument("--every-line", type=Path, metavar="FILE", help="write what every line means to this JSON file instead")
     args = ap.parse_args()
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    logging.getLogger("app.guideline").setLevel(logging.INFO)  # shows the tokens used
     try:
         document = read_document(args.guideline.name, args.guideline.read_bytes())
-        result = read_guideline(document, gemini_client(load_settings().gemini_api_key))
+        for warning in document.warnings:
+            print(f"! {warning}")
+        client = gemini_client(load_settings().gemini_api_key)
+        if args.every_line:
+            reading = read_every_line(document, client)
+            args.every_line.write_text(reading.model_dump_json(indent=1), encoding="utf-8")
+            print(f"{len(reading.items)} items, {len(reading.problems)} problems left: {args.every_line}")
+            return 0
+        result = read_guideline(document, client)
     except (AutoLabelError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-    for warning in document.warnings:
-        print(f"! {warning}")
     print("Applied:")
     for a in result.applied:
         print(f"  {', '.join(a.classes)}: {a.setting} = {a.value}\n      [{a.section}] \"{a.quote}\"")
