@@ -6,10 +6,10 @@ first (QC); ``POST /read`` then takes the settings again from them.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any, Dict, List
+from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Union
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from app.modules.lidar_3d.nuscenes_pipeline import load_tuned_config
@@ -41,6 +41,13 @@ class ProblemBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     unit: _Unit
     what: Annotated[str, StringConstraints(max_length=2000)]
+
+
+class HandValueBody(BaseModel):
+    """A value a person sets for one class; whether pre-label can take it is checked by the store."""
+
+    model_config = ConfigDict(extra="forbid")
+    value: Union[StrictBool, StrictInt, StrictFloat, Annotated[StrictStr, StringConstraints(max_length=200)]]
 
 
 def create_guideline_router(ctx: "PlatformContainer") -> APIRouter:
@@ -79,6 +86,14 @@ def create_guideline_router(ctx: "PlatformContainer") -> APIRouter:
     async def add_note(guideline_id: str, note: NewNoteBody) -> Dict[str, Any]:
         return await run_in_threadpool(ctx.guidelines.add_note, guideline_id, note.unit, note.meaning, note.labels,
                                        note.values)
+
+    @router.put("/{guideline_id}/by-hand/{setting}/{cls}")
+    async def set_by_hand(guideline_id: str, setting: str, cls: str, body: HandValueBody) -> Dict[str, Any]:
+        return await run_in_threadpool(ctx.guidelines.set_by_hand, guideline_id, setting, cls, body.value)
+
+    @router.delete("/{guideline_id}/by-hand/{setting}/{cls}")
+    async def reset_by_hand(guideline_id: str, setting: str, cls: str) -> Dict[str, Any]:
+        return await run_in_threadpool(ctx.guidelines.reset_by_hand, guideline_id, setting, cls)
 
     @router.post("/{guideline_id}/problems/checked")
     async def check_line(guideline_id: str, problem: ProblemBody) -> Dict[str, Any]:

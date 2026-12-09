@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 from app.core.exceptions import AutoLabelError, ConfigurationError
 from app.guideline.reader import read_document
 from app.guideline.reading import Item, Reading, Source
-from app.guideline.settings import Understanding
+from app.guideline.settings import Understanding, Value, hand_value
 from app.guideline.vlm import gemini_client, read_every_line, read_settings
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,13 @@ class GuidelineRecord(BaseModel):
     understanding: Optional[Understanding] = None
     reading: Optional[Reading] = None  # the notes the settings are taken from; None if read before notes were kept
     changed: bool = False  # the notes changed after the settings were taken from them
+    # {setting: {class: value}} a person set for pre-label, over what the guideline says; kept when it is read again
+    by_hand: Dict[str, Dict[str, Value]] = {}
+
+    def rules(self) -> Dict[str, Dict[str, Value]]:
+        """What a run follows: the guideline's settings, with the values set by hand over them."""
+        out = self.understanding.by_class() if self.understanding else {}
+        return {name: {**out.get(name, {}), **self.by_hand.get(name, {})} for name in {*out, *self.by_hand}}
 
 
 class GuidelineStore:
@@ -67,7 +74,7 @@ class GuidelineStore:
             record = GuidelineRecord(
                 id=gid, name=name.strip()[:MAX_NAME], suffix=PurePath(name).suffix.lower(), warnings=document.warnings,
                 uploaded_at=datetime.now(timezone.utc).isoformat(),
-                **({k: getattr(known, k) for k in ("understanding", "reading", "changed")} if known else {}))
+                **({k: getattr(known, k) for k in ("understanding", "reading", "changed", "by_hand")} if known else {}))
             (self.root / gid).mkdir(parents=True, exist_ok=True)
             (self.root / gid / f"source{record.suffix}").write_bytes(data)
             self._save(record)
@@ -138,6 +145,29 @@ class GuidelineStore:
                 raise ConfigurationError("There is no such problem")
             return self._change(record, reading.model_copy(update={"problems": left}))
 
+    def set_by_hand(self, gid: str, setting: str, cls: str, value: Value) -> Dict[str, Any]:
+        """Pre-label uses ``value`` for ``setting`` of ``cls`` whatever the guideline says, until it is reset."""
+        try:
+            value = hand_value(setting, cls, value)
+        except ValueError as exc:
+            raise ConfigurationError(str(exc)) from None
+        with self._lock:
+            record = self._get(gid)
+            by_hand = {**record.by_hand, setting: {**record.by_hand.get(setting, {}), cls: value}}
+            return self._keep(record.model_copy(update={"by_hand": by_hand}))
+
+    def reset_by_hand(self, gid: str, setting: str, cls: str) -> Dict[str, Any]:
+        """Back to what the guideline says for ``setting`` of ``cls``."""
+        with self._lock:
+            record = self._get(gid)
+            rest = {c: v for c, v in record.by_hand.get(setting, {}).items() if c != cls}
+            by_hand = {name: values for name, values in {**record.by_hand, setting: rest}.items() if values}
+            return self._keep(record.model_copy(update={"by_hand": by_hand}))
+
+    def _keep(self, record: GuidelineRecord) -> Dict[str, Any]:
+        self._save(record)
+        return self._view(record)
+
     def _notes(self, gid: str) -> Tuple[GuidelineRecord, Reading]:
         record = self._get(gid)
         if gid in self._reading:
@@ -150,9 +180,7 @@ class GuidelineStore:
         """No run starts until the settings are taken again from these notes. A label a person writes in a note
         becomes one of the guideline's labels, so a note may rename a class to it."""
         reading = reading.model_copy(update={"labels": list(dict.fromkeys([*reading.labels, *labels]))})
-        changed = record.model_copy(update={"reading": reading, "changed": True})
-        self._save(changed)
-        return self._view(changed)
+        return self._keep(record.model_copy(update={"reading": reading, "changed": True}))
 
     # ---------------------------------------------------------------- reading
 

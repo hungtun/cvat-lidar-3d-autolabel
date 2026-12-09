@@ -660,8 +660,38 @@ input[type="checkbox"] {
 .guideline-value { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .guideline-cell.is-change .guideline-value { font-weight: 600; color: var(--accent); }
 .guideline-was { font-size: 0.75rem; color: var(--ink-3); white-space: nowrap; }
+.guideline-cell.is-default .guideline-value { font-weight: 400; color: var(--ink-2); }
+/* Set by hand: pre-label departs from the guideline here, so it stands apart from the guideline's own values. */
+.guideline-cell.is-hand .guideline-value, .guideline-label.is-hand .guideline-value { font-weight: 600; color: var(--warn); }
+.guideline-stat.is-hand strong { color: var(--warn); }
+.guideline-label {
+  display: block;
+  margin: 2px 0 0 -4px;
+  padding: 1px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+}
+.guideline-label.is-change .guideline-value { color: var(--accent); }
+.guideline-label:hover { background: var(--raised); }
+.guideline-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.guideline-label[aria-pressed="true"] { border-color: var(--accent); background: var(--raised); }
+.guideline-now { display: flex; flex-direction: column; gap: 2px; }
+.guideline-now strong { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.guideline-hand { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.guideline-hand .field { flex: 1 1 140px; }
+.guideline-hand .guideline-actions { margin-top: 0; }
+.guideline-source-from { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line-strong); }
+.guideline-source-from p { margin: 0; }
 .guideline-source { flex: 1 1 260px; min-width: 240px; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--r-ctl); background: var(--raised); overflow-wrap: anywhere; }
 .guideline-source-head { font-size: 0.75rem; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); }
+.guideline-source .sub-details { margin-top: 0; }
+.guideline-source-parts { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .guideline-source-part { display: flex; flex-direction: column; gap: 4px; }
 .guideline-source-part p { margin: 0; font-size: 0.8125rem; }
 .guideline-source-quote { display: block; padding: 8px 10px; border-radius: var(--r-sm); font-size: 0.8125rem; background: var(--card); }

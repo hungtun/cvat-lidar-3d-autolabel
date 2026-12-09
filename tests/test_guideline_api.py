@@ -313,6 +313,50 @@ class GuidelineApiTests(unittest.TestCase):
         renamed = self._change(gid, 1, meaning=note["meaning"], labels=["Hai_banh"]).json()
         self.assertIn("Hai_banh", renamed["reading"]["labels"])
 
+    def test_a_value_set_by_hand_counts_for_its_class_only_until_reset(self) -> None:
+        self._task()
+        self.gemini.items = canned(40, 3)
+        gid = self._upload(V2).json()["id"]
+        self._one()
+        put = lambda setting, cls, value: self.api.put(f"/api/guidelines/{gid}/by-hand/{setting}/{cls}",
+                                                       json={"value": value})
+        g = put("max_gap_frames", "barrier", 2.0).json()
+        self.assertEqual((g["by_hand"], g["changed"]), ({"max_gap_frames": {"barrier": 2}}, False))
+        put("max_distance_m", "car", 55.5)
+        _, job = self._start(gid)
+        rules = job.params["guideline"]
+        self.assertEqual((rules["max_gap_frames"], rules["max_distance_m"]["car"], rules["max_distance_m"]["barrier"]),
+                         ({"car": 3, "barrier": 2}, 55.5, 40))
+        # Kept when the settings are taken again and when the same file comes again; a new file starts without.
+        self.gemini.items = canned(40, 3)
+        self.api.post(f"/api/guidelines/{gid}/read")
+        self.assertEqual(self._one()["by_hand"]["max_distance_m"], {"car": 55.5})
+        self.assertEqual(self._upload(V2).json()["by_hand"]["max_gap_frames"], {"barrier": 2})
+        self.gemini.items = canned(40, 3)
+        self.assertEqual(self._upload(V1, "v1.docx").json()["by_hand"], {})
+        self._wait()
+        g = self.api.delete(f"/api/guidelines/{gid}/by-hand/max_gap_frames/barrier").json()
+        self.assertEqual(g["by_hand"], {"max_distance_m": {"car": 55.5}})
+        _, job = self._start(gid)
+        self.assertEqual(job.params["guideline"]["max_gap_frames"], {"car": 3})
+
+    def test_a_value_by_hand_must_be_one_pre_label_can_follow(self) -> None:
+        self.gemini.items = canned(40, 3)
+        gid = self._upload(V2).json()["id"]
+        self._one()
+        for setting, cls, value, why in (
+                ("max_distance_m", "car", 61, "1 to 60"), ("max_distance_m", "car", "45", "not a number"),
+                ("max_gap_frames", "car", 2.5, "whole numbers"), ("max_gap_frames", "car", True, "not a number"),
+                ("rider_in_box", "car", True, "not for the class"), ("skip", "car", 1, "yes or no"),
+                ("label_name", "car", " ", "empty"), ("speed", "car", 1, "no setting")):
+            response = self.api.put(f"/api/guidelines/{gid}/by-hand/{setting}/{cls}", json={"value": value})
+            self.assertEqual(response.status_code, 400, (setting, value))
+            self.assertIn(why, response.json()["detail"])
+        self.assertEqual(self.api.put(f"/api/guidelines/{gid}/by-hand/skip/car", json={}).status_code, 422)
+        self.assertEqual(self.api.put("/api/guidelines/000000000000/by-hand/skip/car", json={"value": True}).status_code,
+                         400)
+        self.assertEqual(self._one()["by_hand"], {})
+
     def test_notes_are_changed_only_where_and_when_they_can_be(self) -> None:
         self._task()
         self.gemini.items = canned(40, 3)

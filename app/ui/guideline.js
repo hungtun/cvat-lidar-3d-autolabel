@@ -12,7 +12,7 @@ window.GuidelineBlock = (() => {
   let pollTimer = null;
   let refreshNo = 0;
   let editing = null; // the open note form: "note:<number>" or "line:<unit>|<what>"
-  let picked = null; // the class table's selected value: sourceKey() of the setting it comes from
+  let picked = null; // the class table's selected value: "<setting>|<class>"
 
   const current = () => items.find((g) => g.id === chosen) || null;
   const path = (rest = "") => `/api/guidelines/${encodeURIComponent(chosen)}${rest}`;
@@ -22,8 +22,9 @@ window.GuidelineBlock = (() => {
   const sameName = (a, b) => a.trim().toLowerCase().replace(/[\s-]/g, "_") === b;
   const NO_SETTING = "Pre-label has no setting for this: annotators follow it"; // as app/guideline/settings.py says
 
-  // One column of the class table per setting: how a value reads in a cell and in a sentence, and what pre-label
-  // does without a guideline (undefined: the setting is not for that class). Optional columns show only when used.
+  // One column of the class table per setting: how a value reads in a cell and in a sentence, what pre-label does
+  // without a guideline (undefined: the setting is not for that class), and how a person types it (a yes/no choice
+  // without input). Optional columns show only when used; the CVAT label shows under the class when it differs.
   const SETTINGS = {
     label_name: {
       column: "Label in CVAT",
@@ -31,12 +32,15 @@ window.GuidelineBlock = (() => {
       text: (v) => `label as "${v}"`,
       base: (cls) => cls,
       same: (v, cls) => sameName(v, cls),
+      input: { type: "text", maxLength: 200 },
     },
     max_distance_m: {
       column: "Max distance",
       cell: (v) => `${v} m`,
       text: (v) => `label up to ${v} m`,
       base: (cls) => defaults.max_distance_m[cls],
+      input: { type: "number", min: 1, max: 60, step: "any" }, // as app/guideline/settings.py allows
+      unit: "metres",
     },
     max_gap_frames: {
       column: "Fill gaps up to",
@@ -44,6 +48,8 @@ window.GuidelineBlock = (() => {
       was: (v) => String(v), // under "3 frames": "default 2"
       text: (v) => `keep the box through gaps of up to ${v} frames`,
       base: () => defaults.max_gap_frames,
+      input: { type: "number", min: 0, max: 6, step: 1 },
+      unit: "frames",
     },
     skip: {
       column: "Boxes",
@@ -221,7 +227,7 @@ window.GuidelineBlock = (() => {
   }
 
   // Counts by note: one that only repeats pre-label's defaults is "same", one that moves any class away "changes".
-  function summary(applied, changing, leftCount) {
+  function summary(applied, changing, leftCount, handCount) {
     const notes = new Map();
     for (const a of applied) {
       const key = a.item || sourceKey(a);
@@ -233,6 +239,7 @@ window.GuidelineBlock = (() => {
       [changes, changes === 1 ? "note changes pre-labeling" : "notes change pre-labeling", " is-change"],
       [notes.size - changes, "same as the default", ""],
       [leftCount, "left to annotators", ""],
+      ...(handCount ? [[handCount, handCount === 1 ? "value set by hand" : "values set by hand", " is-hand"]] : []),
     ]) {
       const stat = node("div", `guideline-stat${kind}`);
       stat.append(node("strong", "", String(count)), node("span", "hint", label));
@@ -242,77 +249,146 @@ window.GuidelineBlock = (() => {
     return row;
   }
 
-  // What pre-label does per class with this guideline; a value the guideline sets is a button that shows its source.
-  function classTable(applied, selected) {
-    const used = new Set(applied.map((a) => a.setting));
-    const columns = Object.keys(SETTINGS).filter((name) => !SETTINGS[name].optional || used.has(name));
+  // What pre-label uses for one class: a value set by hand, else the guideline's, else its own default (undefined if
+  // the setting is not for the class). `a` is the guideline's rule, also when a hand value is used instead.
+  function cellOf(g, applied, setting, cls) {
+    const a = applied.find((x) => x.setting === setting && x.classes.includes(cls));
+    const hand = ((g.by_hand || {})[setting] || {})[cls];
+    const base = SETTINGS[setting].base(cls);
+    if (hand !== undefined) return { setting, cls, a, base, value: hand, from: "hand" };
+    return { setting, cls, a, base, value: a ? a.value : base, from: a ? "guideline" : "default" };
+  }
+  const cellKey = (c) => `${c.setting}|${c.cls}`;
+  const changes = (c) => c.from !== "default" && !isDefault(c.setting, c.value, c.cls);
+
+  // The rows of the class table: a cell per column, and the CVAT label when it is not the class's own name.
+  function tableOf(g, applied) {
+    const used = new Set([...applied.map((a) => a.setting), ...Object.keys(g.by_hand || {})]);
+    const columns = Object.keys(SETTINGS)
+      .filter((name) => name !== "label_name" && (!SETTINGS[name].optional || used.has(name)));
+    const rows = Object.keys(defaults.max_distance_m).map((cls) => {
+      const label = cellOf(g, applied, "label_name", cls);
+      return { cls, label: changes(label) ? label : null, cells: columns.map((setting) => cellOf(g, applied, setting, cls)) };
+    });
+    return { columns, rows };
+  }
+
+  function classTable(table, selected) {
     const head = node("tr");
-    for (const text of ["Class", ...columns.map((name) => SETTINGS[name].column)]) {
+    for (const text of ["Class", ...table.columns.map((name) => SETTINGS[name].column)]) {
       const th = node("th", "", text);
       th.scope = "col";
       head.append(th);
     }
     const body = node("tbody");
-    for (const cls of Object.keys(defaults.max_distance_m)) {
-      const name = node("th", "", plain(cls));
+    for (const row of table.rows) {
+      const name = node("th", "", plain(row.cls));
       name.scope = "row";
+      if (row.label) name.append(cellButton(row.label, selected, `in CVAT: ${row.label.value}`, "guideline-label"));
       const tr = node("tr");
-      tr.append(name, ...columns.map((setting) => classCell(applied, setting, cls, selected)));
+      tr.append(name, ...row.cells.map((c) => {
+        const td = node("td");
+        td.append(c.value === undefined ? node("span", "guideline-plain", "–") : cellButton(c, selected));
+        return td;
+      }));
       body.append(tr);
     }
     const thead = node("thead");
     thead.append(head);
-    const table = node("table", "guideline-table");
-    table.append(thead, body);
-    return table;
+    const out = node("table", "guideline-table");
+    out.append(thead, body);
+    return out;
   }
 
-  function classCell(applied, setting, cls, selected) {
-    const s = SETTINGS[setting];
-    const base = s.base(cls);
-    const td = node("td");
-    const a = applied.find((x) => x.setting === setting && x.classes.includes(cls));
-    if (!a) {
-      td.append(node("span", "guideline-plain", base === undefined ? "–" : s.cell(base)));
-      return td;
-    }
-    const same = isDefault(setting, a.value, cls);
-    const cell = node("button", same ? "guideline-cell" : "guideline-cell is-change");
+  // A value in the table; clicking it shows where it comes from and lets a person change it for this class.
+  function cellButton(c, selected, text, extra = "guideline-cell") {
+    const s = SETTINGS[c.setting];
+    const kind = c.from === "hand" ? " is-hand" : changes(c) ? " is-change" : c.from === "default" ? " is-default" : "";
+    const cell = node("button", `${extra}${kind}`);
     cell.type = "button";
-    cell.setAttribute("aria-pressed", String(sourceKey(a) === selected));
-    cell.append(
-      node("span", "guideline-value", s.cell(a.value)),
-      node("span", "guideline-was", same ? "same as default" : `default ${(s.was || s.cell)(base)}`),
-    );
+    cell.setAttribute("aria-pressed", String(cellKey(c) === selected));
+    cell.append(node("span", "guideline-value", text || s.cell(c.value)));
+    const was = (v) => (s.was || s.cell)(v);
+    const under = text ? "" // a label under the class name: the panel says where it comes from
+      : c.from === "hand" ? `by hand · ${c.a ? "guideline" : "default"} ${was(c.a ? c.a.value : c.base)}`
+        : c.from === "guideline" ? (changes(c) ? `default ${was(c.base)}` : "same as default") : "";
+    if (under) cell.append(node("span", "guideline-was", under));
     cell.addEventListener("click", () => {
-      picked = sourceKey(a);
+      picked = cellKey(c);
       render();
     });
-    td.append(cell);
-    return td;
+    return cell;
   }
 
-  // Where the selected value comes from: the guideline's words, what the VLM understood, and the note to correct.
-  function sourcePanel(g, a, pass) {
+  const FROM = {
+    hand: "Set by hand for this class",
+    guideline: "From the guideline",
+    default: "Pre-label's default: the guideline does not set it",
+  };
+
+  // The selected value: what it is and where it comes from, a field to change it for this class only, and the
+  // guideline's rule behind it with the note to correct.
+  function sourcePanel(g, c, pass) {
     const panel = node("aside", "guideline-source");
-    if (!a) {
-      panel.append(node("p", "hint", "The guideline sets nothing pre-labeling can follow: every value is its default."));
-      return panel;
+    const s = SETTINGS[c.setting];
+    panel.append(node("span", "guideline-source-head", `${plain(c.cls)} · ${s.column}`));
+    const now = node("div", "guideline-now");
+    now.append(node("strong", "", s.cell(c.value)), node("span", "hint", FROM[c.from]));
+    panel.append(now, handForm(c));
+    if (c.a) panel.append(guidelineRule(g, c, pass));
+    return panel;
+  }
+
+  function handForm(c) {
+    const s = SETTINGS[c.setting];
+    const form = node("form", "guideline-hand");
+    const control = node(s.input ? "input" : "select");
+    if (s.input) {
+      Object.assign(control, s.input, { required: true, value: String(c.value) });
+    } else {
+      control.append(...[false, true].map((v) => new Option(s.cell(v), String(v))));
+      control.value = String(c.value);
     }
+    const label = node("label", "field");
+    label.append(node("span", "", `Change for ${plain(c.cls)} only${s.unit ? `, in ${s.unit}` : ""}`), control);
+    const at = `/by-hand/${encodeURIComponent(c.setting)}/${encodeURIComponent(c.cls)}`;
+    const submit = node("button", "btn btn-primary btn-sm", "Save");
+    submit.type = "submit";
+    const reset = c.from === "hand"
+      ? [button(c.a ? "Back to the guideline" : "Back to the default", () => save(at, "DELETE"))] : [];
+    form.append(label, actions(submit, ...reset));
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const value = !s.input ? control.value === "true" : s.input.type === "number" ? Number(control.value) : control.value;
+      submit.disabled = true;
+      await save(at, "PUT", { value });
+      submit.disabled = false;
+    });
+    return form;
+  }
+
+  // The guideline's rule for the value, which may name other classes too, its words (closed until asked for) and
+  // the note to correct when the guideline was read wrong.
+  function guidelineRule(g, c, pass) {
+    const a = c.a;
+    const part = node("div", "guideline-source-from");
     const labelled = (text, content) => {
-      const part = node("div", "guideline-source-part");
-      part.append(node("span", "hint", text), content);
-      return part;
+      const item = node("div", "guideline-source-part");
+      item.append(node("span", "hint", text), content);
+      return item;
     };
-    panel.append(node("span", "guideline-source-head", [a.item && `Note ${a.item}`, a.section].filter(Boolean).join(" · ")));
-    panel.append(node("strong", "guideline-rule", `${a.classes.map(plain).join(", ")}: ${SETTINGS[a.setting].text(a.value)}`));
-    if (a.quote) panel.append(labelled("In the guideline", node("q", "guideline-source-quote", a.quote)));
+    part.append(node("span", "hint", [a.item ? `From note ${a.item}` : "From the guideline", a.section].filter(Boolean).join(" · ")));
+    part.append(node("strong", "guideline-rule", `${a.classes.map(plain).join(", ")}: ${SETTINGS[a.setting].text(a.value)}`));
+    if (c.from === "hand") part.append(node("p", "hint", "Pre-label uses the value set by hand instead, until you go back."));
+    const source = node("div", "guideline-source-parts");
+    if (a.quote) source.append(labelled("In the guideline", node("q", "guideline-source-quote", a.quote)));
     const note = g.reading && g.reading.items[a.item - 1];
     if (note && editing !== `note:${a.item}`) {
-      panel.append(labelled("How Gemini understood it", node("p", "guideline-quote", note.meaning)));
+      source.append(labelled("How Gemini understood it", node("p", "guideline-quote", note.meaning)));
     }
-    panel.append(...noteActions(g, a.item, pass));
-    return panel;
+    if (source.childElementCount) part.append(fold("source", "Show the guideline's words and Gemini's reading", source));
+    part.append(...noteActions(g, a.item, pass));
+    return part;
   }
 
   // Notes pre-label has no setting for, by the guideline's section. The usual reason is the heading, so only other
@@ -357,14 +433,18 @@ window.GuidelineBlock = (() => {
     }
     const applied = u.applied.filter((a) => SETTINGS[a.setting]);
     const changing = (a) => a.classes.some((cls) => !isDefault(a.setting, a.value, cls));
-    const source = applied.find((a) => sourceKey(a) === picked) || applied.find(changing) || applied[0];
-    box.append(summary(applied, changing, u.not_applied.length));
+    const table = tableOf(g, applied);
+    const shown = table.rows.flatMap((r) => [r.label, ...r.cells]).filter((c) => c && c.value !== undefined);
+    const selected = shown.find((c) => cellKey(c) === picked) || shown.find(changes) || shown[0];
+    const handCount = Object.keys(SETTINGS).reduce((n, name) => n + Object.keys((g.by_hand || {})[name] || {}).length, 0);
+    box.append(summary(applied, changing, u.not_applied.length, handCount));
     box.append(node("h3", "guideline-heading", "What pre-labeling does per class"));
-    box.append(node("p", "hint", "Highlighted values come from the guideline: click one to see the line it was read from."));
+    box.append(node("p", "hint", "Highlighted values come from the guideline. Click a value to see where it comes from or "
+      + "to change it for that class only."));
     const main = node("div", "guideline-main");
     const wrap = node("div", "guideline-table-wrap");
-    wrap.append(classTable(applied, source && sourceKey(source)));
-    main.append(wrap, sourcePanel(g, source, pass));
+    wrap.append(classTable(table, cellKey(selected)));
+    main.append(wrap, sourcePanel(g, selected, pass));
     box.append(main);
     if (u.not_applied.length) box.append(leftList(g, u.not_applied, pass));
     if (u.silent_sections.length) {
@@ -416,7 +496,7 @@ window.GuidelineBlock = (() => {
     const g = current();
     const tens = g && g.reading_seconds !== null ? Math.floor(g.reading_seconds / 10) : null;
     redraw("notice", g && [g.id, g.state, g.error, g.warnings, tens, g.changed, Boolean(g.reading)], () => renderNotice(g));
-    redraw("result", [g && g.id, g && g.state, g && g.understanding, g && g.reading, g && g.changed, defaults, editing, picked],
+    redraw("result", [g && g.id, g && g.state, g && g.understanding, g && g.reading, g && g.changed, g && g.by_hand, defaults, editing, picked],
       () => renderResult(g));
   }
 

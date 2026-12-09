@@ -157,13 +157,42 @@ def _problem(setting: Setting, p: _Proposal, item: Optional["Item"], labels: Lis
         if name not in labels:
             return "The name is not one of the guideline's labels"
         return "" if name in note or name in map(_norm, item.labels) else "The name is not in the note"
-    if isinstance(p.value, (bool, str)):
-        return "The value is not a number"
-    if not setting.low <= p.value <= setting.high or (setting.type == "integer" and p.value != int(p.value)):
-        whole = "whole numbers from " if setting.type == "integer" else ""
-        return f"Pre-label can only do {whole}{setting.low:g} to {setting.high:g}"
+    out = _out_of_range(setting, p.value)
+    if out:
+        return out
     numbers = [float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", note)]
     return "" if float(p.value) in numbers else "The number is not in the note"
+
+
+def _out_of_range(setting: Setting, value: Value) -> str:
+    """Why a number setting cannot take ``value``; empty if it can."""
+    if isinstance(value, (bool, str)):
+        return "The value is not a number"
+    if not setting.low <= value <= setting.high or (setting.type == "integer" and value != int(value)):
+        whole = "whole numbers from " if setting.type == "integer" else ""
+        return f"Pre-label can only do {whole}{setting.low:g} to {setting.high:g}"
+    return ""
+
+
+def hand_value(name: str, cls: str, value: Value) -> Value:
+    """A value a person sets for one class, as the pipeline takes it. Raises ValueError saying why it cannot be."""
+    setting = SETTINGS.get(name)
+    if setting is None:
+        raise ValueError(f"Pre-label has no setting {name!r}")
+    if cls not in setting.classes:
+        raise ValueError(f"The setting {name!r} is not for the class {cls!r}")
+    if setting.type == "boolean":
+        if not isinstance(value, bool):
+            raise ValueError("The value is not yes or no")
+        return value
+    if setting.type == "string":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("The name is empty")
+        return value.strip()
+    out = _out_of_range(setting, value)
+    if out:
+        raise ValueError(out)
+    return int(value) if setting.type == "integer" else value
 
 
 def check_answer(answer_json: str, reading: "Reading", document: Document) -> Understanding:

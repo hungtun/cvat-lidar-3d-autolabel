@@ -159,7 +159,7 @@ class PlatformContainer:
         if not guideline_id:
             return own, None
         record = self.guidelines.ready(guideline_id)
-        return {**own, "guideline": record.understanding.by_class()}, record
+        return {**own, "guideline": record.rules()}, record
 
     def refresh_settings(self, new_settings: AppSettings) -> None:
         self.settings = new_settings
