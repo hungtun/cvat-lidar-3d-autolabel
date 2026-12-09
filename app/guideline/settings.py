@@ -67,6 +67,7 @@ class Applied(Record):
     value: Value
     quote: str
     section: str = ""  # heading the quote stands under, found by code
+    item: int = 0  # number of the note it comes from, from 1; 0 if none
 
 
 class NotApplied(Record):
@@ -74,6 +75,7 @@ class NotApplied(Record):
     reason: str
     quote: str
     section: str = ""  # as in Applied; empty if the quote is not in the text
+    item: int = 0  # as in Applied
 
 
 class _Proposal(Record):
@@ -181,7 +183,7 @@ def check_answer(answer_json: str, reading: "Reading", document: Document) -> Un
     for name, setting in SETTINGS.items():
         for p in getattr(answer, name):
             item = reading.items[p.item - 1] if 0 < p.item <= len(reading.items) else None
-            where = source(item) if item else {"quote": "", "section": ""}
+            where = {**source(item), "item": p.item} if item else {"quote": "", "section": ""}
             named.add(p.item)
             problem = _problem(setting, p, item, labels)
             if problem:
@@ -191,7 +193,7 @@ def check_answer(answer_json: str, reading: "Reading", document: Document) -> Un
                 good.append(Applied(setting=name, classes=p.classes, value=value, **where))
     applied, clashes = _settle(good)
     rest = [NotApplied(rule=item.meaning, reason=f"Unsure, a person decides: {item.unsure}" if item.unsure else NO_SETTING,
-                       **source(item)) for n, item in enumerate(reading.items, start=1) if n not in named]
+                       item=n, **source(item)) for n, item in enumerate(reading.items, start=1) if n not in named]
     doubtful = []
     for p in reading.problems:
         quote, section = _where([p.unit], document, headings)
@@ -217,7 +219,7 @@ def _settle(good: List[Applied]) -> Tuple[List[Applied], List[NotApplied]]:
         if clashing:
             clashes.append(NotApplied(rule=_describe(a.setting, clashing, a.value),
                                       reason="The guideline gives different values for this", quote=a.quote,
-                                      section=a.section))
+                                      section=a.section, item=a.item))
         keep = a.model_copy(update={"classes": [c for c in dict.fromkeys(a.classes) if c not in clashing]})
         # Two notes that agree are both shown; only the same proposal twice is listed once.
         if keep.classes and keep not in applied:

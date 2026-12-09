@@ -147,7 +147,8 @@ def read_every_line(document: Document, client: Any) -> Reading:
         return first
     again = ASK_AGAIN.format(
         problems="\n".join(f"- [{p.unit}] {p.what}" if p.unit else f"- {p.what}" for p in problems),
-        items="\n".join(i.model_dump_json() for i in first.items if any(s.unit in asked for s in i.sources)) or "(none)",
+        items="\n".join(i.model_dump_json(exclude={"edited"}) for i in first.items
+                        if any(s.unit in asked for s in i.sources)) or "(none)",
         units=", ".join(lines))
     try:
         second = _ask(client, READING_PROMPT + again, numbered, READING_SCHEMA, Reading.model_validate_json)

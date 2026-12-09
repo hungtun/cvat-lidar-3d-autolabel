@@ -1,6 +1,7 @@
 """Uploaded guidelines on disk: ``<workspaces>/guidelines/<id>/`` with the file and what the VLM understood.
 
 Reading takes minutes, so it runs on a thread of its own, one guideline at a time, and never holds up pre-labeling.
+A person checks the notes of the reading (QC) and corrects them; the settings are then taken again from the notes.
 """
 
 from __future__ import annotations
@@ -14,14 +15,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from pydantic import BaseModel, ValidationError
 
 from app.core.exceptions import AutoLabelError, ConfigurationError
 from app.guideline.reader import read_document
+from app.guideline.reading import Item, Reading, Source
 from app.guideline.settings import Understanding
-from app.guideline.vlm import gemini_client, read_guideline
+from app.guideline.vlm import gemini_client, read_every_line, read_settings
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,8 @@ class GuidelineRecord(BaseModel):
     warnings: List[str] = []
     error: str = ""  # why the last reading failed
     understanding: Optional[Understanding] = None
+    reading: Optional[Reading] = None  # the notes the settings are taken from; None if read before notes were kept
+    changed: bool = False  # the notes changed after the settings were taken from them
 
 
 class GuidelineStore:
@@ -63,7 +67,7 @@ class GuidelineStore:
             record = GuidelineRecord(
                 id=gid, name=name.strip()[:MAX_NAME], suffix=PurePath(name).suffix.lower(), warnings=document.warnings,
                 uploaded_at=datetime.now(timezone.utc).isoformat(),
-                understanding=known.understanding if known else None)
+                **({k: getattr(known, k) for k in ("understanding", "reading", "changed")} if known else {}))
             (self.root / gid).mkdir(parents=True, exist_ok=True)
             (self.root / gid / f"source{record.suffix}").write_bytes(data)
             self._save(record)
@@ -72,6 +76,8 @@ class GuidelineStore:
             return self._view(record)
 
     def read_again(self, gid: str) -> Dict[str, Any]:
+        """Takes the settings again from notes that changed since (corrected, or the settings failed); otherwise reads
+        the whole guideline again."""
         with self._lock:
             record = self._get(gid)
             self._queue(gid)
@@ -85,7 +91,68 @@ class GuidelineStore:
                 raise ConfigurationError(f"The guideline {record.name!r} is still being read")
             if record.understanding is None:
                 raise ConfigurationError(f"The guideline {record.name!r} could not be read: read it again or choose another")
+            if record.reading is None:
+                raise ConfigurationError(f"The guideline {record.name!r} was read by an older version: read it again")
+            open_ = sum(1 for i in record.reading.items if i.unsure) + len(record.reading.problems)
+            if open_:
+                raise ConfigurationError(f"The guideline {record.name!r} has {open_} unsure notes or lines to check: "
+                                         "decide them first")
+            if record.changed:
+                raise ConfigurationError(f"The notes of the guideline {record.name!r} changed: apply the changes first")
             return record
+
+    # ---------------------------------------------------------------- QC
+
+    def change_note(self, gid: str, number: int, meaning: str, labels: List[str], values: List[str]) -> Dict[str, Any]:
+        """A person's correction of note ``number`` (from 1). It settles the note if it was unsure."""
+        with self._lock:
+            record, reading = self._notes(gid)
+            if not 0 < number <= len(reading.items):
+                raise ConfigurationError(f"There is no note {number}")
+            old = reading.items[number - 1]
+            note = old.model_copy(update={"meaning": meaning, "labels": labels, "values": values, "unsure": "",
+                                          "edited": True})
+            if note.model_copy(update={"edited": old.edited}) == old:
+                return self._view(record)  # nothing to take the settings again for
+            return self._change(record, reading.model_copy(update={
+                "items": [*reading.items[:number - 1], note, *reading.items[number:]]}), labels)
+
+    def add_note(self, gid: str, unit: str, meaning: str, labels: List[str], values: List[str]) -> Dict[str, Any]:
+        """A note for a line the reading may have missed; the line's problems are settled with it."""
+        with self._lock:
+            record, reading = self._notes(gid)
+            found = [p for p in reading.problems if p.unit == unit]
+            if not unit or not found:
+                raise ConfigurationError(f"Line {unit} has nothing to check")
+            note = Item(sources=[Source(unit=unit, quote=found[0].line)], labels=labels, meaning=meaning, values=values,
+                        unsure="", edited=True)
+            return self._change(record, reading.model_copy(update={
+                "items": [*reading.items, note], "problems": [p for p in reading.problems if p.unit != unit]}), labels)
+
+    def check_line(self, gid: str, unit: str, what: str) -> Dict[str, Any]:
+        """A person looked at the line and found it read right."""
+        with self._lock:
+            record, reading = self._notes(gid)
+            left = [p for p in reading.problems if (p.unit, p.what) != (unit, what)]
+            if len(left) == len(reading.problems):
+                raise ConfigurationError("There is no such problem")
+            return self._change(record, reading.model_copy(update={"problems": left}))
+
+    def _notes(self, gid: str) -> Tuple[GuidelineRecord, Reading]:
+        record = self._get(gid)
+        if gid in self._reading:
+            raise ConfigurationError(f"The guideline {record.name!r} is still being read")
+        if record.reading is None:
+            raise ConfigurationError(f"The guideline {record.name!r} was read by an older version: read it again")
+        return record, record.reading
+
+    def _change(self, record: GuidelineRecord, reading: Reading, labels: Iterable[str] = ()) -> Dict[str, Any]:
+        """No run starts until the settings are taken again from these notes. A label a person writes in a note
+        becomes one of the guideline's labels, so a note may rename a class to it."""
+        reading = reading.model_copy(update={"labels": list(dict.fromkeys([*reading.labels, *labels]))})
+        changed = record.model_copy(update={"reading": reading, "changed": True})
+        self._save(changed)
+        return self._view(changed)
 
     # ---------------------------------------------------------------- reading
 
@@ -98,9 +165,18 @@ class GuidelineStore:
         understanding: Optional[Understanding] = None
         error = ""
         try:
-            source = self.root / gid / f"source{self._get(gid).suffix}"
+            with self._lock:
+                record = self._get(gid)
+            source = self.root / gid / f"source{record.suffix}"
             document = read_document(source.name, source.read_bytes())
-            understanding = read_guideline(document, gemini_client(self._api_key()))
+            client = gemini_client(self._api_key())
+            reading = record.reading if record.changed else None
+            if reading is None:
+                reading = read_every_line(document, client)
+                with self._lock:  # kept even if the settings fail; the earlier result numbers other notes
+                    self._save(self._get(gid).model_copy(update={
+                        "reading": reading, "changed": True, "understanding": None}))
+            understanding = read_settings(reading, document, client)
         except AutoLabelError as exc:
             error = str(exc)
         except Exception:
@@ -111,7 +187,8 @@ class GuidelineStore:
                 record = self._get(gid)
                 # A failed second reading keeps the result of the first.
                 self._save(record.model_copy(update={
-                    "error": error, "understanding": understanding or record.understanding}))
+                    "error": error, "understanding": understanding or record.understanding,
+                    "changed": record.changed and understanding is None}))
             except (AutoLabelError, OSError):
                 logger.exception("Result of guideline %s was not saved", gid)
             finally:

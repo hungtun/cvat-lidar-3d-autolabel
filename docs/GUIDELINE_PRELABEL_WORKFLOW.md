@@ -8,9 +8,10 @@ Chi tiết và tiến độ ở [GUIDELINE_PRELABEL_PLAN.md](GUIDELINE_PRELABEL_
 
 ```mermaid
 flowchart TD
-    A["1. Tải guideline lên<br/>(Word, PDF, HTML, Markdown)"] --> B["2. VLM đọc toàn bộ<br/>chữ, bảng, ảnh"]
-    B --> C["3. Đổi thành thông số pre-label<br/>code kiểm lại giá trị và câu gốc"]
-    C --> D["4. Hiện VLM hiểu gì<br/>và điều chưa làm theo được"]
+    A["1. Tải guideline lên<br/>(Word, PDF, HTML, Markdown)"] --> B["2. VLM đọc từng dòng, bảng, ảnh<br/>thành mục ghi chú, code kiểm sót và sai"]
+    B --> C["3. Lấy thông số pre-label từ các mục<br/>code kiểm lại với chính mục đó"]
+    C --> D["4. QC: quyết mục phân vân<br/>sửa mục VLM hiểu sai"]
+    D -. "Apply changes" .-> C
     D --> E["5. Bấm Start, chạy pre-label 3D<br/>không gọi VLM nữa"]
     E --> F["6. Upload, annotator duyệt trong CVAT"]
     F --> G["7. Auto QC và nộp"]
@@ -37,11 +38,18 @@ sequenceDiagram
 
     U->>UI: Chọn file guideline
     UI->>BE: Tải file lên
-    BE->>V: Gửi guideline và bảng thông số
-    V-->>BE: Thông số và điều chưa làm theo được
-    BE->>BE: Kiểm giá trị và câu gốc
-    BE-->>UI: VLM hiểu là...
-    U->>UI: Xem rồi bấm Start
+    BE->>V: Gửi guideline đã đánh số từng dòng
+    V-->>BE: Mục ghi chú cho từng dòng
+    BE->>BE: Kiểm sót và sai, hỏi lại một lượt
+    BE->>V: Gửi các mục ghi chú và bảng thông số
+    V-->>BE: Mục nào đặt thông số nào
+    BE->>BE: Kiểm giá trị với chính mục đó
+    BE-->>UI: Thông số, mục phân vân, dòng nghi ngờ
+    U->>UI: QC: quyết mục phân vân, sửa mục hiểu sai
+    UI->>BE: Lưu mục đã sửa, Apply changes
+    BE->>V: Gửi lại các mục ghi chú
+    V-->>BE: Thông số theo bản đã sửa
+    U->>UI: Bấm Start
     UI->>BE: Chạy với guideline đã chọn
     BE->>P: Thông số của lần chạy này
     P-->>BE: Hộp 3D

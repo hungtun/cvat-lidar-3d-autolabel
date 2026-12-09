@@ -18,10 +18,20 @@ from app.core.enums import DataType
 from app.cvat.task_service import CVATLabelInfo, TaskMetadata
 from app.guideline.store import GuidelineStore
 from app.server import PlatformContainer, create_app
-from tests.test_guideline import FIXTURES, FakeGemini, canned
+from tests.test_guideline import FIXTURES, FakeGemini, canned, read_perfectly, sent_text
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 V1, V2 = ((FIXTURES / f"{n}.docx").read_bytes() for n in ("v1", "v2"))
+
+
+def read_with(unsure, missing):
+    """A reading that is unsure about the note with the words ``unsure`` and leaves out the lines with ``missing``."""
+    def reply(request):
+        reading = json.loads(read_perfectly(request))
+        reading["items"] = [{**i, "unsure": "Không rõ bao nhiêu frame" if unsure in i["meaning"] else ""}
+                            for i in reading["items"] if not any(m in i["meaning"] for m in missing)]
+        return json.dumps(reading)
+    return reply
 
 
 class GuidelineApiTests(unittest.TestCase):
@@ -211,6 +221,124 @@ class GuidelineApiTests(unittest.TestCase):
         self.assertEqual(self.api.post("/api/jobs/preflight", json={**body, "params": own}).json()["matched_labels"], ["Car"])
         report = self.api.post("/api/jobs/preflight", json={**body, "guideline_id": gid}).json()
         self.assertEqual(report["matched_labels"], ["Car", "Two_wheels"])
+
+    # ------------------------------------------------------------------ QC: a person corrects the notes
+
+    def _one(self):
+        [g] = self._wait()
+        return g
+
+    def _change(self, gid, number, **note):
+        return self.api.put(f"/api/guidelines/{gid}/notes/{number}", json={"labels": [], "values": [], **note})
+
+    def _refused(self, gid, reason):
+        response, job = self._start(gid)
+        self.assertEqual((response.status_code, job), (400, None))
+        self.assertIn(reason, response.json()["detail"])
+
+    def test_a_corrected_note_is_what_the_next_run_follows(self) -> None:
+        self._task()
+        self.gemini.items = canned(40, 3)
+        gid = self._upload(V2).json()["id"]
+        g = self._one()
+        [barrier] = [a for a in g["understanding"]["applied"] if a["classes"] == ["barrier"]]
+        note = g["reading"]["items"][barrier["item"] - 1]
+        self.assertIn("đặt trên đường", note["meaning"])
+        changed = self._change(gid, barrier["item"], meaning=note["meaning"].replace("40", "35")).json()
+        self.assertTrue(changed["changed"])
+        self.assertEqual(changed["reading"]["items"][barrier["item"] - 1]["edited"], True)
+        self._refused(gid, "apply the changes")
+        # Applying asks Gemini for the settings only, from the corrected notes.
+        sent = len(self.gemini.requests)
+        self.gemini.items = canned(35, 3)[1:]
+        self.assertEqual(self.api.post(f"/api/guidelines/{gid}/read").json()["state"], "reading")
+        g = self._one()
+        self.assertEqual((g["state"], g["changed"], len(self.gemini.requests)), ("ready", False, sent + 1))
+        self.assertIn("đến 35 m", sent_text(self.gemini.requests[-1]))
+        _, job = self._start(gid)
+        self.assertEqual(job.params["guideline"]["max_distance_m"]["barrier"], 35)
+
+    def test_unsure_notes_and_doubtful_lines_stop_a_run_until_a_person_decides(self) -> None:
+        self._task()
+        reading = read_with("Xe tải khuất ngắn", ("Hộp ôm sát vật", "Công nhân công trường"))
+        self.gemini.items = [reading, reading, canned(40, 3)[1]]  # asked again, the two lines are still missing
+        gid = self._upload(V2).json()["id"]
+        g = self._one()
+        lines = {p["line"]: p["unit"] for p in g["reading"]["problems"]}
+        self.assertEqual(len(lines), 2)
+        self._refused(gid, "3 unsure notes or lines to check")
+        unsure = next(n for n, i in enumerate(g["reading"]["items"], start=1) if i["unsure"])
+        settled = self._change(gid, unsure, meaning="Xe tải khuất ngắn thì giữ hộp, không nói bao nhiêu frame.").json()
+        self.assertEqual(settled["reading"]["items"][unsure - 1]["unsure"], "")
+        # A missed line gets a note of its own; a line that was read right is marked as checked.
+        hull, worker = (next(u for line, u in lines.items() if words in line) for words in ("Hộp ôm", "Công nhân"))
+        added = self.api.post(f"/api/guidelines/{gid}/notes", json={"unit": hull, "meaning": "Hộp ôm sát vật.",
+                                                                   "labels": [], "values": []}).json()
+        self.assertEqual(added["reading"]["items"][-1]["sources"][0]["unit"], hull)
+        self.assertEqual([p["unit"] for p in added["reading"]["problems"]], [worker])
+        checked = self.api.post(f"/api/guidelines/{gid}/problems/checked",
+                                json={"unit": worker, "what": "not in the answer"}).json()
+        self.assertEqual(checked["reading"]["problems"], [])
+        self._refused(gid, "apply the changes")
+        self.gemini.items = canned(40, 3)[1:]
+        self.api.post(f"/api/guidelines/{gid}/read")
+        self.assertEqual(self._one()["state"], "ready")
+        notes = sent_text(self.gemini.requests[-1])
+        self.assertIn("không nói bao nhiêu frame", notes)
+        self.assertIn("Hộp ôm sát vật.", notes)
+        response, job = self._start(gid)
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_reading_is_kept_when_its_settings_fail_and_only_the_settings_are_asked_again(self) -> None:
+        self.gemini.items = [read_perfectly, TimeoutError(), TimeoutError()]
+        gid = self._upload(V2).json()["id"]
+        g = self._one()
+        self.assertEqual((g["state"], g["changed"], bool(g["reading"]["items"])), ("failed", True, True))
+        self.gemini.items = canned(40, 3)[1:]
+        self.api.post(f"/api/guidelines/{gid}/read")
+        g = self._one()
+        self.assertEqual((g["state"], g["changed"], len(self.gemini.requests)), ("ready", False, 4))
+        # Read again in full: if the settings then fail, the earlier result goes too, since it numbers other notes.
+        self.gemini.items = [read_perfectly, TimeoutError(), TimeoutError()]
+        self.api.post(f"/api/guidelines/{gid}/read")
+        g = self._one()
+        self.assertEqual((g["state"], g["understanding"], g["changed"]), ("failed", None, True))
+
+    def test_saving_a_note_as_it_is_changes_nothing_and_its_new_labels_count(self) -> None:
+        self.gemini.items = canned(40, 3)
+        gid = self._upload(V2).json()["id"]
+        note = self._one()["reading"]["items"][0]
+        same = self._change(gid, 1, meaning=note["meaning"], labels=note["labels"], values=note["values"]).json()
+        self.assertEqual((same["changed"], same["reading"]["items"][0]["edited"]), (False, False))
+        renamed = self._change(gid, 1, meaning=note["meaning"], labels=["Hai_banh"]).json()
+        self.assertIn("Hai_banh", renamed["reading"]["labels"])
+
+    def test_notes_are_changed_only_where_and_when_they_can_be(self) -> None:
+        self._task()
+        self.gemini.items = canned(40, 3)
+        gid = self._upload(V2).json()["id"]
+        count = len(self._one()["reading"]["items"])
+        for number in (0, count + 1):
+            response = self._change(gid, number, meaning="x")
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("There is no note", response.json()["detail"])
+        for bad in ({"meaning": " "}, {"meaning": "x", "labels": ["x" * 201]}, {"meaning": "x", "other": 1}):
+            self.assertEqual(self._change(gid, 1, **bad).status_code, 422, bad)
+        response = self.api.post(f"/api/guidelines/{gid}/notes", json={"unit": "1", "meaning": "x"})
+        self.assertIn("nothing to check", response.json()["detail"])
+        response = self.api.post(f"/api/guidelines/{gid}/problems/checked", json={"unit": "1", "what": "x"})
+        self.assertIn("no such problem", response.json()["detail"])
+        store = self.ctx.guidelines
+        store._reading[gid] = time.monotonic()
+        try:
+            self.assertIn("still being read", self._change(gid, 1, meaning="x").json()["detail"])
+        finally:
+            del store._reading[gid]
+        # A guideline read before every line was read has no notes to check: it has to be read again.
+        with store._lock:
+            store._save(store._get(gid).model_copy(update={"reading": None}))
+        self._refused(gid, "read it again")
+        self.assertIn("read it again", self._change(gid, 1, meaning="x").json()["detail"])
 
 
 if __name__ == "__main__":

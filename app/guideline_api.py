@@ -1,13 +1,15 @@
 """``/api/guidelines``: upload a labeling guideline and see what the VLM understood (docs/GUIDELINE_PRELABEL_PLAN.md).
 
-A run takes a guideline by id (``guideline_id`` in ``POST /api/jobs``).
+A run takes a guideline by id (``guideline_id`` in ``POST /api/jobs``). A person may correct the notes of the reading
+first (QC); ``POST /read`` then takes the settings again from them.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict
+from typing import TYPE_CHECKING, Annotated, Any, Dict, List
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from app.modules.lidar_3d.nuscenes_pipeline import load_tuned_config
@@ -16,6 +18,29 @@ if TYPE_CHECKING:
     from app.server import PlatformContainer
 
 MAX_UPLOAD_BYTES = 50_000_000
+
+_Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+_Word = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+_Unit = Annotated[str, StringConstraints(max_length=12)]
+
+
+class NoteBody(BaseModel):
+    """A note as a person writes it on the QC screen."""
+
+    model_config = ConfigDict(extra="forbid")
+    meaning: _Text
+    labels: List[_Word] = Field(default=[], max_length=50)
+    values: List[_Word] = Field(default=[], max_length=50)
+
+
+class NewNoteBody(NoteBody):
+    unit: _Unit  # the line it is for
+
+
+class ProblemBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    unit: _Unit
+    what: Annotated[str, StringConstraints(max_length=2000)]
 
 
 def create_guideline_router(ctx: "PlatformContainer") -> APIRouter:
@@ -44,5 +69,19 @@ def create_guideline_router(ctx: "PlatformContainer") -> APIRouter:
     @router.post("/{guideline_id}/read")
     async def read_again(guideline_id: str) -> Dict[str, Any]:
         return await run_in_threadpool(ctx.guidelines.read_again, guideline_id)
+
+    @router.put("/{guideline_id}/notes/{number}")
+    async def change_note(guideline_id: str, number: int, note: NoteBody) -> Dict[str, Any]:
+        return await run_in_threadpool(ctx.guidelines.change_note, guideline_id, number, note.meaning, note.labels,
+                                       note.values)
+
+    @router.post("/{guideline_id}/notes")
+    async def add_note(guideline_id: str, note: NewNoteBody) -> Dict[str, Any]:
+        return await run_in_threadpool(ctx.guidelines.add_note, guideline_id, note.unit, note.meaning, note.labels,
+                                       note.values)
+
+    @router.post("/{guideline_id}/problems/checked")
+    async def check_line(guideline_id: str, problem: ProblemBody) -> Dict[str, Any]:
+        return await run_in_threadpool(ctx.guidelines.check_line, guideline_id, problem.unit, problem.what)
 
     return router

@@ -32,6 +32,7 @@ class Item(Record):
     meaning: str
     values: List[str]
     unsure: str  # why a person has to decide; empty if it is clear
+    edited: bool = False  # written or corrected by a person on the QC screen
 
 
 class SetAside(Record):
@@ -42,6 +43,7 @@ class SetAside(Record):
 class Problem(Record):
     unit: str  # empty if it belongs to no line
     what: str
+    line: str = ""  # its text, for the person who checks it
 
 
 class Reading(Record):
@@ -96,7 +98,7 @@ def find_problems(reading: Reading, units: Dict[str, str], confirmed: FrozenSet[
         elif unit not in confirmed and (not text.startswith("## ") or _numbers(_body(text))):
             out.append(Problem(unit=unit, what="set aside although it is more than a heading: give its items, or set it "
                                                "aside again if it really says nothing"))
-    return out
+    return [p.model_copy(update={"line": units.get(p.unit, "")}) for p in out]
 
 
 def units_to_ask(reading: Reading, problems: Iterable[Problem]) -> FrozenSet[str]:

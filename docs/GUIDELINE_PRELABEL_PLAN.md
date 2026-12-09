@@ -12,7 +12,7 @@ VLM đọc guideline rồi chỉnh pre-label làm theo. Guideline đổi thì VL
 
 1. Người dùng tải guideline lên.
 2. VLM đọc toàn bộ và điền các thông số mà pipeline cho phép chỉnh.
-3. Màn hình hiện VLM hiểu thế nào. Hiện chưa có bước duyệt, người chạy chỉ xem trước khi bấm Start. Bước QC được thêm ở bước 4 của [Thứ tự làm](#thứ-tự-làm).
+3. Màn hình hiện VLM hiểu thế nào. Người QC quyết các mục phân vân, sửa mục hiểu sai rồi áp dụng lại (bước 4 của [Thứ tự làm](#thứ-tự-làm)).
 4. Pre-label chạy theo các thông số đó, không gọi VLM nữa.
 
 **Phạm vi bản đầu:** VLM chỉ đọc guideline để chỉnh thông số. Việc nhìn ảnh từng vật để chọn lớp, ví dụ tách công nhân khỏi người đi bộ, để lại làm hướng mở rộng.
@@ -208,8 +208,8 @@ Chốt ngày 2026-12-09, thay cho bảng việc 1–6 trước đó. Xong mỗi 
 | 1 | Viết guideline của dự án từ code, rồi soạn đáp án cho nó: từng nội dung nằm ở dòng nào, hiểu thế nào là đúng | Chủ dự án duyệt guideline, rồi duyệt đáp án | Xong ngày 2026-12-09. Đáp án có 93 nội dung |
 | 2 | Làm lại phần đọc. Code đánh số từng dòng và ảnh, VLM ghi nội dung kèm cách hiểu cho từng số, code kiểm thiếu và sai, rồi hỏi lại một lượt | Đọc hai lần, mục tiêu là 0 chỗ sót và 0 chỗ sai so với đáp án | Xong ngày 2026-12-09. Hai lần đọc đều 0 chỗ sót và 0 chỗ sai (xem dưới) |
 | 3 | Lấy năm thông số từ bản ghi đầy đủ, rồi đo trên một bản cập nhật của guideline dự án: cố ý đổi số, đổi nhãn, thêm và bớt quy tắc | Thông số của v1 và v2 giả lập vẫn đúng. VLM đọc theo bản cập nhật, có số sót và số sai | Xong ngày 2026-12-09. Mọi thông số đúng, bản cập nhật 0 chỗ sót và 0 chỗ sai (xem dưới) |
-| 4 | Màn hình QC: hiện mục phân vân và mục đã chốt, cho sửa, chặn chạy khi còn mục phân vân | Sửa được một chỗ VLM hiểu sai và pre-label chạy theo bản đã sửa | Đang làm |
-| 5 | Đo trên CVAT thật số hộp phải sửa tay, khi có và không có guideline | Có bảng so sánh trên cảnh thật | Chưa làm |
+| 4 | Màn hình QC: hiện mục phân vân và mục đã chốt, cho sửa, chặn chạy khi còn mục phân vân | Sửa được một chỗ VLM hiểu sai và pre-label chạy theo bản đã sửa | Xong ngày 2026-12-09 (xem dưới) |
+| 5 | Đo trên CVAT thật số hộp phải sửa tay, khi có và không có guideline | Có bảng so sánh trên cảnh thật | Đang làm |
 
 Những điều đã thống nhất:
 
@@ -253,7 +253,16 @@ python workspaces/guideline_key/score.py workspaces/guideline_key/project readin
 - Ở bước 4, người QC sửa mục ghi chú rồi hỏi lại lượt này là pre-label chạy theo bản đã sửa.
 - Thử trên hai bài đọc thật của bước 2, với câu trả lời đúng soạn từ đáp án: code giữ đủ 32 giá trị (bằng mặc định của pre-label), 62 và 64 mục còn lại đều được liệt kê, không mục nào bị từ chối nhầm.
 - Mỗi guideline thêm một lượt gọi. Lượt này nhẹ hơn lượt đọc vì không gửi guideline.
-- Chưa làm: nếu lượt lấy thông số lỗi hai lần thì bài đọc bị bỏ, phải đọc lại từ đầu. Bước 4 sẽ lưu bài đọc.
+- Bài đọc được lưu trước lượt lấy thông số. Lượt đó lỗi thì Read again chỉ hỏi lại lượt lấy thông số.
+
+**Màn hình QC ở bước 4.** Khối Guideline trên dashboard:
+
+- **Cần quyết trước khi chạy:** mục Gemini còn phân vân và dòng code nghi đọc sót hoặc đọc sai. Mục phân vân thì sửa hoặc lưu nguyên là chốt. Dòng nghi ngờ thì thêm mục cho dòng đó, hoặc bấm "It is fine" nếu đọc đúng.
+- **Mỗi dòng kết quả** có nút "Edit note" để sửa cách hiểu, nhãn và con số của mục ghi chú sinh ra dòng đó. Mục đã sửa ghi rõ "Corrected on the QC screen" cùng chữ người QC viết. Câu trích vẫn là chữ gốc của guideline.
+- **Apply changes:** sau khi sửa, Gemini được hỏi lại lượt lấy thông số, không đọc lại guideline. Theo bước 3, lượt này tốn khoảng 0,13–0,24 USD và 3,5–5 phút.
+- **Chặn chạy**, ở cả server lẫn nút Start: còn mục phân vân hoặc dòng nghi ngờ, còn thay đổi chưa áp dụng, hoặc guideline được đọc bằng bản cũ chưa lưu mục ghi chú (phải Read again).
+- Đã thử trên trình duyệt với câu trả lời Gemini ghi lại ở bước 3, không gọi Gemini thật. Sửa barrier 25 m thành 20 m, chốt mục phân vân, thêm mục cho dòng bị sót, rồi Apply: pre-label nhận 20 m và nút Start hết bị chặn. Test API kiểm cùng luồng đó và kiểm lần chạy dùng 35 m sau khi sửa.
+- Chưa làm: không xóa được mục bịa (chỉ sửa được), không thêm được mục cho dòng code không nghi ngờ. Đọc lại toàn bộ thì bỏ các mục đã sửa.
 
 **Bản cập nhật để đo** ở `workspaces/guideline_key/edited/`, cùng đáp án 92 mục. Script `make_edited.py` cạnh đó tạo cả hai từ guideline và đáp án đã duyệt, nên đổi danh sách sửa thì chạy lại là xong.
 
