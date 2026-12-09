@@ -52,20 +52,20 @@ Các lớp pipeline biết: `car`, `truck`, `bus`, `trailer`, `construction_vehi
 
 ## VLM trả về gì
 
-VLM nhận toàn bộ guideline cùng bảng thông số ở trên và trả về hai danh sách:
+VLM đọc guideline thành các mục ghi chú (bước 2 của [Thứ tự làm](#thứ-tự-làm)), rồi nhận các mục đó cùng bảng thông số ở trên và trả về hai danh sách:
 
-- **Sẽ áp dụng:** thông số, lớp, giá trị và câu gốc trong guideline.
-- **Chưa làm theo được:** điều khoản và lý do. Gồm điều pipeline chưa có thông số tương ứng và câu không nói rõ giá trị, ví dụ "xe khuất ngắn thì giữ hộp".
+- **Sẽ áp dụng:** thông số, lớp, giá trị, và mục ghi chú nói ra giá trị đó.
+- **Chưa làm theo được:** mọi mục còn lại, kèm lý do. Gồm điều pipeline chưa có thông số tương ứng, câu không nói rõ giá trị như "xe khuất ngắn thì giữ hộp", và mục VLM còn phân vân.
 
 Quy tắc:
 
 - Guideline không nhắc tới thông số nào thì thông số đó giữ mặc định nuScenes. VLM không tự nghĩ ra con số.
 - Mỗi lần đọc bắt đầu lại từ mặc định, nên phải tải lên **toàn bộ** guideline, không chỉ phần mới sửa.
-- Code kiểm lại câu trả lời: thông số và lớp phải có trong bảng, giá trị nằm trong khoảng cho phép, câu gốc có thật trong phần chữ của tài liệu và chứa đúng con số hoặc tên lớp đó. Mục nào không đạt thì chuyển sang "chưa làm theo được".
+- Code kiểm lại câu trả lời: thông số và lớp phải có trong bảng, giá trị nằm trong khoảng cho phép, mục được dẫn có thật, không bị đánh dấu phân vân, và chứa đúng con số hoặc tên nhãn đó. Mục nào không đạt thì chuyển sang "chưa làm theo được" kèm lý do.
 - Guideline ghi hai giá trị khác nhau cho cùng một thứ thì không dùng giá trị nào, cả hai được liệt kê để sửa guideline.
 - Vì vậy guideline nên ghi thẳng con số và đơn vị pipeline dùng: "3 frame" thay vì "ba frame" hay "1,5 giây".
 
-**Để không bỏ sót.** Cả guideline được gửi trong **một lần gọi**, giữ nguyên thứ tự mục, bảng và hình. VLM liệt kê quy tắc kèm câu gốc, code tìm câu đó nằm ở mục nào để ghi nguồn. Mục nào không được trích câu nào thì code liệt kê để người dùng tự xem. Cách này chỉ bắt được khi VLM bỏ qua cả một mục, không bắt được một câu bị sót trong mục đã đọc. Không có tiêu đề mục thì code cảnh báo, vì không chia được mục.
+**Để không bỏ sót.** Cả guideline được gửi trong **một lần gọi**, giữ nguyên thứ tự mục, bảng và hình. Mỗi dòng được đánh số và code kiểm từng dòng như ở bước 2. Lượt lấy thông số chỉ nhận các mục ghi chú, không nhận lại guideline, nên pre-label chỉ làm theo điều người QC đọc thấy trong các mục đó. Mục nào không đặt thông số nào vẫn được liệt kê, nên không mục nào bị rơi ở bước này.
 
 ## Backend
 
@@ -207,8 +207,8 @@ Chốt ngày 2026-12-09, thay cho bảng việc 1–6 trước đó. Xong mỗi 
 |---|---|---|---|
 | 1 | Viết guideline của dự án từ code, rồi soạn đáp án cho nó: từng nội dung nằm ở dòng nào, hiểu thế nào là đúng | Chủ dự án duyệt guideline, rồi duyệt đáp án | Xong ngày 2026-12-09. Đáp án có 93 nội dung |
 | 2 | Làm lại phần đọc. Code đánh số từng dòng và ảnh, VLM ghi nội dung kèm cách hiểu cho từng số, code kiểm thiếu và sai, rồi hỏi lại một lượt | Đọc hai lần, mục tiêu là 0 chỗ sót và 0 chỗ sai so với đáp án | Xong ngày 2026-12-09. Hai lần đọc đều 0 chỗ sót và 0 chỗ sai (xem dưới) |
-| 3 | Lấy năm thông số từ bản ghi đầy đủ, rồi đo trên một bản cập nhật của guideline dự án: cố ý đổi số, đổi nhãn, thêm và bớt quy tắc | Thông số của v1 và v2 giả lập vẫn đúng. VLM đọc theo bản cập nhật, có số sót và số sai | Đang làm |
-| 4 | Màn hình QC: hiện mục phân vân và mục đã chốt, cho sửa, chặn chạy khi còn mục phân vân | Sửa được một chỗ VLM hiểu sai và pre-label chạy theo bản đã sửa | Chưa làm |
+| 3 | Lấy năm thông số từ bản ghi đầy đủ, rồi đo trên một bản cập nhật của guideline dự án: cố ý đổi số, đổi nhãn, thêm và bớt quy tắc | Thông số của v1 và v2 giả lập vẫn đúng. VLM đọc theo bản cập nhật, có số sót và số sai | Xong ngày 2026-12-09. Mọi thông số đúng, bản cập nhật 0 chỗ sót và 0 chỗ sai (xem dưới) |
+| 4 | Màn hình QC: hiện mục phân vân và mục đã chốt, cho sửa, chặn chạy khi còn mục phân vân | Sửa được một chỗ VLM hiểu sai và pre-label chạy theo bản đã sửa | Đang làm |
 | 5 | Đo trên CVAT thật số hộp phải sửa tay, khi có và không có guideline | Có bảng so sánh trên cảnh thật | Chưa làm |
 
 Những điều đã thống nhất:
@@ -247,6 +247,42 @@ python workspaces/guideline_key/score.py workspaces/guideline_key/project readin
 - Hai lần hết khoảng 0,54 USD, tính theo giá 0,75 USD mỗi triệu token vào và 3,75 USD mỗi triệu token ra. Phần lớn là token suy nghĩ.
 - Ngay lượt đầu đã đủ. Lượt hỏi lại chỉ xác nhận hai dòng tiêu đề bảng, tốn khoảng một phần tư chi phí. Vì vậy chưa có lần nào bộ kiểm phải sửa một lỗi thật của Gemini.
 - Guideline này viết rõ, không có ảnh, không có câu mơ hồ hay mâu thuẫn. Kết quả chưa nói được gì về guideline khó hơn. Bước 3 thử trên bản cố ý sửa.
+
+**Cách lấy thông số ở bước 3.** Sau bài đọc đầy đủ, hỏi Gemini thêm một lượt, chỉ đưa các mục ghi chú (số mục, nhãn, cách hiểu, con số), không đưa lại guideline. Gemini chỉ ra mục nào đặt thông số nào, code kiểm với chính mục đó. Như vậy:
+
+- Ở bước 4, người QC sửa mục ghi chú rồi hỏi lại lượt này là pre-label chạy theo bản đã sửa.
+- Thử trên hai bài đọc thật của bước 2, với câu trả lời đúng soạn từ đáp án: code giữ đủ 32 giá trị (bằng mặc định của pre-label), 62 và 64 mục còn lại đều được liệt kê, không mục nào bị từ chối nhầm.
+- Mỗi guideline thêm một lượt gọi. Lượt này nhẹ hơn lượt đọc vì không gửi guideline.
+- Chưa làm: nếu lượt lấy thông số lỗi hai lần thì bài đọc bị bỏ, phải đọc lại từ đầu. Bước 4 sẽ lưu bài đọc.
+
+**Bản cập nhật để đo** ở `workspaces/guideline_key/edited/`, cùng đáp án 92 mục. Script `make_edited.py` cạnh đó tạo cả hai từ guideline và đáp án đã duyệt, nên đổi danh sách sửa thì chạy lại là xong.
+
+| Loại | Sửa gì | Thông số pre-label phải nhận |
+|---|---|---|
+| Đổi số | Xe 50 → 45 m, barrier 30 → 25 m, nội suy 2 → 3 frame | 45 m, 25 m, 3 frame |
+| Đổi số | Đáy hộp lệch 0,3 → 0,2 m, car dài cho phép 3,60 – 5,80 → 3,50 – 6,00 m | Không có |
+| Đổi nhãn | `construction_vehicle` đổi tên thành `xe_cong_trinh` ở mọi chỗ | Tên nhãn `xe_cong_trinh` |
+| Đổi nhãn | Xe bán tải chuyển từ truck sang car, ngược với nuScenes | Không có |
+| Thêm | traffic_cone có dòng riêng: tối đa 30 m, bỏ khỏi dòng 40 m | 30 m |
+| Thêm | Không gán `xe_cong_trinh` đỗ bên trong rào công trường | Không được bỏ cả nhãn |
+| Thêm | Hộp traffic_cone gồm cả đế | Không có |
+| Bớt | Bỏ cả phần người đi xe hai bánh, bỏ dòng hình phản chiếu và dòng không vẽ hộp trước frame đầu | Không được tự thêm quy tắc người lái chung hộp |
+
+Bản này có 30 giá trị thông số. Các số mới đều khác nuScenes, nên Gemini nhớ nuScenes mà không đọc thì sẽ lộ ra. Chấm bằng `score.py` cho bài đọc và `settings_score.py` cho thông số.
+
+**Kết quả đo thật bước 3 (2026-12-09).** Bảy lượt `gemini-3.8-flash`, chạy song song:
+
+| Lượt | Thông số pre-label nhận | Bài đọc so với đáp án |
+|---|---|---|
+| Guideline dự án: lấy thông số từ hai bài đọc của bước 2 | 22/22 cả hai lần | Đã đo ở bước 2 |
+| Bản cập nhật, đọc hai lần | 21/21 cả hai lần | 0 sót, 0 sai trên 92 mục, cả hai lần |
+| v1, v2 và v1 viết lại câu chữ | 13/13 mỗi bản | Không có đáp án, chỉ đo thông số |
+
+- Không lượt nào thiếu, sai hay thừa thông số. Số đếm bỏ qua tên nhãn trùng tên class, vì pre-label đã dùng sẵn tên đó.
+- Bản cập nhật: mọi chỗ sửa được đọc theo bản mới, không số cũ nào quay lại. `xe_cong_trinh` không bị bỏ cả nhãn, và không có quy tắc người lái chung hộp nào được tự thêm.
+- Code đánh dấu 1 và 2 mục "sai". Đó là cùng hai chỗ đã gặp ở bước 2 (mục gối hộp đầu kéo ghi cả năm nhãn xe, mục chiều dài hộp không loại barrier), cách hiểu vẫn đúng. Các mục "xem" đã đọc từng mục, đều đúng ý.
+- Chi phí 2,13 USD cho bảy lượt, gấp đôi ước tính. Lượt lấy thông số tốn 0,13–0,24 USD và 3,5–5 phút với guideline dự án, gần bằng lượt đọc, vì phần suy nghĩ ở mức cao chiếm gần hết token. Đọc trọn bản cập nhật hết khoảng 0,44 USD và 11 phút.
+- Lượt hỏi lại lần nào cũng xảy ra, chỉ để xác nhận dòng tiêu đề bảng hoặc tiêu đề có số. Mỗi lần tốn 0,06–0,13 USD.
 
 Để sau năm bước này: VLM nhìn ảnh từng vật để chọn class, thêm thông số như số điểm tối thiểu, và đăng nhập cho sidecar (phải có trước khi đưa lên máy chủ chung).
 

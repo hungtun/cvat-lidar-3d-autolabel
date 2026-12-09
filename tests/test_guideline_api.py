@@ -55,7 +55,7 @@ class GuidelineApiTests(unittest.TestCase):
         self.fail("still reading")
 
     def test_upload_read_and_list(self) -> None:
-        self.gemini.items = [canned(30, 2), canned(40, 3)]
+        self.gemini.items = [*canned(30, 2), *canned(40, 3)]
         first = self._upload(V1, "Bản một.docx").json()
         self.assertEqual((first["name"], first["state"]), ("Bản một.docx", "reading"))
         self._wait()
@@ -68,17 +68,17 @@ class GuidelineApiTests(unittest.TestCase):
         self.assertEqual((defaults["max_distance_m"]["barrier"], defaults["max_gap_frames"]), (30, 2))
 
     def test_the_same_file_is_not_sent_twice_and_becomes_the_newest(self) -> None:
-        self.gemini.items = [canned(30, 2), canned(40, 3)]
+        self.gemini.items = [*canned(30, 2), *canned(40, 3)]
         self._upload(V1)
         self._upload(V2, "v2.docx")
         self._wait()
         again = self._upload(V1, "v1 again.docx").json()
         self.assertEqual(again["state"], "ready")
         self.assertEqual([g["name"] for g in self._wait()], ["v1 again.docx", "v2.docx"])
-        self.assertEqual(len(self.gemini.requests), 2)
+        self.assertEqual(len(self.gemini.requests), 4)
 
     def test_a_failed_reading_says_why_and_can_be_tried_again(self) -> None:
-        self.gemini.items = [TimeoutError(), TimeoutError(), canned(30, 2), ZeroDivisionError(), ZeroDivisionError()]
+        self.gemini.items = [TimeoutError(), TimeoutError(), *canned(30, 2), ZeroDivisionError(), ZeroDivisionError()]
         gid = self._upload(V1).json()["id"]
         [item] = self._wait()
         self.assertEqual(item["state"], "failed")
@@ -131,7 +131,7 @@ class GuidelineApiTests(unittest.TestCase):
 
     def test_a_run_takes_the_rules_of_its_guideline_and_keeps_a_copy(self) -> None:
         self._task()
-        self.gemini.items = [canned(40, 3)]
+        self.gemini.items = canned(40, 3)
         gid = self._upload(V2, "v2.docx").json()["id"]
         self._wait()
         response, job = self._start(gid, {"confidence": 0.1, "guideline": {"skip": {"car": True}}})
@@ -155,7 +155,7 @@ class GuidelineApiTests(unittest.TestCase):
     def test_a_run_waits_for_its_guideline(self) -> None:
         self._task()
         go = threading.Event()
-        self.gemini.items = [canned(40, 3)]
+        self.gemini.items = canned(40, 3)
         answer = self.gemini.interactions.create
         self.gemini.interactions.create = lambda **request: go.wait(5) and answer(**request)
         gid = self._upload(V2, "v2.docx").json()["id"]
@@ -166,7 +166,7 @@ class GuidelineApiTests(unittest.TestCase):
         go.set()
         self._wait()
         self.assertEqual(self._start(gid)[0].status_code, 200)
-        self.assertEqual(len(self.gemini.requests), 1)
+        self.assertEqual(len(self.gemini.requests), 2)  # read once: every line, then the settings
 
     def test_a_run_is_refused_without_a_usable_guideline(self) -> None:
         self._task()
@@ -180,7 +180,7 @@ class GuidelineApiTests(unittest.TestCase):
 
     def test_listing_does_not_get_in_the_way_of_saving(self) -> None:
         store = self.ctx.guidelines
-        self.gemini.items = [canned(40, 3)]
+        self.gemini.items = canned(40, 3)
         self._upload(V2)
         self._wait()
         record = store.ready(store.list()[0]["id"])
@@ -202,7 +202,7 @@ class GuidelineApiTests(unittest.TestCase):
 
     def test_preflight_uses_the_guideline(self) -> None:
         self._task()
-        self.gemini.items = [canned(40, 3)]
+        self.gemini.items = canned(40, 3)
         gid = self._upload(V2).json()["id"]
         self._wait()
         body = {"task_id": 7, "module_id": "det_lidar_3d"}

@@ -35,9 +35,9 @@ class AllFormatsTests(unittest.TestCase):
         for suffix in ("docx", "pdf", "html", "md"):
             document = read_document(f"v2.{suffix}", (FIXTURES / f"v2.{suffix}").read_bytes())
             self.assertEqual((document.warnings, len(document.images)), ([], 1), suffix)
-            result = read_guideline(document, FakeGemini(canned(40, 3)))
-            self.assertEqual(result.not_applied, [], suffix)
-            results[suffix] = (values(result), [a.section for a in result.applied], result.silent_sections)
+            result = read_guideline(document, FakeGemini(*canned(40, 3)))
+            results[suffix] = (values(result), [a.section for a in result.applied],
+                              [(n.rule, n.section) for n in result.not_applied])
         self.assertEqual(results["docx"][0]["max_distance_m", "barrier"], 40)
         for suffix, result in results.items():
             self.assertEqual(result, results["docx"], suffix)

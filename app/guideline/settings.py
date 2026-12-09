@@ -1,7 +1,8 @@
 """The pre-label settings a guideline may change, and the check of what the VLM says about them.
 
-The VLM proposes, code checks: the class and the value must be ones the pipeline can handle, and the quoted sentence
-must be in the guideline and contain the value. Whatever fails is listed as not applied, with the reason.
+The VLM first writes down everything the guideline says as numbered notes (reading.py), then says which note sets which
+setting. Code checks: the class and the value must be ones the pipeline can handle, and the note must contain the value.
+Whatever fails, and every note that sets nothing, is listed as not applied with the reason: no note is dropped.
 
 A new setting is one entry in SETTINGS plus the pipeline code that follows it.
 """
@@ -10,15 +11,20 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictFloat, StrictInt, StrictStr, create_model
 
 from app.guideline.document import IMAGE_MARK, Document
 from app.modules.lidar_3d.nuscenes_profile import NUSC_DET_CLASSES
 
+if TYPE_CHECKING:  # reading.py imports this module
+    from app.guideline.reading import Item, Reading
+
 Value = Union[StrictBool, StrictInt, StrictFloat, StrictStr]
 TWO_WHEELERS = ("motorcycle", "bicycle")
+NO_SETTING = "Pre-label has no setting for this: annotators follow it"
+NO_HEADING = "(before the first heading)"
 
 
 class Setting(BaseModel):
@@ -73,11 +79,10 @@ class NotApplied(Record):
 class _Proposal(Record):
     classes: List[str]
     value: Value
-    quote: str
+    item: int  # number of the note, from 1
 
 
-_Answer = create_model("_Answer", __base__=Record, not_applied=(List[NotApplied], ...),
-                       **{name: (List[_Proposal], ...) for name in SETTINGS})
+_Answer = create_model("_Answer", __base__=Record, **{name: (List[_Proposal], ...) for name in SETTINGS})
 
 
 class Understanding(Record):
@@ -85,7 +90,7 @@ class Understanding(Record):
 
     applied: List[Applied]
     not_applied: List[NotApplied]
-    silent_sections: List[str] = []  # headings of sections no rule was quoted from: a person should look at them
+    silent_sections: List[str] = []  # only in readings stored before every line was read
 
     def by_class(self) -> Dict[str, Dict[str, Value]]:
         """{setting: {class: value}}, the form the adapter takes as ``params["guideline"]``."""
@@ -102,14 +107,10 @@ def json_object(**properties: Any) -> Dict[str, Any]:
 def _proposals(setting: Setting) -> Dict[str, Any]:
     return {"type": "array", "items": json_object(
         classes={"type": "array", "items": {"type": "string", "enum": list(setting.classes)}},
-        value={"type": setting.type}, quote={"type": "string"})}
+        value={"type": setting.type}, item={"type": "integer"})}
 
 
-ANSWER_SCHEMA = json_object(
-    **{name: _proposals(setting) for name, setting in SETTINGS.items()},
-    not_applied={"type": "array", "items": json_object(
-        rule={"type": "string"}, reason={"type": "string"}, quote={"type": "string"})},
-)
+ANSWER_SCHEMA = json_object(**{name: _proposals(setting) for name, setting in SETTINGS.items()})
 
 
 def _norm(text: str) -> str:
@@ -121,73 +122,82 @@ def flat(text: str) -> str:
     return _norm(text).replace(" ", "")
 
 
-def _sections(document: Document) -> List[Tuple[str, List[str]]]:
-    """(heading, lines with the heading first) for each part of the guideline that has something under its heading."""
-    out: List[Tuple[str, List[str]]] = [("(before the first heading)", [""])]
+def _headings(document: Document) -> List[str]:
+    """The heading each line of the guideline stands under, by line number minus one."""
+    out: List[str] = []
+    heading = NO_HEADING
     for line in document.text.splitlines():
         if line.startswith("## "):
-            out.append((IMAGE_MARK.sub("", line[3:]).strip(), [flat(line[3:])]))
-        else:
-            out[-1][1].append(flat(line))
-    return [(heading, lines) for heading, lines in out if len(lines) > 1]
+            heading = IMAGE_MARK.sub("", line[3:]).strip()
+        out.append(heading)
+    return out
 
 
-def _source(quote: str, sections: List[Tuple[str, List[str]]]) -> Optional[int]:
-    """Index of the first section that holds the quote. Only the first: a short quote found in many sections must not
-    make them all look read."""
-    wanted = flat(quote)
-    return next((i for i, (_h, lines) in enumerate(sections) if wanted and any(wanted in line for line in lines)), None)
+def _where(units: List[str], document: Document, headings: List[str]) -> Tuple[str, str]:
+    """(text, heading) of the first of these lines; images have neither."""
+    lines = [int(u) for u in units if u.isascii() and u.isdigit() and 0 < int(u) <= len(headings)]
+    return (document.text.splitlines()[lines[0] - 1], headings[lines[0] - 1]) if lines else ("", "")
 
 
-def _problem(setting: Setting, p: _Proposal, lines: List[str]) -> str:
+def _problem(setting: Setting, p: _Proposal, item: Optional["Item"], labels: List[str]) -> str:
     """Why the pipeline cannot follow the proposal; empty if it can."""
+    if item is None:
+        return "There is no such note"
     if not p.classes or not set(p.classes) <= set(setting.classes):
         return "Pre-label has no such class for this rule"
-    quote = _norm(p.quote)
-    if not quote or not any(flat(quote) in line for line in lines):  # in one line: a number next door is another rule's
-        return "The quoted sentence is not in the text of the guideline"
+    if item.unsure:
+        return f"Unsure, a person decides: {item.unsure}"
+    note = _norm(" ; ".join([item.meaning, *item.values]))
     if setting.type == "boolean":
         return "" if isinstance(p.value, bool) else "The value is not yes or no"
     if setting.type == "string":
         name = _norm(p.value) if isinstance(p.value, str) else ""
-        return "" if name and name in quote else "The class name is not in the quoted sentence"
+        if name not in labels:
+            return "The name is not one of the guideline's labels"
+        return "" if name in note or name in map(_norm, item.labels) else "The name is not in the note"
     if isinstance(p.value, (bool, str)):
         return "The value is not a number"
     if not setting.low <= p.value <= setting.high or (setting.type == "integer" and p.value != int(p.value)):
         whole = "whole numbers from " if setting.type == "integer" else ""
         return f"Pre-label can only do {whole}{setting.low:g} to {setting.high:g}"
-    numbers = [float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", quote)]
-    return "" if float(p.value) in numbers else "The number is not in the quoted sentence"
+    numbers = [float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", note)]
+    return "" if float(p.value) in numbers else "The number is not in the note"
 
 
-def check_answer(answer_json: str, document: Document) -> Understanding:
-    """Turn the VLM's answer (ANSWER_SCHEMA) into settings. Raises pydantic's ValidationError if it has another form."""
+def check_answer(answer_json: str, reading: "Reading", document: Document) -> Understanding:
+    """Turn the VLM's answer (ANSWER_SCHEMA) about the notes of ``reading`` into settings. Raises pydantic's
+    ValidationError if it has another form."""
     answer = _Answer.model_validate_json(answer_json)
-    lines = [flat(line) for line in document.text.splitlines()]
-    not_applied = list(answer.not_applied)
+    labels = [_norm(label) for label in reading.labels]
+    headings = _headings(document)
+
+    def source(item: "Item") -> Dict[str, str]:
+        quote = " … ".join(s.quote for s in item.sources if s.quote)
+        return {"quote": quote, "section": _where([s.unit for s in item.sources], document, headings)[1]}
+
+    not_applied: List[NotApplied] = []
     good: List[Applied] = []
+    named: Set[int] = set()
     for name, setting in SETTINGS.items():
         for p in getattr(answer, name):
-            problem = _problem(setting, p, lines)
+            item = reading.items[p.item - 1] if 0 < p.item <= len(reading.items) else None
+            where = source(item) if item else {"quote": "", "section": ""}
+            named.add(p.item)
+            problem = _problem(setting, p, item, labels)
             if problem:
-                not_applied.append(NotApplied(rule=_describe(name, p.classes, p.value), reason=problem, quote=p.quote))
+                not_applied.append(NotApplied(rule=_describe(name, p.classes, p.value), reason=problem, **where))
             else:
                 value = int(p.value) if setting.type == "integer" else p.value  # 3.0 is a valid JSON integer
-                good.append(Applied(setting=name, classes=p.classes, value=value, quote=p.quote))
+                good.append(Applied(setting=name, classes=p.classes, value=value, **where))
     applied, clashes = _settle(good)
-    sections = _sections(document)
-
-    def with_section(item: Any) -> Any:
-        i = _source(item.quote, sections)
-        return item if i is None else item.model_copy(update={"section": sections[i][0]})
-
-    proposals = [p for name in SETTINGS for p in getattr(answer, name)]
-    quoted = {_source(p.quote, sections) for p in [*proposals, *answer.not_applied]}
-    return Understanding(
-        applied=[with_section(a) for a in applied],
-        not_applied=[with_section(n) for n in not_applied + clashes],
-        silent_sections=[heading for i, (heading, _lines) in enumerate(sections) if i not in quoted],
-    )
+    rest = [NotApplied(rule=item.meaning, reason=f"Unsure, a person decides: {item.unsure}" if item.unsure else NO_SETTING,
+                       **source(item)) for n, item in enumerate(reading.items, start=1) if n not in named]
+    doubtful = []
+    for p in reading.problems:
+        quote, section = _where([p.unit], document, headings)
+        doubtful.append(NotApplied(rule=f"Line {p.unit}: {p.what}" if p.unit else p.what, quote=quote, section=section,
+                                   reason="The reading may have missed or made up something here: check the line"))
+    return Understanding(applied=applied, not_applied=not_applied + clashes + rest + doubtful)
 
 
 def _describe(name: str, classes: List[str], value: Value) -> str:
@@ -202,14 +212,14 @@ def _settle(good: List[Applied]) -> Tuple[List[Applied], List[NotApplied]]:
             values.setdefault((a.setting, c), set()).add(a.value)
     applied: List[Applied] = []
     clashes: List[NotApplied] = []
-    done: set = set()
     for a in good:
         clashing = [c for c in a.classes if len(values[a.setting, c]) > 1]
         if clashing:
             clashes.append(NotApplied(rule=_describe(a.setting, clashing, a.value),
-                                      reason="The guideline gives different values for this", quote=a.quote))
-        fresh = [c for c in dict.fromkeys(a.classes) if c not in clashing and (a.setting, c) not in done]
-        done.update((a.setting, c) for c in fresh)
-        if fresh:
-            applied.append(a.model_copy(update={"classes": fresh}))
+                                      reason="The guideline gives different values for this", quote=a.quote,
+                                      section=a.section))
+        keep = a.model_copy(update={"classes": [c for c in dict.fromkeys(a.classes) if c not in clashing]})
+        # Two notes that agree are both shown; only the same proposal twice is listed once.
+        if keep.classes and keep not in applied:
+            applied.append(keep)
     return applied, clashes

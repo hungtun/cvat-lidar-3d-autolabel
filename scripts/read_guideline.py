@@ -21,13 +21,13 @@ if str(PROJECT_ROOT) not in sys.path:
 from app.config import load_settings  # noqa: E402
 from app.core.exceptions import AutoLabelError  # noqa: E402
 from app.guideline.reader import read_document  # noqa: E402
-from app.guideline.vlm import gemini_client, read_every_line, read_guideline  # noqa: E402
+from app.guideline.vlm import gemini_client, read_every_line, read_settings  # noqa: E402
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("guideline", type=Path, help="Word (.docx), PDF, HTML or Markdown file")
-    ap.add_argument("--every-line", type=Path, metavar="FILE", help="write what every line means to this JSON file instead")
+    ap.add_argument("--every-line", type=Path, metavar="FILE", help="also write what every line means to this JSON file")
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("app.guideline").setLevel(logging.INFO)  # shows the tokens used
@@ -36,12 +36,11 @@ def main() -> int:
         for warning in document.warnings:
             print(f"! {warning}")
         client = gemini_client(load_settings().gemini_api_key)
+        reading = read_every_line(document, client)
+        print(f"{len(reading.items)} notes, {len(reading.problems)} problems left")
         if args.every_line:
-            reading = read_every_line(document, client)
             args.every_line.write_text(reading.model_dump_json(indent=1), encoding="utf-8")
-            print(f"{len(reading.items)} items, {len(reading.problems)} problems left: {args.every_line}")
-            return 0
-        result = read_guideline(document, client)
+        result = read_settings(reading, document, client)
     except (AutoLabelError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -51,9 +50,6 @@ def main() -> int:
     print("Not applied, left to annotators:")
     for n in result.not_applied:
         print(f"  {n.rule}\n      {n.reason}\n      [{n.section or 'quote not found'}] \"{n.quote}\"")
-    print("Sections no rule was quoted from, please check them yourself:")
-    for heading in result.silent_sections:
-        print(f"  {heading}")
     return 0
 
 
