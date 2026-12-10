@@ -82,7 +82,8 @@ function group(groupId: ToolGroup, options: Options): MenuItems[number] {
         type: 'group',
         key: `vf-group-${groupId}`,
         label: GROUP_TITLES[groupId],
-        children: TOOLS.filter((tool) => tool.group === groupId).map((tool) => toolItem(tool, options)),
+        children: TOOLS.filter((tool) => tool.group === groupId && !tool.multiFrameOnly)
+            .map((tool) => toolItem(tool, options)),
     };
 }
 
