@@ -73,25 +73,6 @@ const AlignHeadingSvg = (): JSX.Element => (
     </svg>
 );
 
-const Rotate90Svg = (): JSX.Element => (
-    <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'>
-        <path d='M19.5 11.5A7.5 7.5 0 1 1 12 4a7.4 7.4 0 0 1 5.3 2.2L20 9' />
-        <path d='M20 4.5V9h-4.5' />
-        <text
-            x='12'
-            y='14.5'
-            textAnchor='middle'
-            fill='currentColor'
-            stroke='none'
-            fontSize='7.2'
-            fontWeight='700'
-            fontFamily='system-ui, sans-serif'
-        >
-            90°
-        </text>
-    </svg>
-);
-
 interface SidebarEntry {
     id: string;
     label: string;
@@ -104,7 +85,6 @@ const SIDEBAR_ENTRIES: SidebarEntry[] = [
     { id: 'fit-ground', label: 'Fit ground (selected box · Z + pitch/roll)', icon: FitGroundBoxSvg },
     { id: 'fit-ground-all', label: 'Fit ground every box of this frame', icon: FitGroundAllSvg },
     { id: 'align-heading', label: 'Align heading to motion (selected box)', icon: AlignHeadingSvg },
-    { id: 'rotate-90', label: 'Rotate axes +90° (keep box · click twice for 180°)', icon: Rotate90Svg },
 ];
 
 export default function VfFrameSidebarControls(): JSX.Element {

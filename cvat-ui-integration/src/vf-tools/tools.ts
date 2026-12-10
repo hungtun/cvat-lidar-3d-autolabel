@@ -22,6 +22,7 @@ export interface VfTool {
     scope: ToolScope;
     runsIn: 'sidecar' | 'browser';
     devOnly?: boolean;
+    multiFrameOnly?: boolean;
     options?: Record<string, unknown>;
 }
 
@@ -45,7 +46,6 @@ export const TOOLS: VfTool[] = [
         runsIn: 'sidecar',
     },
     { id: 'align-heading', title: 'Align heading to motion', group: 'frame', scope: 'box', runsIn: 'sidecar' },
-    { id: 'rotate-90', title: 'Rotate axes +90° (keep box)', group: 'frame', scope: 'box', runsIn: 'browser' },
 
     // Auto menu (Track tools)
     { id: 'snap-sequence', title: 'Snap the sequence', group: 'track', scope: 'track', runsIn: 'sidecar' },
@@ -59,6 +59,14 @@ export const TOOLS: VfTool[] = [
         runsIn: 'sidecar',
     },
     { id: 'analyze-track', title: 'Analyze track', group: 'track', scope: 'track', runsIn: 'sidecar' },
+    {
+        id: 'rotate-90',
+        title: 'Rotate axes +90° (keep box)',
+        group: 'track',
+        scope: 'track',
+        runsIn: 'browser',
+        multiFrameOnly: true,
+    },
 
     // Multi-frame "Apply F# to all" browser tools
     {
