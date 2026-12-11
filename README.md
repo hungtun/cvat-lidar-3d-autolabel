@@ -2,7 +2,7 @@
 
 Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively embedded into CVAT UI (`cvat_ui`) via a slide-over Drawer (`/autolabel/`) and backed by a self-contained Docker sidecar (`cvat_autolabel`, with vendored `pose_frustum/`).
 
-> **Note:** Upstream CVAT (`v2.74.1`) source is **not** committed to this repository. Everything custom lives as lightweight UI overlays/patches (~260 KB) plus the backend sidecar (~1.9 MB).
+> **Note:** Upstream CVAT (`v2.85.0`) source is **not** committed to this repository. Everything custom lives as lightweight UI overlays/patches (~260 KB) plus the backend sidecar (~1.9 MB).
 
 ## Quick Start (Build Locally on Team Machine / Server)
 
@@ -14,26 +14,27 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
    # Set CVAT_USERNAME / CVAT_PASSWORD (or valid CVAT_TOKEN)
    ```
 
-2. Ensure local model weights are placed under `weights/` (gitignored):
-   - `weights/yolov8s-worldv2.pt`
-   - `weights/yolov8s-seg.pt`
-   - `weights/yolov8s-pose.pt`
-   - `weights/clip/ViT-B-32.pt`
-   - optional, but auto label is clearly worse without them (`app/modules/lidar_3d/optional_weights.py`):
-     - `weights/nuimages_det_yolov8s.pt`: barrier / construction vehicle detector trained on nuImages
-       (`scripts/train_nuimages_det.py`, non-commercial licence, not published). Without it YOLO-World takes over:
-       mini_train barrier AP 0.61 → 0.22.
-     - `weights/orient_anything_small_crop.pt`: Orient Anything (CC-BY-4.0), heading of standing vehicles from the
-       camera. It is the published checkpoint `cropsmallEx03/dino_weight.pt` of
-       [Viglong/Orient-Anything](https://huggingface.co/Viglong/Orient-Anything), renamed. Without it heading comes
-       from the LiDAR only: mini_val 180° flips 9.6 % → 13.7 %.
+2. Place the model weights under `weights/` (gitignored, full table in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)):
+   - 2D (nuImages 10-class, non-commercial licence, not published): `nuimages_10cls_yolo26m_seg.onnx` (Docker CPU
+     default) and/or `nuimages_10cls_yolo26x_seg.pt` + `yolo26x-pose.pt` (GPU bridge / MPS / CUDA).
+   - Always: `yolov8s-seg.pt`, `yolov8s-pose.pt` (Docker CPU pose), `clip/ViT-B-32.pt` (fence filter for barriers).
+   - Legacy 2D path (used when `AUTOLABEL_DET2D_UNIFIED_MODEL` is not set, as on the Azure deploy):
+     `yolov8s-worldv2.pt`, `nuimages_det_yolov8s.pt`.
+   - Optional, but auto label is clearly worse without it (`app/modules/lidar_3d/optional_weights.py`):
+     `orient_anything_small_crop.pt`, Orient Anything (CC-BY-4.0), heading of standing vehicles from the camera. It is
+     the published checkpoint `cropsmallEx03/dino_weight.pt` of
+     [Viglong/Orient-Anything](https://huggingface.co/Viglong/Orient-Anything), renamed. Without it heading comes from
+     the LiDAR only: mini_val 180° flips 9.6 % → 13.7 %.
    - `GET /api/health` lists which optional weights are present, and the dashboard warns before a run when one is
      missing.
+   - Choose the 2D preset in `.env` (CPU ONNX default, faster CPU, GPU bridge, CUDA): see `.env.example` and
+     [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). After editing `.env`, recreate the sidecar with
+     `./cvat-ui-integration/build-and-deploy.sh --backend-only --dev` (`docker restart` does not reload `.env`).
 
-3. Start core CVAT services if not already running (auto-clones upstream CVAT `v2.74.1` into `.cvat-upstream/` when `CVAT_DIR` is not set, or uses `../cvat` / `~/cvat-day2` if present):
+3. Start core CVAT services if not already running (auto-clones upstream CVAT `v2.85.0` into `.cvat-upstream/` when `CVAT_DIR` is not set, or uses `../cvat` / `~/cvat-day2` if present):
    ```bash
    # On a fresh machine/server, start core CVAT stack first:
-   # git clone --branch v2.74.1 --depth 1 https://github.com/cvat-ai/cvat.git .cvat-upstream
+   # git clone --branch v2.85.0 --depth 1 https://github.com/cvat-ai/cvat.git .cvat-upstream
    # (cd .cvat-upstream && docker compose up -d)
 
    # Build & deploy cvat_ui + cvat_autolabel (CPU / Apple Silicon / Linux):
@@ -81,7 +82,8 @@ GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-ima
 
 - **Mi - CVAT Branding & Liquid Glass UI (`cvat-ui-integration/`):** Custom geometric `Mi - CVAT` SVG wordmark, translucent Liquid Glass workspace theme (light/dark modes, toggle via `?glass=off`), and polished sidebars/controls.
 - **nuScenes only (LIDAR_TOP + 6 cameras):** every frame needs its calibration and the six camera images; a frame missing either stops the run with an error (no KITTI profile, no LiDAR-only fallback). Geometry primitives come from `pose_frustum/` (RANSAC ground, frustum DBSCAN, L-Shape, pose-guided fitter, LQS).
-- **2D detection:** YOLOv8-seg + open-vocabulary `yolov8s-worldv2.pt`; a YOLOv8s trained on nuImages (`weights/nuimages_det_yolov8s.pt`, non-commercial licence) takes over barrier and construction vehicle; CLIP (`clip/ViT-B-32.pt`) drops fences from barriers.
+- **2D detection:** one 10-class nuImages instance-segmentation model, YOLO26x-seg on GPU (box mAP50 0.79) or YOLO26m-seg ONNX on CPU (the Docker default), plus a pose model. A GPU bridge (`scripts/colab_gpu_bridge.py`: Colab, Mac MPS or a CUDA server) runs a whole task in one batch and falls back to local CPU. Without a unified model the legacy path runs (YOLOv8s-seg + YOLO-World + a nuImages YOLOv8s for barrier / construction vehicle). CLIP (`clip/ViT-B-32.pt`) drops fences from barriers.
+- **3D per frame:** RANSAC ground, LiDAR-first vehicle clusters, mask-cut frustum clusters with SLF adaptive grow and occlusion-aware Mask Dice, L-shape / pose-guided fitting, LQS confidence. N1-01B Pilot vs the old 2D on mini_val: mAP 0.547 → 0.621, NDS 0.576 → 0.614 ([docs/EVALUATION.md](docs/EVALUATION.md)).
 - **Tracking and sequence clean-up:** static-first tracking in world coordinates, anchor-frame size lock, weak-track filter, overlap clean-up, static fill of missed frames, rider absorption, barrier clean-up, and heading of standing vehicles from shape and from the camera (Orient Anything, `weights/orient_anything_small_crop.pt`, CC-BY-4.0). Details and measurements in [docs/TRACKING.md](docs/TRACKING.md).
 - **Annotation guideline output (`app/modules/lidar_3d/guideline.py`):** the 8 classes of `3D_Cuboid_Annotation_Guideline_V1` (Car, Truck, Trailer, Bus, Construction_vehicle, Pedestrian, Two_wheels, Barrier; no traffic cones), the class ranges (vehicles 50 m, pedestrians and two-wheelers 40 m, barriers 30 m), and only CVAT's own `occluded` / `outside`. An object hidden for at most 6 frames keeps its track ID with interpolated, occluded boxes; a longer gap starts a new ID (`track_occlusion.py`).
 - **Non-Destructive CVAT Merger:** Chunked `PATCH ?action=create`, 3D BEV IoU deduplication, manual-work preservation (`replace_auto_only` keeps manual and semi-auto tracks), pre-upload snapshots, and one-click Surgical Receipt Undo.
@@ -94,12 +96,15 @@ GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-ima
 
 | Document | Content |
 | --- | --- |
-| [docs/EVALUATION.md](docs/EVALUATION.md) | Current scores against the nuScenes GT rewritten to the guideline: auto label, tools, Auto QC |
-| [docs/TRACKING.md](docs/TRACKING.md) | Pipeline after per-frame fitting, and every fix with its effect |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, configuration switches, project layout |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Weights, Docker, `.env` 2D presets, GPU bridge, 2D caches, Azure |
+| [docs/EVALUATION.md](docs/EVALUATION.md) | Current scores: N1-01B two tables (nuScenes native / guideline simulated), tools, Auto QC |
+| [docs/EXPERIMENT_LOG.md](docs/EXPERIMENT_LOG.md) | Every milestone from the first tune to the Pilot, 2D training, speed, rejected experiments |
+| [docs/TRACKING.md](docs/TRACKING.md) | Pipeline after per-frame fitting, and every fix with its effect (sections are referenced from code) |
 | [docs/DEMO.md](docs/DEMO.md) | Demo script and how to measure |
 | [docs/VINFAST_TOOLS_PLAN.md](docs/VINFAST_TOOLS_PLAN.md) | Plan and status of the VinFast-style tools |
 | [docs/UI_REBUILD_PLAN.md](docs/UI_REBUILD_PLAN.md), [docs/UI_REVIEW.md](docs/UI_REVIEW.md) | CVAT UI rebuild and its review |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components and project layout |
+| [docs/archive/](docs/archive/) | Hand-off notes kept for reference |
 
 ## Testing
 

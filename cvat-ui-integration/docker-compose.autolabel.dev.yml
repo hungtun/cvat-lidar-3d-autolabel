@@ -1,6 +1,8 @@
 # Development override (build-and-deploy.sh --dev): the cvat_autolabel sidecar runs the Python code of
 # this checkout instead of the copy baked into its image. After editing app/ or pose_frustum/, run
 #   docker restart cvat_autolabel
+# After editing .env, recreate the container (docker restart does not reload env_file):
+#   ./cvat-ui-integration/build-and-deploy.sh --backend-only --dev
 # A change to requirements.txt still needs a normal backend image build.
 services:
   cvat_autolabel:
@@ -9,3 +11,4 @@ services:
     volumes:
       - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/app:/app/app:ro"
       - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/pose_frustum:/app/pose_frustum:ro"
+      - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/datasets:/app/datasets:ro"

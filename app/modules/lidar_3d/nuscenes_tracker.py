@@ -21,6 +21,7 @@ from app.modules.lidar_3d.track_math import (
     axis_angle_diff as _axis_angle_diff,
     axis_offsets as _axis_offsets,
     axis_yaw as _axis_yaw,
+    cubic_hermite_xy_yaw as _cubic_hermite_xy_yaw,
     interp_angle as _interp_angle,
     rts_smooth,
     weighted_median as _weighted_median,
@@ -347,6 +348,8 @@ class NuScenesGlobalTracker:
         self.ped_vel_max_dev_deg = float(getattr(config, "ped_velocity_yaw_max_dev_deg", 30.0))
         self.include_heading_pointer = bool(getattr(config, "include_heading_pointer", False))
         self.static_first = bool(getattr(config, "tracker_static_first", True))
+        self.move_lookahead_frames = max(1, int(getattr(config, "tracker_move_lookahead_frames", 1)))
+        self.enable_hermite_interp = bool(getattr(config, "enable_hermite_interp", False))
 
     @staticmethod
     def _obs_weight(cand: FrameCandidate3D) -> float:
@@ -406,18 +409,21 @@ class NuScenesGlobalTracker:
                 if not tr_indices or not det_indices:
                     continue
                 if self.static_first and grp in STATIC_FIRST_PARAMS:
-                    lookahead: Optional[Tuple[List[np.ndarray], int, int]] = None
-                    if seq_pos + 1 < len(frame_records):
-                        nxt_fidx, nxt_calib, nxt_cands = frame_records[seq_pos + 1]
-                        lookahead = (
-                            [
-                                b
-                                for b, c in zip(boxes_by_pos[seq_pos + 1], nxt_cands)
-                                if _class_group(c.cls_type) == grp
-                            ],
-                            int(nxt_calib.timestamp),
-                            nxt_fidx,
-                        )
+                    lookaheads: List[Tuple[List[np.ndarray], int, int]] = []
+                    for step in range(1, self.move_lookahead_frames + 1):
+                        if seq_pos + step < len(frame_records):
+                            nxt_fidx, nxt_calib, nxt_cands = frame_records[seq_pos + step]
+                            lookaheads.append(
+                                (
+                                    [
+                                        b
+                                        for b, c in zip(boxes_by_pos[seq_pos + step], nxt_cands)
+                                        if _class_group(c.cls_type) == grp
+                                    ],
+                                    int(nxt_calib.timestamp),
+                                    nxt_fidx,
+                                )
+                            )
                     pairs = self._match_static_first(
                         [active[i] for i in tr_indices],
                         det_indices,
@@ -425,7 +431,7 @@ class NuScenesGlobalTracker:
                         ts,
                         fidx,
                         STATIC_FIRST_PARAMS[grp],
-                        lookahead,
+                        lookaheads or None,
                     )
                 else:
                     pairs = self._match_legacy(
@@ -565,7 +571,7 @@ class NuScenesGlobalTracker:
         ts: int,
         fidx: int,
         params: _StaticFirstParams,
-        lookahead: Optional[Tuple[List[np.ndarray], int, int]] = None,
+        lookahead: Optional[Any] = None,
     ) -> List[Tuple[_TrackRecord, int]]:
         """Two-stage matching for vehicles and two-wheelers.
 
@@ -622,10 +628,17 @@ class NuScenesGlobalTracker:
                 used_det.add(c_j)
 
         # Stage 2: first moving step of a young static track.
+        if lookahead is None:
+            lookaheads: List[Tuple[List[np.ndarray], int, int]] = []
+        elif isinstance(lookahead, list):
+            lookaheads = lookahead
+        else:
+            lookaheads = [lookahead]
+        max_init_missed = 2 if self.move_lookahead_frames > 1 else 1
         cand_tr = [
             r_i
             for r_i, tr in enumerate(tracks)
-            if r_i not in used_tr and tr.mode == "static" and len(tr.obs) <= 3 and tr.missed_frames <= 1
+            if r_i not in used_tr and tr.mode == "static" and len(tr.obs) <= 3 and tr.missed_frames <= max_init_missed
         ]
         cand_det = [c_j for c_j in range(len(det_indices)) if c_j not in used_det]
         if not cand_tr or not cand_det:
@@ -651,8 +664,8 @@ class NuScenesGlobalTracker:
                 _along, across = _axis_offsets(dxy, axis)
                 if across > params.init_max_lateral_m:
                     continue
-                if lookahead is not None and not self._step_confirmed(
-                    lookahead, anchor, d_box[:2], dxy / dt_tr, axis, ts, fidx, params
+                if lookaheads and not self._step_confirmed_multi(
+                    lookaheads, anchor, d_box[:2], dxy / dt_tr, axis, ts, fidx, params
                 ):
                     continue
                 init_cost[a, b] = across + 0.02 * dist
@@ -663,6 +676,42 @@ class NuScenesGlobalTracker:
                 tr.mode = "moving"
                 pairs.append((tr, det_indices[cand_det[b]]))
         return pairs
+
+    def _step_confirm_status(
+        self,
+        lookahead: Tuple[List[np.ndarray], int, int],
+        anchor: np.ndarray,
+        det_xy: np.ndarray,
+        vel: np.ndarray,
+        axis: float,
+        ts: int,
+        fidx: int,
+        params: _StaticFirstParams,
+    ) -> int:
+        """Three-state lookahead check for a first moving step from ``anchor`` to ``det_xy``.
+
+        Returns:
+          - ``-1`` (refuted): some next-frame box is best explained by staying put at ``anchor``
+            or ``det_xy`` (e.g. a parked row of cars or motorcycles).
+          - ``+1`` (confirmed): no box stayed put, and some box is best explained by moving on
+            at ``vel``.
+          - ``0`` (inconclusive): no box near ``anchor``, ``det_xy``, or ``pred_next`` (e.g. a
+            missed detection of a moving object), so a later lookahead frame may still decide.
+        """
+        nxt_boxes, nxt_ts, nxt_fidx = lookahead
+        pred_next = det_xy + vel * self._dt_seconds(ts, nxt_ts, fidx, nxt_fidx)
+        supported = False
+        for b in nxt_boxes:
+            r_move = self._gate_r(b[:2], pred_next, axis, params.moving_along, params.moving_across)
+            r_stay = min(
+                self._gate_r(b[:2], anchor, axis, params.static_along, params.static_across),
+                self._gate_r(b[:2], det_xy, axis, params.static_along, params.static_across),
+            )
+            if r_stay <= 1.0 and r_stay < r_move:
+                return -1
+            if r_move <= 1.0 and r_move <= r_stay:
+                supported = True
+        return 1 if supported else 0
 
     def _step_confirmed(
         self,
@@ -675,27 +724,32 @@ class NuScenesGlobalTracker:
         fidx: int,
         params: _StaticFirstParams,
     ) -> bool:
-        """Does the next frame back a first moving step from `anchor` to `det_xy`?
+        """Does the next frame back a first moving step from ``anchor`` to ``det_xy``?"""
+        return self._step_confirm_status(lookahead, anchor, det_xy, vel, axis, ts, fidx, params) == 1
 
-        Each next-frame box is explained by the closer of three hypotheses: the track's object
-        parked at `anchor`, the detection's object parked at `det_xy`, or one object moving on
-        at `vel`. The step stands when some box is best explained by the motion and none by
-        either object staying put. Parked cars in a row fail it: both get detected again.
+    def _step_confirmed_multi(
+        self,
+        lookaheads: Sequence[Tuple[List[np.ndarray], int, int]],
+        anchor: np.ndarray,
+        det_xy: np.ndarray,
+        vel: np.ndarray,
+        axis: float,
+        ts: int,
+        fidx: int,
+        params: _StaticFirstParams,
+    ) -> bool:
+        """Check lookahead frames in chronological order; stop immediately on confirm (+1) or refute (-1).
+
+        Only falls through to later frames when earlier frames are inconclusive (0, missed detection),
+        so a parked row refuted at t+1 can never be falsely linked by another parked neighbour at t+2/t+3.
         """
-        nxt_boxes, nxt_ts, nxt_fidx = lookahead
-        pred_next = det_xy + vel * self._dt_seconds(ts, nxt_ts, fidx, nxt_fidx)
-        supported = False
-        for b in nxt_boxes:
-            r_move = self._gate_r(b[:2], pred_next, axis, params.moving_along, params.moving_across)
-            r_stay = min(
-                self._gate_r(b[:2], anchor, axis, params.static_along, params.static_across),
-                self._gate_r(b[:2], det_xy, axis, params.static_along, params.static_across),
-            )
-            if r_stay <= 1.0 and r_stay < r_move:
+        for la in lookaheads:
+            st = self._step_confirm_status(la, anchor, det_xy, vel, axis, ts, fidx, params)
+            if st == -1:
                 return False
-            if r_move <= 1.0 and r_move <= r_stay:
-                supported = True
-        return supported
+            if st == 1:
+                return True
+        return False
 
     def _stitch_static_tracks(self, tracks: List[_TrackRecord]) -> List[_TrackRecord]:
         """Join static pieces of one parked object that an occlusion longer than the track age
@@ -816,6 +870,7 @@ class NuScenesGlobalTracker:
                 is_stationary = tr.mode == "static" and (len(obs) >= 4 or is_stationary)
 
         refined_boxes_g: List[np.ndarray] = []
+        vel_sm: Optional[np.ndarray] = None
         if is_stationary:
             if len(obs) == 1:
                 cx_g, cy_g, cz_g = pos_arr[0]
@@ -945,10 +1000,25 @@ class NuScenesGlobalTracker:
                         0.85 * min(float(obs[k].cand.fused_conf), float(obs[k + 1].cand.fused_conf)),
                         4,
                     )
-                    for sp in range(sp0 + 1, sp1):
-                        alpha = float(sp - sp0) / float(sp1 - sp0)
+                    sps = list(range(sp0 + 1, sp1))
+                    alphas = [float(sp - sp0) / float(sp1 - sp0) for sp in sps]
+                    if self.enable_hermite_interp and (not is_stationary) and vel_sm is not None:
+                        dt_gap = self._dt_seconds(
+                            obs[k].timestamp, obs[k + 1].timestamp, obs[k].frame_idx, obs[k + 1].frame_idx
+                        )
+                        h_xy, h_yaw = _cubic_hermite_xy_yaw(
+                            b0[:2], vel_sm[k], float(b0[6]), b1[:2], vel_sm[k + 1], float(b1[6]), dt_gap, alphas
+                        )
+                    else:
+                        h_xy, h_yaw = None, None
+                    for idx_g, (sp, alpha) in enumerate(zip(sps, alphas)):
                         c_xyz = (1.0 - alpha) * b0[:3] + alpha * b1[:3]
-                        y_mid = _interp_angle(float(b0[6]), float(b1[6]), alpha)
+                        if h_xy is not None and h_yaw is not None:
+                            c_xyz[0] = float(h_xy[idx_g, 0])
+                            c_xyz[1] = float(h_xy[idx_g, 1])
+                            y_mid = float(h_yaw[idx_g])
+                        else:
+                            y_mid = _interp_angle(float(b0[6]), float(b1[6]), alpha)
                         b_mid = np.array(
                             [c_xyz[0], c_xyz[1], c_xyz[2], lock_l, lock_w, lock_h, y_mid],
                             dtype=np.float64,

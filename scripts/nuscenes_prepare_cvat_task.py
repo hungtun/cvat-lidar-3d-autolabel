@@ -43,6 +43,8 @@ def prepare_scene(
     out_dir: Path,
     create_task: bool,
     task_name: str,
+    plain_pcd: bool = False,
+    include_calib: str = "none",
 ) -> Dict[str, Any]:
     ds = NuScenesMini(dataroot=dataroot, version=version)
     selected_tokens = ds.scene_sample_tokens(scene_name, max_samples=max_samples)
@@ -69,13 +71,26 @@ def prepare_scene(
             sample = ds.load_sample(s_tok, load_images=False)
             cam_paths = ds.image_paths(s_tok)
 
-            pcd_bytes = build_nuscenes_pcd_bytes(sample.points, sample.calib)
+            pcd_bytes = build_nuscenes_pcd_bytes(sample.points, None if plain_pcd else sample.calib)
             zf.writestr(f"pointcloud/{stem}.pcd", pcd_bytes)
             for cam_name, img_path in cam_paths.items():
-                zf.write(
-                    img_path,
-                    arcname=f"related_images/{stem}_pcd/{cam_name}{img_path.suffix.lower()}",
-                )
+                rel_img = f"related_images/{stem}_pcd/{cam_name}{img_path.suffix.lower()}"
+                zf.write(img_path, arcname=rel_img)
+                if include_calib == "supervisely" and cam_name in sample.calib.cameras:
+                    cam_c = sample.calib.cameras[cam_name]
+                    sly_meta = {
+                        "meta": {
+                            "sensorsData": {
+                                "intrinsicMatrix": cam_c.K.reshape(-1).tolist(),
+                                "extrinsicMatrix": cam_c.T_lidar_to_cam[:3, :].reshape(-1).tolist(),
+                                "width": int(cam_c.width),
+                                "height": int(cam_c.height),
+                            }
+                        }
+                    }
+                    zf.writestr(f"{rel_img}.json", json.dumps(sly_meta, indent=2))
+            if include_calib == "calib_json":
+                zf.writestr(f"calib/{stem}.json", sample.calib.to_json())
 
             calib_file = calib_dir / f"{stem}.json"
             calib_file.write_text(sample.calib.to_json(), encoding="utf-8")
@@ -96,6 +111,19 @@ def prepare_scene(
                     "cameras": list(cam_paths.keys()),
                 }
             )
+        if include_calib == "nuscenes_meta":
+            for tbl in (
+                "calibrated_sensor.json",
+                "ego_pose.json",
+                "sample_data.json",
+                "sensor.json",
+                "sample.json",
+                "scene.json",
+                "log.json",
+            ):
+                tbl_path = ds.meta_dir / tbl
+                if tbl_path.is_file():
+                    zf.write(tbl_path, arcname=f"{version}/{tbl}")
 
     index_path.write_text(json.dumps(calib_index, indent=2), encoding="utf-8")
 
@@ -161,6 +189,17 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "datasets" / "nuscenes_cvat")
     parser.add_argument("--create-task", action="store_true")
     parser.add_argument("--task-name", default="")
+    parser.add_argument(
+        "--plain-pcd",
+        action="store_true",
+        help="Write plain 4-column .pcd files without # NUSCENES_* comments (simulates manual CVAT ZIP upload).",
+    )
+    parser.add_argument(
+        "--include-calib",
+        choices=("none", "calib_json", "nuscenes_meta", "supervisely"),
+        default="none",
+        help="Bundle calibration directly inside the ZIP (for manual CVAT ZIP testing with --plain-pcd).",
+    )
     args = parser.parse_args()
 
     tname = args.task_name or f"nuScenes-mini {args.scene} ({args.max_samples} frames)"
@@ -172,6 +211,8 @@ def main() -> int:
         out_dir=args.out_dir,
         create_task=args.create_task,
         task_name=tname,
+        plain_pcd=args.plain_pcd,
+        include_calib=args.include_calib,
     )
     return 0
 

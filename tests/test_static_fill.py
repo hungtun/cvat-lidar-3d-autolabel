@@ -11,6 +11,7 @@ import numpy as np
 from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D, box7_to_cvat_cuboid16
 from app.modules.lidar_3d.qc_rules import cvat_cuboid_to_box7
 from app.modules.lidar_3d.static_fill import (
+    ShapeHeadingConfig,
     box_from_world,
     box_to_world,
     count_support,
@@ -237,6 +238,17 @@ class TestOrientStandingTracks(unittest.TestCase):
         _out, turned = orient_standing_tracks(preds, pts, poses, ["car"], camera_classes=["car"],
                                               camera_vote=lambda r: [0.55, None, 0.5][: len(r)])
         self.assertEqual(turned, 3)
+
+    def test_weighted_camera_vote_lets_a_sure_view_outweigh_unsure_ones(self) -> None:
+        # Two unsure side views (0.58) and one sure end-on view (0.1): the plain mean 0.42 stays within the
+        # margin, the confidence-weighted mean (about 0.24) turns the track.
+        votes = lambda r: [0.58, 0.58, 0.1][: len(r)]
+        for weighted, expected in ((False, 0), (True, 3)):
+            preds, pts, poses = self._scene(front_sign=1.0)
+            preds = {f: [dataclasses.replace(p, cls_type="truck") for p in ps] for f, ps in preds.items()}
+            _out, turned = orient_standing_tracks(preds, pts, poses, [], ShapeHeadingConfig(camera_weighted=weighted),
+                                                  camera_classes=["truck"], camera_vote=votes)
+            self.assertEqual(turned, expected, weighted)
 
     def test_camera_votes_are_read_against_a_common_reference(self) -> None:
         preds, pts, poses = self._scene(front_sign=1.0)

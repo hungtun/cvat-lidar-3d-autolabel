@@ -1,6 +1,6 @@
 diff --git a/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts b/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts
 new file mode 100644
-index 0000000..03248e5
+index 0000000000000000000000000000000000000000..03248e5fd9f1e5ea51b1a884886e2893ca8c61b1
 --- /dev/null
 +++ b/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts
 @@ -0,0 +1,372 @@
@@ -378,7 +378,7 @@ index 0000000..03248e5
 +}
 diff --git a/cvat-ui/src/components/annotation-page/global-map/global-map.tsx b/cvat-ui/src/components/annotation-page/global-map/global-map.tsx
 new file mode 100644
-index 0000000..7edfd6e
+index 0000000000000000000000000000000000000000..7edfd6e3799620b177c6cdbc9c44e2320306fb12
 --- /dev/null
 +++ b/cvat-ui/src/components/annotation-page/global-map/global-map.tsx
 @@ -0,0 +1,322 @@
@@ -706,7 +706,7 @@ index 0000000..7edfd6e
 +export default React.memo(GlobalMap);
 diff --git a/cvat-ui/src/components/annotation-page/global-map/map-builder.ts b/cvat-ui/src/components/annotation-page/global-map/map-builder.ts
 new file mode 100644
-index 0000000..768fcb3
+index 0000000000000000000000000000000000000000..768fcb326e6027f85a1fd21da969cd80081547e1
 --- /dev/null
 +++ b/cvat-ui/src/components/annotation-page/global-map/map-builder.ts
 @@ -0,0 +1,489 @@
@@ -1201,7 +1201,7 @@ index 0000000..768fcb3
 +}
 diff --git a/cvat-ui/src/components/annotation-page/global-map/styles.scss b/cvat-ui/src/components/annotation-page/global-map/styles.scss
 new file mode 100644
-index 0000000..726873b
+index 0000000000000000000000000000000000000000..726873bdcf3776590801291ebb9ef8cf0a4200d3
 --- /dev/null
 +++ b/cvat-ui/src/components/annotation-page/global-map/styles.scss
 @@ -0,0 +1,168 @@
@@ -1374,7 +1374,7 @@ index 0000000..726873b
 +    color: var(--lg-ink-2, rgba(0, 0, 0, 55%));
 +}
 diff --git a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
-index ffbe0b4..8a0f6cf 100644
+index ffbe0b43b9c246744e9985ee074ae1164294d1cc..8a0f6cfae951e5804c66d3cf3ef19a10bd99027f 100644
 --- a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
 +++ b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
 @@ -3,9 +3,9 @@

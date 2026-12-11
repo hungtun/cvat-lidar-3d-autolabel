@@ -135,7 +135,7 @@ class JobRunner:
         backend_type: BackendType,
         params: Dict[str, Any],
         frame_subset: Optional[List[int]] = None,
-        cleanup_frames_after_run: bool = False,
+        cleanup_frames_after_run: bool = True,
     ) -> JobStatus:
         """Validate requirements upfront and schedule background execution."""
         adapter = self.registry.get_adapter(module_id)

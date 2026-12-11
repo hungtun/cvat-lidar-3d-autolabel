@@ -1,11 +1,11 @@
 diff --git a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/objects-list.tsx b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/objects-list.tsx
-index c8ac872..ba4ff09 100644
+index 415bb65ab87ff20f53a452842bf0ebe68d617cfa..d005ea13c044bf95bc09ca04a10658f9dbcf0298 100644
 --- a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/objects-list.tsx
 +++ b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/objects-list.tsx
-@@ -424,6 +424,15 @@ function ObjectListComponent(props: Props): JSX.Element {
-                         allowSimplifyLifecycle
-                     />
-                 ))}
+@@ -679,6 +679,15 @@ function ObjectListComponent(props: Props): JSX.Element {
+                         </DndContext>
+                     </div>
+                 ) : virtualList}
 +                {statesOrdering !== StatesOrdering.LAYER && !sortedStatesID.length && (
 +                    <div className='cvat-objects-sidebar-empty'>
 +                        <Text strong>No objects on this frame</Text>
@@ -16,10 +16,10 @@ index c8ac872..ba4ff09 100644
 +                    </div>
 +                )}
              </div>
-         </>
+         </div>
      );
 diff --git a/cvat-ui/src/components/annotation-page/top-bar/save-annotations-button.tsx b/cvat-ui/src/components/annotation-page/top-bar/save-annotations-button.tsx
-index 08225e3..6a3b3e1 100644
+index 6b1a9beedce154e8421aae640fe574d06fabd18d..61e0b64385464dd333fcaa6280909f0677ed00f7 100644
 --- a/cvat-ui/src/components/annotation-page/top-bar/save-annotations-button.tsx
 +++ b/cvat-ui/src/components/annotation-page/top-bar/save-annotations-button.tsx
 @@ -2,10 +2,10 @@
@@ -89,7 +89,7 @@ index 08225e3..6a3b3e1 100644
      );
  }
 diff --git a/cvat-ui/src/components/common/cvat-tooltip.tsx b/cvat-ui/src/components/common/cvat-tooltip.tsx
-index 4b46fb4..283628e 100644
+index 4b46fb48b1341c6c295eb0c0bfd0f98730a15b68..283628e2798f709c23c19a5a90edbe91c1489816 100644
 --- a/cvat-ui/src/components/common/cvat-tooltip.tsx
 +++ b/cvat-ui/src/components/common/cvat-tooltip.tsx
 @@ -3,14 +3,103 @@
@@ -199,10 +199,10 @@ index 4b46fb4..283628e 100644
          </Tooltip>
      );
 diff --git a/cvat-ui/src/reducers/notifications-reducer.ts b/cvat-ui/src/reducers/notifications-reducer.ts
-index 901905d..b060eb5 100644
+index 50028677785e78cf5f61daaedc167c12254f6654..4f34c12ad7d153126524a40659576683088cfbea 100644
 --- a/cvat-ui/src/reducers/notifications-reducer.ts
 +++ b/cvat-ui/src/reducers/notifications-reducer.ts
-@@ -751,7 +751,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+@@ -752,7 +752,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
                      tasks: {
                          ...state.errors.tasks,
                          fetching: {
@@ -211,7 +211,7 @@ index 901905d..b060eb5 100644
                              reason: action.payload.error,
                              shouldLog: shouldLog(action.payload.error),
                          },
-@@ -875,7 +875,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+@@ -876,7 +876,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
                      projects: {
                          ...state.errors.projects,
                          fetching: {
@@ -220,7 +220,7 @@ index 901905d..b060eb5 100644
                              reason: action.payload.error,
                              shouldLog: shouldLog(action.payload.error),
                          },
-@@ -1091,7 +1091,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+@@ -1092,7 +1092,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
                      annotation: {
                          ...state.errors.annotation,
                          jobFetching: {
@@ -229,7 +229,7 @@ index 901905d..b060eb5 100644
                              reason: action.payload.error,
                              shouldLog: shouldLog(action.payload.error),
                              className: 'cvat-notification-notice-fetch-job-failed',
-@@ -1108,7 +1108,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+@@ -1109,7 +1109,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
                      annotation: {
                          ...state.errors.annotation,
                          frameFetching: {
@@ -238,7 +238,7 @@ index 901905d..b060eb5 100644
                              reason: action.payload.error,
                              shouldLog: shouldLog(action.payload.error),
                          },
-@@ -1124,7 +1124,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+@@ -1125,7 +1125,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
                      annotation: {
                          ...state.errors.annotation,
                          saving: {
@@ -247,7 +247,7 @@ index 901905d..b060eb5 100644
                              reason: action.payload.error,
                              shouldLog: shouldLog(action.payload.error),
                              className: 'cvat-notification-notice-save-annotations-failed',
-@@ -1977,7 +1977,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
+@@ -1996,7 +1996,7 @@ export default function (state = defaultState, action: AnyAction): Notifications
                      jobs: {
                          ...state.errors.jobs,
                          fetching: {
@@ -257,10 +257,10 @@ index 901905d..b060eb5 100644
                              shouldLog: shouldLog(action.payload.error),
                              className: 'cvat-notification-notice-get-jobs-failed',
 diff --git a/cvat-ui/src/utils/mousetrap-react.tsx b/cvat-ui/src/utils/mousetrap-react.tsx
-index 3948802..f02a5ed 100644
+index de88401c0877fcb33f48bf952c3543a41d596ac6..4f4c9a972a6cc8122bee0518db2601aa996d9fab 100644
 --- a/cvat-ui/src/utils/mousetrap-react.tsx
 +++ b/cvat-ui/src/utils/mousetrap-react.tsx
-@@ -61,12 +61,27 @@ export default function GlobalHotKeys(props: Props): JSX.Element {
+@@ -69,6 +69,12 @@ export default function GlobalHotKeys(props: Props): JSX.Element {
      return children || <></>;
  }
  
@@ -271,8 +271,9 @@ index 3948802..f02a5ed 100644
 +const KEYBOARD_NAVIGATION_COMBOS = ['tab', 'shift+tab', 'space', 'enter'];
 +
  Mousetrap.prototype.stopCallback = function (e: KeyboardEvent, element: Element, combo: string): boolean {
-     if (element.tagName === 'INPUT' || element.tagName === 'SELECT' || element.tagName === 'TEXTAREA') {
-         // do not trigger any shortcuts if input field is one of [input, select, textarea]
+     if (element.tagName === 'INPUT' || element.tagName === 'SELECT' || element.tagName === 'TEXTAREA' ||
+         (element as HTMLElement).isContentEditable) {
+@@ -76,6 +82,15 @@ Mousetrap.prototype.stopCallback = function (e: KeyboardEvent, element: Element,
          return true;
      }
  
@@ -285,6 +286,6 @@ index 3948802..f02a5ed 100644
 +        return true;
 +    }
 +
-     const activeSequences = Object.values(applicationKeyMap).map((keyMap) => [...keyMap.sequences]).flat();
-     if (activeSequences.some((sequence) => sequence.startsWith(combo))) {
-         // prevent default behaviour of the event if potentially one of active shortcuts will be triggered
+     // stop when modals are opened
+     const anyModalsOpened = Array.from(
+         window.document.getElementsByClassName('ant-modal'),

@@ -1,6 +1,6 @@
 services:
   cvat_ui:
-    image: "${CVAT_AUTOLABEL_UI_IMAGE:-sual/cvat-ui:v2.74.1-autolabel}"
+    image: "${CVAT_AUTOLABEL_UI_IMAGE:-sual/cvat-ui:v2.85.0-autolabel}"
 
   cvat_autolabel:
     container_name: cvat_autolabel
@@ -17,6 +17,7 @@ services:
       AUTOLABEL_PORT: "8766"
       AUTOLABEL_WORKSPACES_DIR: "/app/workspaces"
       AUTOLABEL_MODELS_DIR: "/app/weights"
+      AUTOLABEL_CVAT_DATA_DIR: "/cvat_data"
       AUTOLABEL_ENV_FILE: "/app/workspaces/.env.docker"
       AUTOLABEL_POSE_FRUSTUM_DIR: "${AUTOLABEL_POSE_FRUSTUM_DIR:-/app}"
       AUTOLABEL_DEVICE: "${AUTOLABEL_DEVICE:-auto}"
@@ -25,6 +26,7 @@ services:
     volumes:
       - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/weights:/app/weights"
       - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/workspaces:/app/workspaces"
+      - cvat_data:/cvat_data:ro
     labels:
       traefik.enable: "true"
       traefik.http.services.cvat-autolabel.loadbalancer.server.port: "8766"

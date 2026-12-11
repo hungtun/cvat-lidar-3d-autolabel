@@ -38,6 +38,7 @@ class PreflightReport(BaseModel):
     missing_task_labels: List[str] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
     summary: str = ""
+    calibration_summary: str = ""
 
 
 class AdapterCapability(BaseModel):

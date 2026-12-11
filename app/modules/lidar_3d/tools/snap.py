@@ -87,6 +87,9 @@ class SnapConfig:
     # A doubtful cluster (cut by the size limit, heading far from L-Shape's, or longer than the box) holds
     # points of something else: the box then moves at most this much along an axis.
     doubtful_move_m: float = 0.4
+    # Paper B1 ("variance" | "min_occlusion") & Paper B2 WYSIWYG free-space ray penalty (0.0 = off)
+    yaw_criterion: str = "min_occlusion"
+    free_space_weight: float = 0.35
 
 
 @dataclass
@@ -219,11 +222,14 @@ def _lshape_cost(xy: np.ndarray, theta: float) -> float:
     return v1 + v2
 
 
-def _lshape_yaw(xy: np.ndarray) -> float:
-    """L-Shape fitting (``pose_frustum``, 2° steps), refined to 0.1° around its answer."""
+def _lshape_yaw(xy: np.ndarray, *, criterion: str = "variance") -> float:
+    """L-Shape fitting (``pose_frustum``, 2° steps or min-occlusion convex hull), refined to 0.1°."""
     from pose_frustum.box_fitting.l_shape_fitter import LShapeBoxFitter
 
-    coarse = float(LShapeBoxFitter().estimate_yaw_l_shape(xy))
+    fitter = LShapeBoxFitter(criterion=criterion)
+    coarse = float(fitter.estimate_yaw_l_shape(xy))
+    if criterion == "min_occlusion":
+        return coarse
     thetas = coarse + np.radians(np.arange(-2.0, 2.0001, 0.1))
     return float(thetas[int(np.argmin([_lshape_cost(xy, t) for t in thetas]))])
 
@@ -415,7 +421,7 @@ def snap_box(
     # 3. Heading.
     yaw = float(b[6])
     if cls not in NO_HEADING_CLASSES and len(cluster.points) >= HEADING_MIN_POINTS.get(fam, 25):
-        fitted = nearest_axis(_lshape_yaw(cluster.points[:, :2]), yaw)
+        fitted = nearest_axis(_lshape_yaw(cluster.points[:, :2], criterion=cfg.yaw_criterion), yaw)
         if abs(math.atan2(math.sin(fitted - yaw), math.cos(fitted - yaw))) <= math.radians(cfg.max_yaw_change_deg):
             yaw = fitted
             res.yaw_source = "l-shape"
@@ -455,6 +461,41 @@ def snap_box(
                      face_seen=face_shown(u, v, end_u, float(b[4])))
     cv = place_along(lo_v, hi_v, float(b[4]), s_v, move_v, cfg.centre_min_share, v,
                      face_seen=face_shown(v, u, end_v, float(b[3])))
+    if cfg.free_space_weight > 0.0 and fam in ("vehicle", "two_wheeler") and len(cloud.points):
+        from app.modules.lidar_3d.frustum_geometry import (
+            build_frame_ray_index,
+            free_space_ray_penalty,
+            slice_wedge_rays,
+        )
+
+        # Evaluate small local shifts (anchored vs mid vs pulled toward sensor) against 3D free-space rays
+        mid_u = float(np.clip(0.5 * (lo_u + hi_u), -move_u, move_u))
+        mid_v = float(np.clip(0.5 * (lo_v + hi_v), -move_v, move_v))
+        ray_idx = cloud.memo.get("free_space_ray_index")
+        if ray_idx is None:
+            ray_idx = build_frame_ray_index(cloud.points)
+            cloud.memo["free_space_ray_index"] = ray_idx
+        wedge = slice_wedge_rays(ray_idx, b[:2], max(float(b[3]), float(b[4])) * 0.85 + 2.0)
+        if len(wedge) > 0:
+            c0, s0 = math.cos(yaw), math.sin(yaw)
+            cand_pairs = [(cu, cv), (mid_u, cv), (cu, mid_v), (mid_u, mid_v), (0.5 * (cu + mid_u), 0.5 * (cv + mid_v))]
+            best_uv = (cu, cv)
+            best_cost = float("inf")
+            hl, hw = 0.5 * float(b[3]), 0.5 * float(b[4])
+            for du, dv in cand_pairs:
+                bx = b[0] + du * c0 - dv * s0
+                by = b[1] + du * s0 + dv * c0
+                # Enclosure violation of cluster points + WYSIWYG free-space ray penalty
+                out_u = np.maximum(0.0, np.abs(u - du) - hl)
+                out_v = np.maximum(0.0, np.abs(v - dv) - hw)
+                enc = float(np.mean(out_u + out_v))
+                fpen = free_space_ray_penalty([bx, by, b[2], b[3], b[4], b[5], yaw], wedge)
+                shift_pen = 0.05 * math.hypot(du - cu, dv - cv)
+                cost = enc + float(cfg.free_space_weight) * fpen + shift_pen
+                if cost < best_cost:
+                    best_cost = cost
+                    best_uv = (du, dv)
+            cu, cv = best_uv
     if abs(cu) >= move_u - 1e-6 or abs(cv) >= move_v - 1e-6:
         res.notes.append("moved as far as allowed")
     c, s = math.cos(yaw), math.sin(yaw)

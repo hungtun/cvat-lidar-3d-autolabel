@@ -6,6 +6,8 @@
 workspaces/
 weights/*.pt
 weights/**/*.pt
+weights/*.onnx
+weights/**/*.onnx
 __pycache__/
 *.py[cod]
 *$py.class

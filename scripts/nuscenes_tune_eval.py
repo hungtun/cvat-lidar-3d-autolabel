@@ -53,11 +53,28 @@ from app.modules.lidar_3d.nuscenes_profile import (
     parse_nuscenes_pcd_header,
 )
 from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D
-from app.modules.lidar_3d.sequence_postprocess import absorb_riders, clean_barrier_tracks, postprocess_sequence
+from app.modules.lidar_3d.sequence_postprocess import (
+    DEFAULT_TRACK_MIN_MEAN_CONF,
+    SequenceCleanupConfig,
+    absorb_riders,
+    calibrate_track_confidence,
+    clean_barrier_tracks,
+    postprocess_sequence,
+    shift_boxes_radially,
+)
 from app.modules.lidar_3d.barrier_kind import drop_fence_barriers, get_classifier
-from app.modules.lidar_3d.heading_camera import cached_image_getter, get_voter, make_camera_vote, resolve_orient_weights
+from app.modules.lidar_3d.heading_camera import (
+    cached_image_getter,
+    make_camera_vote,
+    resolve_camera_heading_voter,
+)
+from app.modules.lidar_3d.joint_track_refiner import (
+    joint_refiner_config_from_pipeline,
+    refine_tracks_jointly,
+)
 from app.modules.lidar_3d.track_ground import fit_ground_sequence
 from app.modules.lidar_3d.track_occlusion import OcclusionConfig, apply_occlusion_rule, stitch_track_pieces
+from app.modules.lidar_3d.size_floor import floor_box_sizes
 from app.modules.lidar_3d.static_fill import ShapeHeadingConfig, fill_static_tracks, orient_standing_tracks, thin_points
 
 EVAL_DIR = PROJECT_ROOT / "datasets" / "nuscenes_cvat" / "eval"
@@ -196,6 +213,29 @@ def stage_cache(
             )
 
 
+def _make_cache_detector(cache_dir: Path, cache_version: Optional[str] = None) -> NuScenesDetector2D:
+    """Create a ``NuScenesDetector2D`` whose ``cache_version`` matches ``cache_manifest.json`` when present.
+
+    Prevents evaluating an isolated remote/Colab cache directory from silently seeing a version mismatch
+    and overwriting it with legacy local YOLOv8s detections.
+    """
+    det = NuScenesDetector2D(PROJECT_ROOT)
+    if cache_version:
+        det.cache_version = str(cache_version)
+        return det
+    manifest_path = Path(cache_dir) / "cache_manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            ver = str(manifest.get("version") or "").strip()
+            if ver:
+                det.cache_version = ver
+                print(f"[cache] Using version from {manifest_path.name}: {ver}", flush=True)
+        except Exception as exc:
+            print(f"[cache] WARNING: failed reading {manifest_path}: {exc}", flush=True)
+    return det
+
+
 def _evaluate_pipeline_tokens(
     ds: NuScenesMini,
     tokens: List[str],
@@ -203,9 +243,11 @@ def _evaluate_pipeline_tokens(
     cache_dir: Path,
     detector: Optional[NuScenesDetector2D] = None,
     postprocess: bool = True,
+    cache_only: bool = False,
+    nuscenes_native: bool = False,
 ) -> Dict[str, Any]:
     pipeline = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg)
-    det = detector or NuScenesDetector2D(PROJECT_ROOT)
+    det = detector or _make_cache_detector(cache_dir)
     preds_by_frame: Dict[str, List[Dict[str, Any]]] = {}
     gts_by_frame: Dict[str, List[Dict[str, Any]]] = {}
     calibs_ordered: List[Tuple[str, Any]] = []
@@ -217,7 +259,13 @@ def _evaluate_pipeline_tokens(
     for fidx, tok in enumerate(tokens):
         img_paths = ds.image_paths(tok)
         # A cache written by another detector version (e.g. before the nuImages weights) does not count.
-        all_cached = all(det.has_cache(cache_dir / f"{tok}_{cam}.pkl") for cam in img_paths)
+        missing = [cam for cam in img_paths if not det.has_cache(cache_dir / f"{tok}_{cam}.pkl")]
+        if cache_only and missing:
+            raise FileNotFoundError(
+                f"--cache-only set, missing/version-mismatched cache in {cache_dir} for {tok} cams={missing} "
+                f"(expected version={det.cache_version!r})."
+            )
+        all_cached = not missing
         smp = ds.load_sample(tok, load_images=(not all_cached))
         dets_by_cam = det.detect_sample(
             tok, smp.images, cache_dir=cache_dir, cameras=list(img_paths.keys())
@@ -241,7 +289,7 @@ def _evaluate_pipeline_tokens(
         seq_input = [(fidx, smp.points, smp.calib, dets) for fidx, _tok, smp, dets in items]
         seq_out = pipeline.process_sequence(seq_input, global_confidence_floor=0.0)
         if postprocess:
-            seq_out = postprocess_scene(ds, cfg, items, seq_out)
+            seq_out = postprocess_scene(ds, cfg, items, seq_out, nuscenes_native=nuscenes_native)
         for fidx, tok, smp, _dets in items:
             p_dicts = _preds_to_eval_dicts(seq_out.get(fidx, []))
             preds_by_frame[tok] = p_dicts
@@ -259,14 +307,30 @@ def postprocess_scene(
     cfg: NuScenesPipelineConfig,
     items: List[Tuple[int, str, Any, Dict[str, Any]]],
     seq_out: Dict[int, List[CuboidPrediction3D]],
+    *,
+    nuscenes_native: bool = False,
 ) -> Dict[int, List[CuboidPrediction3D]]:
     """The clean-up the CVAT adapter runs on a scene's tracked boxes before writing the prelabels, in its order.
 
     ``items`` are the scene's ``(frame, sample token, sample, 2D detections)``.
+
+    When ``nuscenes_native=True``, skips the 4 guideline-only rules that conflict with official nuScenes GT
+    (``drop_fence_barriers``, ``absorb_riders``, ``apply_occlusion_rule`` zero-point interpolation, and
+    ``fit_ground_sequence`` sloped pitch/roll) while keeping tracking cleanup, static fill, and heading votes.
     """
     # Same clean-up the CVAT adapter runs before writing the prelabels.
-    seq_out = postprocess_sequence(seq_out)
-    if cfg.barrier_fence_margin > 0.0:
+    cleanup_cfg = SequenceCleanupConfig(
+        track_min_mean_conf={
+            **DEFAULT_TRACK_MIN_MEAN_CONF,
+            **(getattr(cfg, "track_min_mean_conf", None) or {}),
+        }
+    )
+    seq_out = postprocess_sequence(
+        seq_out,
+        config=cleanup_cfg,
+        asymmetric_overlaps=bool(getattr(cfg, "asymmetric_overlap_resolution", False)),
+    )
+    if not nuscenes_native and cfg.barrier_fence_margin > 0.0:
         clip_weights = resolve_nuscenes_2d_weights(PROJECT_ROOT).get("clip")
         if clip_weights is not None:
             tok_of_f = {fidx: tok for fidx, tok, _smp, _dets in items}
@@ -284,7 +348,9 @@ def postprocess_scene(
             {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items},
             cfg.static_fill_classes,
         )
-    seq_out = absorb_riders(seq_out, margin_m=cfg.rider_absorb_margin_m)
+    rider_margin = float(getattr(cfg, "rider_absorb_margin_m", -1.0))
+    if rider_margin > -1.0:
+        seq_out = absorb_riders(seq_out, margin_m=rider_margin)
     seq_out = clean_barrier_tracks(
         seq_out,
         dup_dist_m=cfg.barrier_dup_dist_m,
@@ -292,11 +358,19 @@ def postprocess_scene(
         full_conf_frames=cfg.barrier_full_conf_frames,
     )
     camera_vote = None
-    orient_weights = resolve_orient_weights(PROJECT_ROOT) if cfg.camera_heading_classes else None
-    if orient_weights is not None:
+    heading_voter = (
+        resolve_camera_heading_voter(
+            PROJECT_ROOT,
+            backend=cfg.camera_heading_backend,
+            explicit_weights=cfg.camera_heading_weights or None,
+        )
+        if cfg.camera_heading_classes
+        else None
+    )
+    if heading_voter is not None:
         tok_of = {fidx: tok for fidx, tok, _smp, _dets in items}
         camera_vote = make_camera_vote(
-            get_voter(str(orient_weights)),
+            heading_voter,
             {fidx: smp.calib for fidx, _tok, smp, _dets in items},
             cached_image_getter(lambda f, cam: ds.image_paths(tok_of[f]).get(cam)),
         )
@@ -306,22 +380,66 @@ def postprocess_scene(
             {fidx: smp.points for fidx, _tok, smp, _dets in items},
             {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items},
             cfg.shape_heading_classes,
-            ShapeHeadingConfig(min_diff_m=cfg.shape_heading_min_diff_m, camera_margin=cfg.camera_heading_margin),
+            ShapeHeadingConfig(
+                min_diff_m=cfg.shape_heading_min_diff_m,
+                camera_margin=cfg.camera_heading_margin,
+                camera_weighted=cfg.camera_heading_weighted,
+                max_spread_m=cfg.heading_standing_spread_m,
+            ),
             camera_classes=cfg.camera_heading_classes,
             camera_vote=camera_vote,
         )
-    if cfg.occlusion_rule:
-        occ_cfg = OcclusionConfig(max_occluded_frames=cfg.max_occluded_frames)
+    if bool(getattr(cfg, "enable_joint_track_refiner", False)):
+        jr_cfg = joint_refiner_config_from_pipeline(cfg)
+        seq_out, _jr_stats = refine_tracks_jointly(
+            seq_out,
+            {fidx: smp.points for fidx, _tok, smp, _dets in items},
+            {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items},
+            cfg.class_priors,
+            cfg.size_bounds,
+            cfg=jr_cfg,
+            frame_times_s={
+                fidx: (float(smp.calib.timestamp) * 1e-6 if smp.calib.timestamp > 0 else 0.5 * idx)
+                for idx, (fidx, _tok, smp, _dets) in enumerate(items)
+            },
+        )
+    if not nuscenes_native and cfg.occlusion_rule:
+        occ_cfg = OcclusionConfig(
+            max_occluded_frames=cfg.max_occluded_frames,
+            use_hermite=bool(getattr(cfg, "enable_hermite_interp", False)),
+        )
         poses_g = {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items}
         seq_out, _n_joined = stitch_track_pieces(seq_out, poses_g, cfg=occ_cfg)
         seq_out, _n_occ, _n_split = apply_occlusion_rule(
             seq_out, poses_g, {fidx: thin_points(smp.points) for fidx, _tok, smp, _dets in items}, cfg=occ_cfg
         )
-    if cfg.fit_ground:
+    grounded = bool(cfg.fit_ground)
+    ground_tilt = bool(getattr(cfg, "fit_ground_tilt", True)) and (not nuscenes_native)
+    if grounded:
         seq_out, _n_grounded = fit_ground_sequence(
             seq_out,
             {fidx: smp.points for fidx, _tok, smp, _dets in items},
             {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items},
+            tilt=ground_tilt,
+        )
+    barrier_shift = float(getattr(cfg, "barrier_radial_shift_m", 0.0) or 0.0)
+    if abs(barrier_shift) > 1e-6:
+        seq_out = shift_boxes_radially(seq_out, {"barrier": barrier_shift})
+    if cfg.size_floor_factors:
+        seq_out, _n_grown = floor_box_sizes(
+            seq_out,
+            cfg.class_priors,
+            cfg.size_floor_factors,
+            centre_classes=() if grounded else cfg.size_floor_centre_classes,
+        )
+    if bool(getattr(cfg, "enable_track_conf_calibration", False)):
+        seq_out = calibrate_track_confidence(
+            seq_out,
+            mean_blend=float(getattr(cfg, "track_conf_mean_blend", 0.8)),
+            len_full=int(getattr(cfg, "track_conf_len_full", 6)),
+            len_power=float(getattr(cfg, "track_conf_len_power", 0.50)),
+            interp_scale=float(getattr(cfg, "track_conf_interp_scale", 0.80)),
+            zero_pts_scale=float(getattr(cfg, "track_conf_zero_pts_scale", 0.70)),
         )
     return seq_out
 
@@ -338,14 +456,25 @@ def _load_priors_into_cfg(cfg: NuScenesPipelineConfig, out_dir: Path) -> None:
 
 
 def _preload_cached_samples(
-    ds: NuScenesMini, tokens: List[str], cache_dir: Path
+    ds: NuScenesMini,
+    tokens: List[str],
+    cache_dir: Path,
+    *,
+    cache_version: Optional[str] = None,
+    cache_only: bool = False,
 ) -> List[Tuple[int, str, Any, Dict[str, Any], List[Dict[str, Any]]]]:
-    det = NuScenesDetector2D(PROJECT_ROOT)
+    det = _make_cache_detector(cache_dir, cache_version=cache_version)
     items = []
     for fidx, tok in enumerate(tokens):
         img_paths = ds.image_paths(tok)
         # A cache written by another detector version (e.g. before the nuImages weights) does not count.
-        all_cached = all(det.has_cache(cache_dir / f"{tok}_{cam}.pkl") for cam in img_paths)
+        missing = [cam for cam in img_paths if not det.has_cache(cache_dir / f"{tok}_{cam}.pkl")]
+        if cache_only and missing:
+            raise FileNotFoundError(
+                f"--cache-only set, missing/version-mismatched cache in {cache_dir} for {tok} cams={missing} "
+                f"(expected version={det.cache_version!r})."
+            )
+        all_cached = not missing
         smp = ds.load_sample(tok, load_images=(not all_cached))
         dets_by_cam = det.detect_sample(
             tok, smp.images, cache_dir=cache_dir, cameras=list(img_paths.keys())
@@ -450,7 +579,14 @@ def _eval_surrogate_batches(
     return evaluate_nuscenes(preds_by_frame, gts_by_frame)
 
 
-def stage_tune(ds: NuScenesMini, out_dir: Path, cache_dir: Path) -> NuScenesPipelineConfig:
+def stage_tune(
+    ds: NuScenesMini,
+    out_dir: Path,
+    cache_dir: Path,
+    *,
+    cache_version: Optional[str] = None,
+    cache_only: bool = False,
+) -> NuScenesPipelineConfig:
     """Tune geometry, per-class thresholds, and tracker/NMS strictly on ``mini_train``."""
     out_dir.mkdir(parents=True, exist_ok=True)
     if not (out_dir / "mini_train_priors.json").is_file():
@@ -458,7 +594,9 @@ def stage_tune(ds: NuScenesMini, out_dir: Path, cache_dir: Path) -> NuScenesPipe
 
     train_tokens = ds.split_sample_tokens("mini_train")
     print(f"Preloading {len(train_tokens)} mini_train samples + cached det2d ...", flush=True)
-    preloaded = _preload_cached_samples(ds, train_tokens, cache_dir)
+    preloaded = _preload_cached_samples(
+        ds, train_tokens, cache_dir, cache_version=cache_version, cache_only=cache_only
+    )
     geom_scenes = {"scene-0061", "scene-0553", "scene-0757", "scene-1094"}
     preloaded_geom = [it for it in preloaded if it[2].scene_name in geom_scenes]
 
@@ -603,27 +741,47 @@ def _flip_line(stats: Dict[str, Any]) -> str:
     return f"{stats['flips']}/{stats['tp']} = {100 * stats['flip_rate']:.1f}%{static}"
 
 
-def stage_eval(ds: NuScenesMini, out_dir: Path, cache_dir: Path, vru_heading_mode: str = "full") -> None:
+def stage_eval(
+    ds: NuScenesMini,
+    out_dir: Path,
+    cache_dir: Path,
+    vru_heading_mode: str = "full",
+    *,
+    cache_version: Optional[str] = None,
+    cache_only: bool = False,
+    config_path: Optional[Path] = None,
+    nuscenes_native: bool = False,
+) -> None:
     """Evaluate tuned pipeline on held-out ``mini_val`` and ``scene-0061`` (10f & full).
 
     With ``vru_heading_mode="simplified"`` results are saved with a ``_simplified`` suffix and,
     when the ``full`` results exist, the pedestrian / two-wheeler flip rates are compared.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    cfg = load_tuned_config()
+    cfg = load_tuned_config(config_path) if config_path is not None else load_tuned_config()
     cfg.vru_heading_mode = vru_heading_mode
     suffix = "" if vru_heading_mode == "full" else f"_{vru_heading_mode}"
+    if nuscenes_native:
+        suffix += "_native"
     if ds.n_sweeps > 1:
         # Merged sweeps: own result files, so the single-scan results are kept for comparison.
         suffix += f"_sweeps{ds.n_sweeps}" + (f"_from{ds.sweep_min_range_m:g}m" if ds.sweep_min_range_m > 0 else "")
-    det = NuScenesDetector2D(PROJECT_ROOT)
+    det = _make_cache_detector(cache_dir, cache_version=cache_version)
 
     for tag, tokens in (
         ("mini_val", ds.split_sample_tokens("mini_val")),
         ("scene0061_10f", ds.scene_sample_tokens("scene-0061", max_samples=10)),
         ("scene0061_full", ds.scene_sample_tokens("scene-0061")),
     ):
-        metrics = _evaluate_pipeline_tokens(ds, tokens, cfg, cache_dir, detector=det)
+        metrics = _evaluate_pipeline_tokens(
+            ds,
+            tokens,
+            cfg,
+            cache_dir,
+            detector=det,
+            cache_only=cache_only,
+            nuscenes_native=nuscenes_native,
+        )
         print(format_eval_table(metrics, title=f"Tuned Pipeline ({tag}, VRU heading: {vru_heading_mode})"))
         print(f"Temporal & overlap [{tag}]: {metrics.get('temporal_and_overlap', {})}")
         (out_dir / f"tuned_{tag}{suffix}.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
@@ -660,6 +818,14 @@ def main() -> int:
     parser.add_argument("--max-samples-per-scene", type=int, default=None)
     parser.add_argument("--out-dir", type=Path, default=EVAL_DIR)
     parser.add_argument("--cache-dir", type=Path, default=CACHE_DIR)
+    parser.add_argument("--cache-version", default=None, help="override expected cache version (auto-reads cache_manifest.json)")
+    parser.add_argument("--cache-only", action="store_true", help="fail instead of recomputing if cache files are missing")
+    parser.add_argument("--config", type=Path, default=None, help="optional pipeline config JSON override for eval")
+    parser.add_argument(
+        "--nuscenes-native",
+        action="store_true",
+        help="eval stage: skip the 4 VF-guideline-only rules (fence filter, absorb riders, 0-pt occlusion, sloped fit_ground)",
+    )
     parser.add_argument(
         "--vru-heading-mode",
         choices=["full", "simplified"],
@@ -693,9 +859,24 @@ def main() -> int:
     elif args.stage == "cache":
         stage_cache(ds, args.cache_dir, split=args.split, max_samples_per_scene=args.max_samples_per_scene)
     elif args.stage == "tune":
-        stage_tune(ds, args.out_dir, args.cache_dir)
+        stage_tune(
+            ds,
+            args.out_dir,
+            args.cache_dir,
+            cache_version=args.cache_version,
+            cache_only=args.cache_only,
+        )
     elif args.stage == "eval":
-        stage_eval(ds, args.out_dir, args.cache_dir, vru_heading_mode=args.vru_heading_mode)
+        stage_eval(
+            ds,
+            args.out_dir,
+            args.cache_dir,
+            vru_heading_mode=args.vru_heading_mode,
+            cache_version=args.cache_version,
+            cache_only=args.cache_only,
+            config_path=args.config,
+            nuscenes_native=args.nuscenes_native,
+        )
     return 0
 
 

@@ -1,4 +1,0 @@
-services:
-  cvat_autolabel:
-    volumes:
-      - "${AUTOLABEL_POSE_FRUSTUM_HOST_DIR:?Set AUTOLABEL_POSE_FRUSTUM_HOST_DIR}:/app/pose-frustum-3d:ro"

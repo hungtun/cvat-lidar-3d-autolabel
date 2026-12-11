@@ -12,7 +12,73 @@ from __future__ import annotations
 from typing import Dict, Optional, Tuple
 import numpy as np
 
-from pose_frustum.calibration.kitti_calib import KITTICalibration
+
+def extract_visible_hull_chain(pts_xy: np.ndarray) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """Compute the 2D convex hull of ``pts_xy`` and extract its sensor-facing visible chain.
+
+    Follows Ding et al., "An Efficient Convex Hull-Based Vehicle Pose Estimation Method for
+    3D LiDAR" (arXiv:2302.01034): splits the CCW hull polygon at the minimum and maximum
+    azimuth vertices seen from the LiDAR origin ``(0, 0)`` and returns ``(hull_xy, vis_chain)``
+    where ``vis_chain`` is ordered from ``theta_min`` to ``theta_max`` along the nearer side.
+    Returns ``None`` if fewer than 4 points exist or the points are degenerate/collinear.
+    """
+    pts = np.asarray(pts_xy, dtype=np.float64)
+    if len(pts) < 4:
+        return None
+    try:
+        from scipy.spatial import ConvexHull, QhullError
+
+        hull = ConvexHull(pts)
+    except Exception:
+        return None
+
+    hv = pts[hull.vertices]  # (M, 2) in CCW order
+    m = len(hv)
+    if m < 3:
+        return None
+
+    mean_xy = np.mean(hv, axis=0)
+    if float(np.hypot(mean_xy[0], mean_xy[1])) < 1e-3:
+        return None
+    phi0 = float(np.arctan2(mean_xy[1], mean_xy[0]))
+    phi = np.arctan2(hv[:, 1], hv[:, 0])
+    dphi = (phi - phi0 + np.pi) % (2.0 * np.pi) - np.pi
+    i_min = int(np.argmin(dphi))
+    i_max = int(np.argmax(dphi))
+    if i_min == i_max:
+        return None
+
+    # Chain A: stepping forward CCW from i_min to i_max
+    idx_a = [i_min]
+    cur = i_min
+    while cur != i_max:
+        cur = (cur + 1) % m
+        idx_a.append(cur)
+    # Chain B: stepping backward CW from i_min to i_max
+    idx_b = [i_min]
+    cur = i_min
+    while cur != i_max:
+        cur = (cur - 1) % m
+        idx_b.append(cur)
+
+    def _chain_range(indices: list[int]) -> float:
+        pts_c = hv[indices]
+        if len(indices) > 2:
+            return float(np.mean(np.hypot(pts_c[1:-1, 0], pts_c[1:-1, 1])))
+        mid = 0.5 * (pts_c[0] + pts_c[-1])
+        return float(np.hypot(mid[0], mid[1]))
+
+    vis_idx = idx_a if _chain_range(idx_a) <= _chain_range(idx_b) else idx_b
+    return hv, hv[vis_idx]
+
+
+def _polygon_area_2d(poly: np.ndarray) -> float:
+    """Shoelace area of a 2D polygon ``(K, 2)``."""
+    if len(poly) < 3:
+        return 0.0
+    x = poly[:, 0]
+    y = poly[:, 1]
+    return 0.5 * float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
 
 
 DEFAULT_PRIORS: Dict[str, np.ndarray] = {
@@ -50,58 +116,11 @@ def lidar_box_to_corners(box_params: np.ndarray) -> np.ndarray:
     return corners_velo
 
 
-def project_lidar_box_to_2d(
-    box_params: np.ndarray, calib: KITTICalibration
-) -> Optional[np.ndarray]:
-    """Chiếu 8 đỉnh của hộp 3D LiDAR [cx, cy, cz, l, w, h, yaw] lên ảnh 2D Camera 2."""
-    corners_velo = lidar_box_to_corners(box_params)
-    corners_rect = calib.velo_to_rect(corners_velo)
-    if np.any(corners_rect[:, 2] <= 0.1):
-        return None
-    corners_2d, _ = calib.rect_to_img(corners_rect)
-    return corners_2d
-
-
-def compute_2d_reprojection_iou(
-    box_params: np.ndarray,
-    calib: KITTICalibration,
-    target_box2d: np.ndarray,
-    img_shape: Tuple[int, int] = (375, 1242),
-) -> float:
-    """
-    Tính độ khớp 2D IoU giữa hình chiếu 8 đỉnh của Hộp 3D `box_params` lên mặt phẳng ảnh
-    (đã cắt theo khung hình `img_shape`) so với hộp 2D Detection `target_box2d = [xmin, ymin, xmax, ymax]`.
-    """
-    corners_2d = project_lidar_box_to_2d(box_params, calib)
-    if corners_2d is None:
-        return 0.0
-
-    img_h, img_w = img_shape[:2]
-    px1 = float(np.clip(np.min(corners_2d[:, 0]), 0.0, img_w))
-    py1 = float(np.clip(np.min(corners_2d[:, 1]), 0.0, img_h))
-    px2 = float(np.clip(np.max(corners_2d[:, 0]), 0.0, img_w))
-    py2 = float(np.clip(np.max(corners_2d[:, 1]), 0.0, img_h))
-
-    tx1, ty1, tx2, ty2 = [float(x) for x in target_box2d[:4]]
-
-    ix1 = max(px1, tx1)
-    iy1 = max(py1, ty1)
-    ix2 = min(px2, tx2)
-    iy2 = min(py2, ty2)
-
-    if ix2 <= ix1 or iy2 <= iy1:
-        return 0.0
-
-    inter = (ix2 - ix1) * (iy2 - iy1)
-    area_p = max(1.0, (px2 - px1) * (py2 - py1))
-    area_t = max(1.0, (tx2 - tx1) * (ty2 - ty1))
-    return float(inter / (area_p + area_t - inter))
-
-
 class LShapeBoxFitter:
     """
     Bộ đóng hộp 3D dựa trên L-Shape Fitting & PCA trên mặt phẳng BEV,
-    hỗ trợ tinh chỉnh đồng bộ với hình chiếu 2D Frustum (`calib` + `box2d`) và khử ngược hướng 180°.
+    và khử ngược hướng 180°. (Nhánh tối ưu theo hình chiếu camera KITTI đã gỡ: pipeline nuScenes chỉ dùng
+    ``estimate_yaw_l_shape`` / ``estimate_yaw_pca``; chiếu lên 6 camera nằm trong ``nuscenes_pipeline.py``.)
     """
 
     def __init__(
@@ -128,10 +147,112 @@ class LShapeBoxFitter:
         principal_vec = evecs[:, int(np.argmax(evals))]
         return float(np.arctan2(principal_vec[1], principal_vec[0]))
 
+    def estimate_yaw_min_occlusion(
+        self,
+        pts_xy: np.ndarray,
+        *,
+        edge_weight: float = 0.35,
+        huber_delta: float = 0.12,
+    ) -> float:
+        """Minimum-occlusion-area convex-hull heading estimator (Ding et al., arXiv:2302.01034).
+
+        Evaluates candidate orientations derived from visible convex-hull edges plus a coarse
+        backup grid, minimizing the normalized occlusion-wedge area between the candidate box's
+        sensor-facing corner and the visible hull chain, regularized by Huber closeness of the
+        cluster points to the two visible sides. Falls back to ``estimate_yaw_l_shape`` on
+        degenerate/sparse clusters.
+        """
+        pts = np.asarray(pts_xy, dtype=np.float64)
+        if len(pts) < 6:
+            return self._estimate_yaw_l_shape_grid(pts)
+
+        extracted = extract_visible_hull_chain(pts)
+        if extracted is None:
+            return self._estimate_yaw_l_shape_grid(pts)
+        hull_xy, vis_chain = extracted
+
+        # Candidate angles in [0, pi/2): visible hull edge directions (+ fine offsets) + 3-deg backup grid
+        cand_set = set(np.round(np.deg2rad(np.arange(0.0, 90.0, 3.0)), 4).tolist())
+        if len(vis_chain) >= 2:
+            diffs = np.diff(vis_chain, axis=0)
+            lens = np.hypot(diffs[:, 0], diffs[:, 1])
+            for dx, dy, ln in zip(diffs[:, 0], diffs[:, 1], lens):
+                if ln < 0.20:
+                    continue
+                ang = float(np.arctan2(dy, dx)) % (0.5 * np.pi)
+                for off_deg in (-2.0, -1.0, 0.0, 1.0, 2.0):
+                    a = (ang + np.deg2rad(off_deg)) % (0.5 * np.pi)
+                    cand_set.add(round(float(a), 4))
+
+        # Downsample raw points for fast Huber closeness evaluation
+        if len(pts) > 128:
+            step = max(1, len(pts) // 128)
+            eval_pts = pts[::step]
+        else:
+            eval_pts = pts
+
+        best_cost = float("inf")
+        best_theta = 0.0
+        for theta in sorted(cand_set):
+            c, s = float(np.cos(theta)), float(np.sin(theta))
+            R = np.array([[c, s], [-s, c]], dtype=np.float64)
+            h_rot = hull_xy @ R.T
+            u_min, u_max = float(np.min(h_rot[:, 0])), float(np.max(h_rot[:, 0]))
+            v_min, v_max = float(np.min(h_rot[:, 1])), float(np.max(h_rot[:, 1]))
+            area_box = max(0.25, (u_max - u_min) * (v_max - v_min))
+
+            see_u = (u_min > 0.0) or (u_max < 0.0)
+            see_v = (v_min > 0.0) or (v_max < 0.0)
+            u_vis = u_min if abs(u_min) < abs(u_max) else u_max
+            v_vis = v_min if abs(v_min) < abs(v_max) else v_max
+
+            vis_rot = vis_chain @ R.T
+            p_rot = eval_pts @ R.T
+            if see_u and see_v:
+                occ_poly = np.vstack([vis_rot, np.array([[u_vis, v_vis]], dtype=np.float64)])
+                d_min = np.minimum(np.abs(p_rot[:, 0] - u_vis), np.abs(p_rot[:, 1] - v_vis))
+            elif see_u:
+                wall_ends = np.array([[u_vis, vis_rot[-1, 1]], [u_vis, vis_rot[0, 1]]], dtype=np.float64)
+                occ_poly = np.vstack([vis_rot, wall_ends])
+                d_min = np.abs(p_rot[:, 0] - u_vis)
+            elif see_v:
+                wall_ends = np.array([[vis_rot[-1, 0], v_vis], [vis_rot[0, 0], v_vis]], dtype=np.float64)
+                occ_poly = np.vstack([vis_rot, wall_ends])
+                d_min = np.abs(p_rot[:, 1] - v_vis)
+            else:
+                occ_poly = np.vstack([vis_rot, np.array([[u_vis, v_vis]], dtype=np.float64)])
+                d_min = np.minimum(np.abs(p_rot[:, 0] - u_vis), np.abs(p_rot[:, 1] - v_vis))
+
+            s_occ = _polygon_area_2d(occ_poly) / area_box
+            # Huber loss on point-to-visible-edge distance
+            quad = d_min <= huber_delta
+            huber = np.where(quad, 0.5 * (d_min ** 2) / huber_delta, d_min - 0.5 * huber_delta)
+            edge_cost = float(np.mean(huber))
+
+            cost = s_occ + float(edge_weight) * edge_cost
+            if cost < best_cost:
+                best_cost = cost
+                best_theta = float(theta)
+
+        c, s = float(np.cos(best_theta)), float(np.sin(best_theta))
+        R = np.array([[c, s], [-s, c]], dtype=np.float64)
+        rot_pts = pts @ R.T
+        span_1 = float(np.percentile(rot_pts[:, 0], 95) - np.percentile(rot_pts[:, 0], 5))
+        span_2 = float(np.percentile(rot_pts[:, 1], 95) - np.percentile(rot_pts[:, 1], 5))
+        if span_2 > span_1:
+            best_theta -= 0.5 * np.pi
+        return float(np.arctan2(np.sin(best_theta), np.cos(best_theta)))
+
     def estimate_yaw_l_shape(self, pts_xy: np.ndarray) -> float:
         """
-        Quét góc theta từ [0, pi/2) để tìm 2 cạnh vuông góc chữ L có phương sai khoảng cách nhỏ nhất.
+        Quét góc theta từ [0, pi/2) để tìm 2 cạnh vuông góc chữ L có phương sai khoảng cách nhỏ nhất
+        (hoặc tiêu chí minimum-occlusion convex hull khi ``criterion == "min_occlusion"``).
         """
+        if self.criterion == "min_occlusion":
+            return self.estimate_yaw_min_occlusion(pts_xy)
+        return self._estimate_yaw_l_shape_grid(pts_xy)
+
+    def _estimate_yaw_l_shape_grid(self, pts_xy: np.ndarray) -> float:
         if len(pts_xy) < 5:
             return self.estimate_yaw_pca(pts_xy)
 
@@ -259,16 +380,11 @@ class LShapeBoxFitter:
         ground_z: float,
         cls_type: str = "Car",
         method: str = "l_shape",
-        calib: Optional[KITTICalibration] = None,
-        box2d: Optional[np.ndarray] = None,
         velocity_vec: Optional[np.ndarray] = None,
         reference_yaw: Optional[float] = None,
     ) -> Optional[np.ndarray]:
         """
-        Đóng hộp 3D [cx, cy, cz, l, w, h, yaw] từ cụm điểm 3D đã phân tách.
-        Khi có `calib` và `box2d`, tự động tối ưu hóa góc xoay và vị trí neo tâm dựa trên
-        độ khớp hình chiếu Frustum 2D-3D (`compute_2d_reprojection_iou`), khắc phục hoàn toàn
-        hiện tượng xoay ngang 90° khi LiDAR chỉ quét trúng cản sau của xe Van/Car.
+        Đóng hộp 3D [cx, cy, cz, l, w, h, yaw] từ cụm điểm 3D đã phân tách (chỉ LiDAR).
         """
         if len(points_3d) < 3:
             return None
@@ -288,124 +404,35 @@ class LShapeBoxFitter:
         final_h = float(np.clip(max(z_top - z_bottom, prior_h * 0.90), prior_h * 0.80, prior_h * 1.15))
         center_z = z_bottom + final_h / 2.0
 
-        # Chế độ cơ bản khi không truyền calib/box2d (phục vụ Unit Test thuần LiDAR hoặc Ablation Baseline)
-        if calib is None or box2d is None or cls_type not in ("Car", "Van", "Truck", "Bus"):
-            yaw = base_yaw
+        yaw = base_yaw
+        c, s = np.cos(-yaw), np.sin(-yaw)
+        R = np.array([[c, -s], [s, c]], dtype=np.float64)
+        pts_rot = pts_xy @ R.T
+
+        min_xy = np.percentile(pts_rot, self.percentile_low, axis=0)
+        max_xy = np.percentile(pts_rot, self.percentile_high, axis=0)
+        obs_l = float(max_xy[0] - min_xy[0])
+        obs_w = float(max_xy[1] - min_xy[1])
+
+        if obs_l < obs_w:
+            yaw = float(np.arctan2(np.sin(yaw + np.pi / 2.0), np.cos(yaw + np.pi / 2.0)))
             c, s = np.cos(-yaw), np.sin(-yaw)
             R = np.array([[c, -s], [s, c]], dtype=np.float64)
             pts_rot = pts_xy @ R.T
-
             min_xy = np.percentile(pts_rot, self.percentile_low, axis=0)
             max_xy = np.percentile(pts_rot, self.percentile_high, axis=0)
             obs_l = float(max_xy[0] - min_xy[0])
             obs_w = float(max_xy[1] - min_xy[1])
 
-            if obs_l < obs_w:
-                yaw = float(np.arctan2(np.sin(yaw + np.pi / 2.0), np.cos(yaw + np.pi / 2.0)))
-                c, s = np.cos(-yaw), np.sin(-yaw)
-                R = np.array([[c, -s], [s, c]], dtype=np.float64)
-                pts_rot = pts_xy @ R.T
-                min_xy = np.percentile(pts_rot, self.percentile_low, axis=0)
-                max_xy = np.percentile(pts_rot, self.percentile_high, axis=0)
-                obs_l = float(max_xy[0] - min_xy[0])
-                obs_w = float(max_xy[1] - min_xy[1])
+        final_l = float(np.clip(max(obs_l, prior_l * 0.92), prior_l * 0.85, prior_l * 1.18))
+        final_w = float(np.clip(max(obs_w, prior_w * 0.92), prior_w * 0.85, prior_w * 1.18))
 
-            final_l = float(np.clip(max(obs_l, prior_l * 0.92), prior_l * 0.85, prior_l * 1.18))
-            final_w = float(np.clip(max(obs_w, prior_w * 0.92), prior_w * 0.85, prior_w * 1.18))
+        center_x_rot = min_xy[0] + final_l / 2.0 if abs(min_xy[0]) < abs(max_xy[0]) else max_xy[0] - final_l / 2.0
+        center_y_rot = min_xy[1] + final_w / 2.0 if abs(min_xy[1]) < abs(max_xy[1]) else max_xy[1] - final_w / 2.0
+        center_xy = np.array([center_x_rot, center_y_rot], dtype=np.float64) @ R
 
-            center_x_rot = min_xy[0] + final_l / 2.0 if abs(min_xy[0]) < abs(max_xy[0]) else max_xy[0] - final_l / 2.0
-            center_y_rot = min_xy[1] + final_w / 2.0 if abs(min_xy[1]) < abs(max_xy[1]) else max_xy[1] - final_w / 2.0
-            center_xy = np.array([center_x_rot, center_y_rot], dtype=np.float64) @ R
-
-            yaw = self._disambiguate_vehicle_heading_180(yaw, center_xy, points_3d, velocity_vec, reference_yaw)
-            return np.array(
-                [center_xy[0], center_xy[1], center_z, final_l, final_w, final_h, yaw],
-                dtype=np.float64,
-            )
-
-        # Chế độ Tối ưu hóa Đồng bộ Frustum 2D-3D (khi có calib + box2d):
-        # Đánh giá các góc ứng viên (quanh base_yaw, base_yaw + pi/2 và góc tia nhìn viewing_ray)
-        # cùng các chế độ neo cạnh (near-edge vs center-bumper) để đạt 2D Reprojection IoU cao nhất với box2d.
-        med_xy = np.median(pts_xy, axis=0)
-        ray_yaw = float(np.arctan2(med_xy[1], med_xy[0]))
-        border_truncated = (float(box2d[0]) <= 15.0) or (float(box2d[2]) >= 1225.0)
-        in_side_street = border_truncated and abs(float(med_xy[1])) >= 5.0
-
-        seeds = [base_yaw, base_yaw + np.pi / 2.0, ray_yaw, ray_yaw + np.pi / 2.0, 0.0, -np.pi / 2.0]
-        if reference_yaw is not None:
-            seeds.append(reference_yaw)
-        if velocity_vec is not None and float(np.linalg.norm(velocity_vec[:2])) >= 0.06:
-            seeds.append(float(np.arctan2(velocity_vec[1], velocity_vec[0])))
-
-        candidate_angles = set()
-        for seed in seeds:
-            for delta_deg in range(-36, 39, 6):
-                ang = seed + np.deg2rad(delta_deg)
-                ang_norm = float(np.arctan2(np.sin(ang), np.cos(ang)))
-                candidate_angles.add(round(ang_norm, 3))
-
-        best_score = -1e9
-        best_box: Optional[np.ndarray] = None
-
-        for yaw_cand in candidate_angles:
-            c, s = np.cos(-yaw_cand), np.sin(-yaw_cand)
-            R = np.array([[c, -s], [s, c]], dtype=np.float64)
-            pts_rot = pts_xy @ R.T
-
-            min_xy = np.percentile(pts_rot, self.percentile_low, axis=0)
-            max_xy = np.percentile(pts_rot, self.percentile_high, axis=0)
-            obs_l = float(max_xy[0] - min_xy[0])
-            obs_w = float(max_xy[1] - min_xy[1])
-
-            base_l = float(np.clip(max(obs_l, prior_l * 0.98), prior_l * 0.92, prior_l * 1.25))
-            cand_w = float(np.clip(max(obs_w, prior_w * 0.98), prior_w * 0.92, prior_w * 1.15))
-
-            for cand_l in (base_l, max(base_l, prior_l * 1.18)):
-                near_x = min_xy[0] + cand_l / 2.0 if abs(min_xy[0]) < abs(max_xy[0]) else max_xy[0] - cand_l / 2.0
-                mid_x = 0.5 * (min_xy[0] + max_xy[0])
-
-                near_y = min_xy[1] + cand_w / 2.0 if abs(min_xy[1]) < abs(max_xy[1]) else max_xy[1] - cand_w / 2.0
-                mid_y = 0.5 * (min_xy[1] + max_xy[1])
-
-                for cx_r in (near_x, 0.5 * (near_x + mid_x), mid_x):
-                    for cy_r in (near_y, 0.5 * (near_y + mid_y), mid_y):
-                        c_xy = np.array([cx_r, cy_r], dtype=np.float64) @ R
-                        trial_box = np.array(
-                            [c_xy[0], c_xy[1], center_z, cand_l, cand_w, final_h, yaw_cand],
-                            dtype=np.float64,
-                        )
-                        reproj_iou = compute_2d_reprojection_iou(trial_box, calib, box2d)
-                        if reproj_iou <= 0.05:
-                            continue
-
-                        in_x = np.abs(pts_rot[:, 0] - cx_r) <= (cand_l * 0.54)
-                        in_y = np.abs(pts_rot[:, 1] - cy_r) <= (cand_w * 0.54)
-                        inlier_ratio = float(np.mean(in_x & in_y))
-
-                        if in_side_street:
-                            # Xe từ đường nhánh vuông góc ở mép ảnh chỉ lộ phần đầu xe trong FOV
-                            ang_diff = abs(np.sin(2.0 * (yaw_cand - base_yaw)))
-                            side_align_bonus = 0.16 * abs(np.sin(yaw_cand))
-                            total_score = reproj_iou + 0.18 * inlier_ratio - 0.08 * ang_diff + side_align_bonus
-                        else:
-                            # Xe trên trục đường chính: ưu tiên trục chính của L-Shape và hướng dọc hành lang đường
-                            ang_diff = abs(np.sin(yaw_cand - base_yaw))
-                            corridor_penalty = 0.10 * abs(np.sin(yaw_cand))
-                            total_score = reproj_iou + 0.18 * inlier_ratio - 0.10 * ang_diff - corridor_penalty
-
-                        if total_score > best_score:
-                            best_score = total_score
-                            best_box = trial_box
-
-        if best_box is None:
-            return self.fit_3d_box(points_3d, ground_z, cls_type, method, calib=None, box2d=None)
-
-        final_yaw = self._disambiguate_vehicle_heading_180(
-            float(best_box[6]),
-            best_box[:2],
-            points_3d,
-            velocity_vec=velocity_vec,
-            reference_yaw=reference_yaw,
+        yaw = self._disambiguate_vehicle_heading_180(yaw, center_xy, points_3d, velocity_vec, reference_yaw)
+        return np.array(
+            [center_xy[0], center_xy[1], center_z, final_l, final_w, final_h, yaw],
+            dtype=np.float64,
         )
-        best_box[6] = final_yaw
-        return best_box

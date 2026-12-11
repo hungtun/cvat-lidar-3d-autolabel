@@ -1,5 +1,5 @@
 diff --git a/cvat-core/src/annotations-history.ts b/cvat-core/src/annotations-history.ts
-index 3ebfeba..6e19218 100644
+index f5e838fcf263b9f705e629da351f25aff16393d3..4164b35c5addd9e641ed390e1a752a512b64a604 100644
 --- a/cvat-core/src/annotations-history.ts
 +++ b/cvat-core/src/annotations-history.ts
 @@ -20,8 +20,13 @@ class HistoryTransaction implements ActionItem {
@@ -26,23 +26,24 @@ index 3ebfeba..6e19218 100644
              throw new Error('All history actions in a transaction must target the same frame');
          }
          this.actions.push(action);
-@@ -107,9 +112,9 @@ export default class AnnotationHistory {
+@@ -151,10 +156,10 @@ export default class AnnotationHistory {
          this._redo = [];
      }
  
--    public beginTransaction(action: HistoryActions): void {
-+    public beginTransaction(action: HistoryActions, multiFrame = false): void {
-         if (this.transaction) throw new Error('Another history transaction is already active');
+-    public beginTransaction(action: HistoryActions): boolean {
++    public beginTransaction(action: HistoryActions, multiFrame = false): boolean {
+         if (this.transaction) return false;
+ 
 -        this.transaction = new HistoryTransaction(action);
 +        this.transaction = new HistoryTransaction(action, multiFrame);
+         return true;
      }
  
-     public endTransaction(): void {
 diff --git a/cvat-core/src/enums.ts b/cvat-core/src/enums.ts
-index 4672073..8ea82b9 100644
+index d9752c48b0f25201d7357bdb80662d9feca270b2..6bbc54dbb127da6e9fd3701a752ce8c0803c05ed 100644
 --- a/cvat-core/src/enums.ts
 +++ b/cvat-core/src/enums.ts
-@@ -164,6 +164,7 @@ export enum HistoryActions {
+@@ -169,6 +169,7 @@ export enum HistoryActions {
      REMOVED_FRAME = 'Removed frame',
      RESTORED_FRAME = 'Restored frame',
      COMMIT_ANNOTATIONS = 'Commit annotations',
@@ -51,10 +52,10 @@ index 4672073..8ea82b9 100644
  
  export enum ModelKind {
 diff --git a/cvat-core/src/session-implementation.ts b/cvat-core/src/session-implementation.ts
-index f0ca9e5..fd1a6cd 100644
+index dcc927ad416ff1e3152f7d49294f8f00157561fd..9923df7c0534be9d152bb3a2cfc7a49edf44f7c3 100644
 --- a/cvat-core/src/session-implementation.ts
 +++ b/cvat-core/src/session-implementation.ts
-@@ -637,6 +637,24 @@ export function implementJob(Job: typeof JobClass): typeof JobClass {
+@@ -686,6 +686,26 @@ export function implementJob(Job: typeof JobClass): typeof JobClass {
          },
      });
  
@@ -64,7 +65,9 @@ index f0ca9e5..fd1a6cd 100644
 +            callback: () => Promise<T>,
 +        ): Promise<T> {
 +            const history = getHistory(this);
-+            history.beginTransaction(HistoryActions.APPLIED_TOOL, true);
++            if (!history.beginTransaction(HistoryActions.APPLIED_TOOL, true)) {
++                throw new Error('Another history transaction is already active');
++            }
 +            try {
 +                const result = await callback();
 +                history.endTransaction();
@@ -79,7 +82,7 @@ index f0ca9e5..fd1a6cd 100644
      Object.defineProperty(Job.prototype.actions.clear, 'implementation', {
          value: function clearActionsImplementation(
              this: JobClass,
-@@ -1446,6 +1464,24 @@ export function implementTask(Task: typeof TaskClass): typeof TaskClass {
+@@ -1542,6 +1562,26 @@ export function implementTask(Task: typeof TaskClass): typeof TaskClass {
          },
      });
  
@@ -89,7 +92,9 @@ index f0ca9e5..fd1a6cd 100644
 +            callback: () => Promise<T>,
 +        ): Promise<T> {
 +            const history = getHistory(this);
-+            history.beginTransaction(HistoryActions.APPLIED_TOOL, true);
++            if (!history.beginTransaction(HistoryActions.APPLIED_TOOL, true)) {
++                throw new Error('Another history transaction is already active');
++            }
 +            try {
 +                const result = await callback();
 +                history.endTransaction();
@@ -105,10 +110,10 @@ index f0ca9e5..fd1a6cd 100644
          value: function clearActionsImplementation(
              this: TaskClass,
 diff --git a/cvat-core/src/session.ts b/cvat-core/src/session.ts
-index 198391a..33452de 100644
+index 8503ce8290b4478dce7c3874fd28fff8abf214f3..74b104d8491d997676792fa90a4180e52937454a 100644
 --- a/cvat-core/src/session.ts
 +++ b/cvat-core/src/session.ts
-@@ -393,6 +393,10 @@ function buildDuplicatedAPI(prototype): void {
+@@ -432,6 +432,10 @@ function buildDuplicatedAPI(prototype): void {
                      const result = await PluginRegistry.apiWrapper.call(this, prototype.actions.get);
                      return result;
                  },
@@ -119,7 +124,7 @@ index 198391a..33452de 100644
              },
              writable: true,
          }),
-@@ -482,6 +486,9 @@ export class Session {
+@@ -530,6 +534,9 @@ export class Session {
              undo: [HistoryActions, number | null][];
              redo: [HistoryActions, number | null][];
          }>;
@@ -129,7 +134,7 @@ index 198391a..33452de 100644
      };
  
      public frames: {
-@@ -554,6 +561,7 @@ export class Session {
+@@ -607,6 +614,7 @@ export class Session {
              freeze: Object.getPrototypeOf(this).actions.freeze.bind(this),
              clear: Object.getPrototypeOf(this).actions.clear.bind(this),
              get: Object.getPrototypeOf(this).actions.get.bind(this),
@@ -138,7 +143,7 @@ index 198391a..33452de 100644
  
          this.frames = {
 diff --git a/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts b/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts
-index 03248e5..92af142 100644
+index 03248e5fd9f1e5ea51b1a884886e2893ca8c61b1..92af142d074dda8d417e39b535359729878be6b3 100644
 --- a/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts
 +++ b/cvat-ui/src/components/annotation-page/global-map/global-map-scene.ts
 @@ -9,6 +9,7 @@
@@ -465,7 +470,7 @@ index 03248e5..92af142 100644
          const candidates: { view: BoxView; x: number; y: number; depth: number }[] = [];
          this.boxes.forEach((view, id) => {
 diff --git a/cvat-ui/src/components/annotation-page/global-map/global-map.tsx b/cvat-ui/src/components/annotation-page/global-map/global-map.tsx
-index 7edfd6e..a4b0c10 100644
+index 7edfd6e3799620b177c6cdbc9c44e2320306fb12..a4b0c10fa20bb4d85f083f820ede2a1e180daf3b 100644
 --- a/cvat-ui/src/components/annotation-page/global-map/global-map.tsx
 +++ b/cvat-ui/src/components/annotation-page/global-map/global-map.tsx
 @@ -4,26 +4,44 @@
@@ -931,7 +936,7 @@ index 7edfd6e..a4b0c10 100644
              </div>
  
 diff --git a/cvat-ui/src/components/annotation-page/global-map/map-builder.ts b/cvat-ui/src/components/annotation-page/global-map/map-builder.ts
-index 768fcb3..69d910b 100644
+index 768fcb326e6027f85a1fd21da969cd80081547e1..69d910b73158a35cfe2770c218f342c9cd7776d2 100644
 --- a/cvat-ui/src/components/annotation-page/global-map/map-builder.ts
 +++ b/cvat-ui/src/components/annotation-page/global-map/map-builder.ts
 @@ -9,8 +9,8 @@
@@ -1042,10 +1047,10 @@ index 768fcb3..69d910b 100644
 +    };
 +}
 diff --git a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx
-index 27a1531..1a88b89 100644
+index 9b270b5030f792ba6164e7ae990166718e7ce4c8..5801ec3f12e24177698fb9cd54a8a6fa4306815b 100644
 --- a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx
 +++ b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx
-@@ -236,6 +236,7 @@ function ItemTopComponent(props: Props): JSX.Element {
+@@ -247,6 +247,7 @@ function ItemTopComponent(props: Props): JSX.Element {
                      className='cvat-object-item-menu-button'
                      menu={ItemMenu({
                          jobInstance,
@@ -1054,17 +1059,18 @@ index 27a1531..1a88b89 100644
                          serverID,
                          shapeType,
 diff --git a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-menu.tsx b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-menu.tsx
-index 52fbf16..3d354dc 100644
+index ddcde3874875eb35137ee71eb2e0ebcd5981e0f5..f8674bdb8f235d0fd65f6f91e940798f3c22b02f 100644
 --- a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-menu.tsx
 +++ b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-menu.tsx
-@@ -16,12 +16,14 @@ import {
-     OneLayerBackwardIcon, OneLayerForwardIcon, SimplifyIcon,
+@@ -16,6 +16,7 @@ import {
+     OneLayerBackwardIcon, OneLayerForwardIcon, SimplifyIcon, RotateIcon,
  } from 'icons';
  import CVATTooltip from 'components/common/cvat-tooltip';
 +import { vfObjectMenuItems } from 'vf-tools/menu';
  import { ColorBy } from 'reducers';
+ import type { OrientationAngle } from 'utils/change-object-orientation';
  import {
-     DimensionType, Job, ObjectType, ShapeType,
+@@ -23,6 +24,7 @@ import {
  } from 'cvat-core-wrapper';
  
  interface Props {
@@ -1072,7 +1078,7 @@ index 52fbf16..3d354dc 100644
      locked: boolean;
      serverID: number | null;
      shapeType: ShapeType;
-@@ -333,7 +335,7 @@ function RunAnnotationActionItem(props: ItemProps): JSX.Element {
+@@ -378,7 +380,7 @@ function RunAnnotationActionItem(props: ItemProps): JSX.Element {
  
  export default function ItemMenu(props: Props): MenuProps {
      const {
@@ -1081,7 +1087,7 @@ index 52fbf16..3d354dc 100644
      } = props;
  
      enum MenuKeys {
-@@ -459,6 +461,11 @@ export default function ItemMenu(props: Props): MenuProps {
+@@ -517,6 +519,11 @@ export default function ItemMenu(props: Props): MenuProps {
          label: <RunAnnotationActionItem toolProps={props} />,
      });
  
@@ -1094,18 +1100,18 @@ index 52fbf16..3d354dc 100644
          items,
          onClick: (event): void => {
 diff --git a/cvat-ui/src/components/annotation-page/standard3D-workspace/controls-side-bar/controls-side-bar.tsx b/cvat-ui/src/components/annotation-page/standard3D-workspace/controls-side-bar/controls-side-bar.tsx
-index fcaa21e..1485a98 100644
+index 5f0f41135fcc00d8c7dbf83c1d4bdba9ae4a4713..160d279ab1877d2b5073371967ba6dccfb92e95a 100644
 --- a/cvat-ui/src/components/annotation-page/standard3D-workspace/controls-side-bar/controls-side-bar.tsx
 +++ b/cvat-ui/src/components/annotation-page/standard3D-workspace/controls-side-bar/controls-side-bar.tsx
-@@ -32,6 +32,7 @@ import { filterApplicableForType } from 'utils/filter-applicable-labels';
- import { subKeyMap } from 'utils/component-subkeymap';
- import { ShortcutScope } from 'utils/enums';
- import { registerComponentShortcuts } from 'actions/shortcuts-actions';
+@@ -35,6 +35,7 @@ import { registerComponentShortcuts } from 'actions/shortcuts-actions';
+ import CameraRayControl, {
+     Props as CameraRayControlProps,
+ } from 'components/annotation-page/standard3D-workspace/controls-side-bar/camera-ray-control';
 +import VfFrameSidebarControls from 'vf-tools/frame-sidebar-controls';
  
  interface Props {
      keyMap: KeyMap;
-@@ -266,6 +267,7 @@ export default function ControlsSideBarComponent(props: Props): JSX.Element {
+@@ -274,6 +275,7 @@ export default function ControlsSideBarComponent(props: Props): JSX.Element {
                  dynamicIconProps={dynamicTrackIconProps}
                  disabled={controlsDisabled}
              />
@@ -1114,7 +1120,7 @@ index fcaa21e..1485a98 100644
      );
  }
 diff --git a/cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx b/cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx
-index 3e702bc..846682c 100644
+index 3e702bc423befc29b5585aee569ee03a99c7bf3d..846682c356e87ef378f8979f832461f6901db718 100644
 --- a/cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx
 +++ b/cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx
 @@ -15,6 +15,7 @@ import CanvasLayout from 'components/annotation-page/canvas/grid-layout/canvas-l
@@ -1134,10 +1140,10 @@ index 3e702bc..846682c 100644
      );
  }
 diff --git a/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx b/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
-index 90d8fce..09a52b2 100644
+index dde7955c53cf5fe2520b7205317ee2f843f16647..efebf724b971d7cb8d14856f9c81addb5650b057 100644
 --- a/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
 +++ b/cvat-ui/src/components/annotation-page/top-bar/player-navigation.tsx
-@@ -27,6 +27,7 @@ import { ShortcutScope } from 'utils/enums';
+@@ -28,6 +28,7 @@ import { ShortcutScope } from 'utils/enums';
  import { subKeyMap } from 'utils/component-subkeymap';
  import { Chapter } from 'cvat-core/src/frames';
  import { usePlugins } from 'utils/hooks';
@@ -1145,7 +1151,7 @@ index 90d8fce..09a52b2 100644
  
  interface Props {
      startFrame: number;
-@@ -235,6 +236,12 @@ function PlayerNavigation(props: Props): JSX.Element {
+@@ -245,6 +246,12 @@ function PlayerNavigation(props: Props): JSX.Element {
                                  const ComponentToRender = Component as React.ComponentType<any>;
                                  return <ComponentToRender key={index} targetProps={props} />;
                              })}
@@ -1159,7 +1165,7 @@ index 90d8fce..09a52b2 100644
                  </Row>
                  <Row justify='center'>
 diff --git a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
-index 8a0f6cf..c823035 100644
+index 8a0f6cfae951e5804c66d3cf3ef19a10bd99027f..c82303516880897cdd46071405071c1992ac7b33 100644
 --- a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
 +++ b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
 @@ -4,8 +4,9 @@
@@ -1247,7 +1253,7 @@ index 8a0f6cf..c823035 100644
              { globalMapOpen && <GlobalMap jobInstance={jobInstance} onClose={closeGlobalMap} /> }
              <Button
 diff --git a/cvat-ui/src/index.tsx b/cvat-ui/src/index.tsx
-index c682eaf..11d1a17 100644
+index 63a185b0f9ea6bee514535122fb9fe3bf5f47bb6..2ee6cd6ec28a0e6a4148c7e3d89d5f257b03bc21 100644
 --- a/cvat-ui/src/index.tsx
 +++ b/cvat-ui/src/index.tsx
 @@ -29,6 +29,7 @@ import PluginsEntrypoint from 'components/plugins-entrypoint';
@@ -1266,3 +1272,56 @@ index c682eaf..11d1a17 100644
  
  dayjs.extend(customParseFormat);
  dayjs.extend(advancedFormat);
+diff --git a/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx b/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
+index 4b598d3..1bf8f0f 100644
+--- a/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
++++ b/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
+@@ -24,9 +24,11 @@ import {
+     cuboidImageCoverage,
+     drawProjectedCuboids,
+     matchCameraCalib,
++    ParsedPcdCalib,
+     parsePcdCalibration,
+     ProjectedCuboidInput,
+ } from 'utils/pcd-calibration';
++import { loadJobFrameCameras } from 'vf-tools/job-metadata';
+ import ContextImageSelector from './context-image-selector';
+ import useContextImageViewport from './hooks/use-context-image-viewport';
+ 
+@@ -108,7 +110,7 @@ function ContextImage(props: Props): JSX.Element {
+         };
+     }, [canvasInstance]);
+ 
+-    const pcdCalib = useMemo(() => {
++    const headerCalib = useMemo(() => {
+         if (defaultFrameOffset !== 0 || !canvasInstance || typeof canvasInstance.getPcdHeader !== 'function') {
+             return null;
+         }
+@@ -119,6 +121,27 @@ function ContextImage(props: Props): JSX.Element {
+         return parsePcdCalibration(info.header);
+     }, [canvasInstance, canvasReady, frame, canvasRevision, defaultFrameOffset]);
+ 
++    const [fallbackCalib, setFallbackCalib] = useState<ParsedPcdCalib | null>(null);
++    useEffect(() => {
++        if (defaultFrameOffset !== 0 || !canvasReady || headerCalib || !job?.id) {
++            setFallbackCalib(null);
++            return undefined;
++        }
++        let cancelled = false;
++        loadJobFrameCameras(job.id, frame).then((cams) => {
++            if (!cancelled) {
++                setFallbackCalib(cams ? { nuscenes: cams } : null);
++            }
++        }).catch(() => {
++            if (!cancelled) setFallbackCalib(null);
++        });
++        return () => {
++            cancelled = true;
++        };
++    }, [defaultFrameOffset, canvasReady, headerCalib, job?.id, frame]);
++
++    const pcdCalib = headerCalib ?? fallbackCalib;
++
+     useEffect(() => {
+         let unmounted = false;
+         const promise = job.frames.contextImage(frameIndex);

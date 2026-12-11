@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { PCDLoader } from 'three/examples/jsm/loaders/PCDLoader';
 import { Job } from 'cvat-core-wrapper';
+import { clearJobMetadataCache, loadJobPose } from './job-metadata';
 
 export interface FrameCloud {
     frame: number;
@@ -67,11 +68,15 @@ async function download(job: Job, frame: number): Promise<FrameCloud> {
     const { imageData } = await frameData.data();
     const buffer = await (imageData as Blob).arrayBuffer();
     const header = headerOf(buffer);
+    let pose = poseFromHeader(header);
+    if (!pose) {
+        pose = await loadJobPose(job.id, frame);
+    }
     return {
         frame,
         points: finitePositions(loader.parse(buffer)),
         header,
-        pose: poseFromHeader(header),
+        pose,
     };
 }
 
@@ -95,4 +100,5 @@ export function loadFrameCloud(job: Job, frame: number): Promise<FrameCloud> {
 
 export function clearFrameClouds(): void {
     cache.clear();
+    clearJobMetadataCache();
 }

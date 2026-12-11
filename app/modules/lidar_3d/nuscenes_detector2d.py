@@ -1,10 +1,17 @@
-"""Multi-branch 2D perception for nuScenes 6-camera fusion.
+"""2D perception for nuScenes 6-camera fusion.
 
-Runs three local models offline:
+Primary path (``AUTOLABEL_DET2D_UNIFIED_MODEL`` set, see ``from_env``): one fine-tuned 10-class nuImages
+instance-segmentation model (``nuimages_10cls_yolo26x_seg.pt`` on GPU/MPS, ``nuimages_10cls_yolo26m_seg.onnx`` / ``.pt``
+on CPU) plus a pose model (``AUTOLABEL_DET2D_POSE_MODEL``, default ``yolov8s-pose.pt``). With
+``AUTOLABEL_DET2D_BACKEND=remote_http`` the batch runs on the GPU bridge (``det2d_remote_client.py``) with an
+optional fall back to the local model.
+
+Legacy fallback (no unified model configured; still what the Azure deploy ships):
 1. ``yolov8s-seg.pt``: distinct COCO mapping for pedestrian, bicycle, car, motorcycle, bus, truck.
 2. ``yolov8s-pose.pt``: 17-keypoint human skeletons (full image + 3x ROI crop) for pedestrians.
 3. ``yolov8s-worldv2.pt`` (+ offline ``clip/ViT-B-32.pt``): open-vocabulary detection for
-   ``traffic_cone``, ``barrier``, ``construction_vehicle``, and ``trailer``.
+   ``traffic_cone``, ``barrier``, ``construction_vehicle``, and ``trailer``; ``nuimages_det_yolov8s.pt`` takes over
+   barrier and construction_vehicle when present.
 
 Detections are stored cleanly at low confidence thresholds and optionally cached per
 ``(sample_token, camera)`` for rapid offline nuScenes pipeline tuning without calling GT.
@@ -17,7 +24,7 @@ import os
 import pickle
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -30,6 +37,20 @@ NUIMAGES_CLASSES: Tuple[str, ...] = ("traffic_cone", "barrier", "construction_ve
 # Classes the trained detector takes over from YOLO-World by default (docs/TRACKING.md, section 13): it lifts barrier
 # and construction-vehicle AP; YOLO-World stays better for trailers and on par for traffic cones.
 NUIMAGES_REPLACE_CLASSES: Tuple[str, ...] = ("barrier", "construction_vehicle")
+
+# Full 10-class nuScenes order emitted by unified fine-tuned detectors (YOLO26-seg / RT-DETR-x).
+UNIFIED_NUSC_CLASSES: Tuple[str, ...] = (
+    "car",
+    "truck",
+    "bus",
+    "trailer",
+    "construction_vehicle",
+    "pedestrian",
+    "motorcycle",
+    "bicycle",
+    "traffic_cone",
+    "barrier",
+)
 
 SEG_CLASS_MAP: Dict[int, str] = {
     0: "pedestrian",
@@ -145,7 +166,7 @@ def resolve_nuscenes_2d_weights(
         "pose": _pick("yolov8s_pose", "yolov8s-pose.pt"),
         "world": _pick("yolov8s_worldv2", "yolov8s-worldv2.pt"),
         "clip": clip_path,
-        # Optional detector trained on nuImages (scripts/train_nuimages_det.py).
+        # Optional 4-class detector trained on nuImages (legacy path; trained with the former train_nuimages_det.py).
         "nuimages": _pick("nuimages_det_yolov8s", "nuimages_det_yolov8s.pt"),
     }
 
@@ -169,6 +190,15 @@ class NuScenesDetector2D:
         enable_nuimages: bool = True,
         nuimages_conf: float = 0.15,
         nuimages_classes: Sequence[str] = NUIMAGES_REPLACE_CLASSES,
+        backend: str = "local",
+        remote_url: Optional[str] = None,
+        remote_token: Optional[str] = None,
+        remote_timeout_s: float = 600.0,
+        fallback_to_local: bool = True,
+        unified_model_path: Optional[Path | str] = None,
+        unified_max_det: int = 300,
+        pose_model_path: Optional[Path | str] = None,
+        remote_target: Optional[str] = None,
     ) -> None:
         self.project_root = Path(project_root).expanduser().resolve()
         self.local_models = local_models
@@ -181,24 +211,128 @@ class NuScenesDetector2D:
         self.enable_pose = bool(enable_pose)
         self.enable_world = bool(enable_world)
         self.nuimages_conf = float(nuimages_conf)
+        backend_norm = str(backend or "local").strip().lower()
+        if backend_norm not in ("local", "remote_http"):
+            raise ValueError(f"Unsupported det2d backend={backend!r}; choose 'local' or 'remote_http'.")
+        self.backend: str = backend_norm
+        self.remote_url: Optional[str] = str(remote_url).strip().rstrip("/") if remote_url else None
+        self.remote_token: Optional[str] = str(remote_token).strip() if remote_token else None
+        self.remote_timeout_s: float = float(remote_timeout_s)
+        self.fallback_to_local: bool = bool(fallback_to_local)
+        # Which GPU of the bridge runs the batch: "local" (the bridge computer's own) or "colab".
+        self.remote_target: Optional[str] = str(remote_target).strip().lower() if remote_target else None
+        self.unified_max_det: int = int(unified_max_det)
+        self._unified_path: Optional[Path] = None
+        if unified_model_path is not None and str(unified_model_path).strip():
+            up = Path(unified_model_path).expanduser()
+            if not up.is_absolute():
+                up = (self.project_root / up).resolve()
+            if up.is_file():
+                self._unified_path = up
+            else:
+                logger.warning("Configured unified_model_path does not exist (%s); using default multi-branch weights.", up)
+        self._pose_override_path: Optional[Path] = None
+        if pose_model_path is not None and str(pose_model_path).strip():
+            pp = Path(pose_model_path).expanduser()
+            if not pp.is_absolute():
+                pp = (self.project_root / pp).resolve()
+            if pp.is_file():
+                self._pose_override_path = pp
         # When weights/nuimages_det_yolov8s.pt exists it replaces YOLO-World for the classes in nuimages_classes;
         # YOLO-World keeps the others.
         self.nuimages_classes: Tuple[str, ...] = tuple(c for c in nuimages_classes if c in NUIMAGES_CLASSES)
         self._nuimages_path: Optional[Path] = (
             resolve_nuscenes_2d_weights(self.project_root, local_models).get("nuimages")
-            if enable_nuimages and self.nuimages_classes
+            if enable_nuimages and self.nuimages_classes and self._unified_path is None
             else None
         )
-        self.cache_version = CACHE_VERSION
-        if self._nuimages_path is not None:
-            self.cache_version += "_nuim_" + "".join(c[0] for c in self.nuimages_classes)
+        if self._unified_path is not None:
+            self.cache_version = f"nusc_det2d_unified_{self._unified_path.stem}_imgsz{self.imgsz}"
+        else:
+            self.cache_version = CACHE_VERSION
+            if self._nuimages_path is not None:
+                self.cache_version += "_nuim_" + "".join(c[0] for c in self.nuimages_classes)
 
         self._seg_model: Any = None
+        self._unified_model: Any = None
+        self._unified_is_rtdetr: bool = False
         self._pose_model: Any = None
         self._world_model: Any = None
         self._nuimages_model: Any = None
         self._models_loaded = False
         self._resolved_device: str = "cpu"
+
+    @classmethod
+    def from_env(
+        cls,
+        project_root: Path | str,
+        *,
+        local_models: Optional[Any] = None,
+        enable_pose: bool = True,
+        backend_override: Optional[str] = None,
+        remote_target: Optional[str] = None,
+    ) -> "NuScenesDetector2D":
+        """Build ``NuScenesDetector2D`` configured by ``AUTOLABEL_DET2D_*`` env vars.
+
+        Env vars (all optional; defaults match legacy local multi-branch inference):
+        - ``AUTOLABEL_DET2D_BACKEND``: ``local`` | ``remote_http`` (default: ``remote_http`` if URL set else ``local``)
+        - ``AUTOLABEL_DET2D_REMOTE_URL``: e.g. ``http://host.docker.internal:8777`` (demo bridge or GPU server)
+        - ``AUTOLABEL_DET2D_REMOTE_TOKEN``: optional bearer token
+        - ``AUTOLABEL_DET2D_REMOTE_TIMEOUT``: request timeout seconds (default: ``600``)
+        - ``AUTOLABEL_DET2D_FALLBACK_LOCAL``: ``1``/``true`` (default) or ``0``/``false``
+        - ``AUTOLABEL_DET2D_UNIFIED_MODEL``: path to single 10-class ``.pt``/``.onnx`` (enterprise GPU or CPU fallback)
+        - ``AUTOLABEL_DET2D_POSE_MODEL``: optional override pose weights path (e.g. ``weights/yolo26x-pose.pt``)
+        - ``AUTOLABEL_DET2D_IMGSZ``: inference resolution (default: ``1280``)
+        - ``AUTOLABEL_DET2D_MAX_DET``: max detections per image for unified model (default: ``300``)
+        """
+        remote_url = os.environ.get("AUTOLABEL_DET2D_REMOTE_URL", "").strip() or None
+        remote_token = os.environ.get("AUTOLABEL_DET2D_REMOTE_TOKEN", "").strip() or None
+        env_backend = os.environ.get("AUTOLABEL_DET2D_BACKEND", "").strip().lower()
+        ov = (backend_override or "").strip().lower()
+        if ov in ("local", "remote_http"):
+            backend = ov
+        elif env_backend in ("local", "remote_http"):
+            backend = env_backend
+        else:
+            backend = "remote_http" if remote_url else "local"
+
+        fb_raw = os.environ.get("AUTOLABEL_DET2D_FALLBACK_LOCAL", "1").strip().lower()
+        fallback = fb_raw not in ("0", "false", "no", "off")
+        try:
+            timeout_s = float(os.environ.get("AUTOLABEL_DET2D_REMOTE_TIMEOUT", "600") or "600")
+        except ValueError:
+            timeout_s = 600.0
+        try:
+            imgsz = int(os.environ.get("AUTOLABEL_DET2D_IMGSZ", "1280") or "1280")
+        except ValueError:
+            imgsz = 1280
+        try:
+            max_det = int(os.environ.get("AUTOLABEL_DET2D_MAX_DET", "300") or "300")
+        except ValueError:
+            max_det = 300
+
+        unified_raw = os.environ.get("AUTOLABEL_DET2D_UNIFIED_MODEL", "").strip() or None
+        pose_raw = os.environ.get("AUTOLABEL_DET2D_POSE_MODEL", "").strip() or None
+        return cls(
+            project_root,
+            local_models=local_models,
+            imgsz=imgsz,
+            enable_pose=enable_pose,
+            backend=backend,
+            remote_url=remote_url,
+            remote_token=remote_token,
+            remote_timeout_s=timeout_s,
+            fallback_to_local=fallback,
+            unified_model_path=unified_raw,
+            unified_max_det=max_det,
+            pose_model_path=pose_raw,
+            remote_target=remote_target,
+        )
+
+    @property
+    def prefers_batch(self) -> bool:
+        """True when sequence callers should use ``detect_sequence_paths`` in one batch round-trip."""
+        return self.backend == "remote_http" and bool(self.remote_url)
 
     def _select_device(self) -> str:
         if self.device:
@@ -222,8 +356,29 @@ class NuScenesDetector2D:
         os.environ.setdefault("YOLO_OFFLINE", "True")
         from ultralytics import YOLO
 
+        from app.modules.lidar_3d.det2d_remote_worker import lift_nms_time_limit
+
+        lift_nms_time_limit()
         paths = resolve_nuscenes_2d_weights(self.project_root, self.local_models)
         self._resolved_device = self._select_device()
+
+        pose_path = self._pose_override_path or paths["pose"]
+        if self.enable_pose and pose_path is not None:
+            self._pose_model = YOLO(str(pose_path))
+
+        if self._unified_path is not None:
+            self._unified_is_rtdetr = "rtdetr" in self._unified_path.name.lower()
+            if self._unified_is_rtdetr:
+                from ultralytics import RTDETR
+
+                self._unified_model = RTDETR(str(self._unified_path))
+            else:
+                if self._unified_path.suffix.lower() == ".onnx" and "seg" in self._unified_path.stem.lower():
+                    self._unified_model = YOLO(str(self._unified_path), task="segment")
+                else:
+                    self._unified_model = YOLO(str(self._unified_path))
+            self._models_loaded = True
+            return
 
         seg_path = paths["seg"]
         if seg_path is None:
@@ -231,9 +386,6 @@ class NuScenesDetector2D:
                 f"Missing yolov8s-seg.pt weights under {self.project_root / 'weights'}."
             )
         self._seg_model = YOLO(str(seg_path))
-
-        if self.enable_pose and paths["pose"] is not None:
-            self._pose_model = YOLO(str(paths["pose"]))
 
         if self.enable_world and paths["world"] is not None:
             world_path = paths["world"]
@@ -267,41 +419,85 @@ class NuScenesDetector2D:
         h_img, w_img = image_bgr.shape[:2]
 
         seg_dets: List[Det2D] = []
-        seg_res = self._seg_model.predict(
-            image_bgr,
-            conf=self.seg_conf,
-            iou=0.55,
-            imgsz=self.imgsz,
-            device=self._resolved_device,
-            verbose=False,
-        )
-        if seg_res:
-            r0 = seg_res[0]
-            boxes = getattr(r0, "boxes", None)
-            masks = getattr(r0, "masks", None)
-            masks_xy = getattr(masks, "xy", None) if masks is not None else None
-            if boxes is not None and len(boxes) > 0:
-                xyxy = boxes.xyxy.cpu().numpy()
-                confs = boxes.conf.cpu().numpy()
-                clss = boxes.cls.cpu().numpy().astype(int)
-                for i in range(len(xyxy)):
-                    det_cls = SEG_CLASS_MAP.get(int(clss[i]))
-                    if det_cls is None:
-                        continue
-                    poly: Optional[np.ndarray] = None
-                    if masks_xy is not None and i < len(masks_xy) and len(masks_xy[i]) >= 3:
-                        poly = np.asarray(masks_xy[i], dtype=np.float32)
-                    b = tuple(float(v) for v in xyxy[i][:4])
-                    seg_dets.append(
-                        Det2D(
-                            cls_type=det_cls,
-                            box2d=(b[0], b[1], b[2], b[3]),
-                            confidence=float(confs[i]),
-                            mask_poly=poly,
-                            keypoints=None,
-                            branch="seg",
+        if self._unified_model is not None:
+            u_kwargs: Dict[str, Any] = {
+                "conf": self.seg_conf,
+                "imgsz": self.imgsz,
+                "max_det": self.unified_max_det,
+                "device": self._resolved_device,
+                "verbose": False,
+            }
+            if not self._unified_is_rtdetr:
+                u_kwargs["iou"] = 0.55
+            u_res = self._unified_model.predict(image_bgr, **u_kwargs)
+            if u_res:
+                r0 = u_res[0]
+                boxes = getattr(r0, "boxes", None)
+                masks = getattr(r0, "masks", None)
+                masks_xy = getattr(masks, "xy", None) if masks is not None else None
+                names = getattr(r0, "names", None) or {}
+                if boxes is not None and len(boxes) > 0:
+                    xyxy = boxes.xyxy.cpu().numpy()
+                    confs = boxes.conf.cpu().numpy()
+                    clss = boxes.cls.cpu().numpy().astype(int)
+                    for i in range(len(xyxy)):
+                        ci = int(clss[i])
+                        raw_name = names.get(ci) if isinstance(names, dict) else None
+                        det_cls = str(raw_name).strip().lower() if raw_name is not None else None
+                        if det_cls not in UNIFIED_NUSC_CLASSES:
+                            det_cls = UNIFIED_NUSC_CLASSES[ci] if 0 <= ci < len(UNIFIED_NUSC_CLASSES) else None
+                        if det_cls is None:
+                            continue
+                        poly: Optional[np.ndarray] = None
+                        if masks_xy is not None and i < len(masks_xy) and len(masks_xy[i]) >= 3:
+                            poly = np.asarray(masks_xy[i], dtype=np.float32)
+                        b = tuple(float(v) for v in xyxy[i][:4])
+                        seg_dets.append(
+                            Det2D(
+                                cls_type=det_cls,
+                                box2d=(b[0], b[1], b[2], b[3]),
+                                confidence=float(confs[i]),
+                                mask_poly=poly,
+                                keypoints=None,
+                                branch="seg",
+                            )
                         )
-                    )
+        else:
+            seg_res = self._seg_model.predict(
+                image_bgr,
+                conf=self.seg_conf,
+                iou=0.55,
+                imgsz=self.imgsz,
+                device=self._resolved_device,
+                verbose=False,
+            )
+            if seg_res:
+                r0 = seg_res[0]
+                boxes = getattr(r0, "boxes", None)
+                masks = getattr(r0, "masks", None)
+                masks_xy = getattr(masks, "xy", None) if masks is not None else None
+                if boxes is not None and len(boxes) > 0:
+                    xyxy = boxes.xyxy.cpu().numpy()
+                    confs = boxes.conf.cpu().numpy()
+                    clss = boxes.cls.cpu().numpy().astype(int)
+                    for i in range(len(xyxy)):
+                        det_cls = SEG_CLASS_MAP.get(int(clss[i]))
+                        if det_cls is None:
+                            continue
+                        poly = None
+                        if masks_xy is not None and i < len(masks_xy) and len(masks_xy[i]) >= 3:
+                            poly = np.asarray(masks_xy[i], dtype=np.float32)
+                        b = tuple(float(v) for v in xyxy[i][:4])
+                        seg_dets.append(
+                            Det2D(
+                                cls_type=det_cls,
+                                box2d=(b[0], b[1], b[2], b[3]),
+                                confidence=float(confs[i]),
+                                mask_poly=poly,
+                                keypoints=None,
+                                branch="seg",
+                            )
+                        )
 
         # Pose detection & attachment to pedestrian seg boxes + pose-only recovery
         if self._pose_model is not None:
@@ -498,6 +694,56 @@ class NuScenesDetector2D:
                 )
             )
         return dets
+
+    def detect_sequence_paths(
+        self,
+        frames_by_idx: Mapping[int, Mapping[str, Path]],
+    ) -> Dict[int, Dict[str, List[Det2D]]]:
+        """Run 2D perception over a full task sequence from image file paths (low RAM).
+
+        In ``remote_http`` mode, packs JPGs into one uncompressed ``.tar`` and performs a single
+        HTTP call to the GPU bridge / microservice. Automatically falls back to local streaming
+        inference if ``fallback_to_local=True`` and the remote call fails.
+        """
+        if not frames_by_idx:
+            return {}
+        if self.backend == "remote_http":
+            if not self.remote_url:
+                msg = "det2d backend='remote_http' selected but remote_url is not configured (set AUTOLABEL_DET2D_REMOTE_URL)."
+                if not self.fallback_to_local:
+                    raise RuntimeError(msg)
+                logger.warning("%s Falling back to local 2D detector.", msg)
+            else:
+                from app.modules.lidar_3d.det2d_remote_client import RemoteDet2DClient, RemoteDet2DError
+
+                client = RemoteDet2DClient(
+                    self.remote_url,
+                    token=self.remote_token,
+                    timeout_s=self.remote_timeout_s,
+                    imgsz=self.imgsz,
+                    conf=self.seg_conf,
+                    max_det=self.unified_max_det,
+                    enable_pose=self.enable_pose,
+                    target=self.remote_target,
+                )
+                try:
+                    _ver, nested, _meta = client.infer_sequence_paths(frames_by_idx)
+                    return nested
+                except RemoteDet2DError as exc:
+                    if not self.fallback_to_local:
+                        raise
+                    logger.warning("Remote GPU det2d failed (%s); falling back to local 2D detector.", exc)
+
+        out: Dict[int, Dict[str, List[Det2D]]] = {}
+        for fidx in sorted(frames_by_idx.keys()):
+            per_cam: Dict[str, List[Det2D]] = {}
+            for cam_name, path in frames_by_idx[fidx].items():
+                img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+                if img is None or img.size == 0:
+                    continue
+                per_cam[cam_name] = self.detect_image(img)
+            out[int(fidx)] = per_cam
+        return out
 
     def has_cache(self, cache_file: Path) -> bool:
         """True when ``cache_file`` holds detections of this detector's cache version."""

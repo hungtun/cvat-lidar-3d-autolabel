@@ -1,16 +1,14 @@
-"""3D LiDAR cuboid detection adapter for nuScenes (LIDAR_TOP + 6 cameras), or an optional isolated worker."""
+"""3D LiDAR cuboid detection adapter for nuScenes (LIDAR_TOP + 6 cameras)."""
 
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 
-from app.backends.isolated_worker import IsolatedWorkerRunner
 from app.backends.local_models import LocalModelManager
 from app.core.enums import AnnotationMethod, BackendType, DataType, ShapeType
 from app.core.exceptions import CancelledError, ConfigurationError
@@ -23,12 +21,15 @@ from app.modules.base_adapter import (
     ParameterSpec,
     PreflightReport,
 )
+from app.modules.lidar_3d.calibration_resolver import CalibrationResolver
 from app.modules.lidar_3d.nuscenes_detector2d import NuScenesDetector2D, resolve_nuscenes_2d_weights
 from app.modules.lidar_3d.optional_weights import missing_optional_weights
 from app.modules.lidar_3d.nuscenes_pipeline import NuScenesFrustumPipeline, load_tuned_config
+from app.modules.lidar_3d.run_modes import resolve_run_on
 from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
 from app.modules.lidar_3d.nuscenes_profile import (
     NUSC_CAMERAS,
+    NUSC_DET_CLASSES,
     NuScenesFrameCalib,
     load_nuscenes_sidecar,
     parse_nuscenes_pcd_header,
@@ -39,11 +40,28 @@ from app.modules.lidar_3d.pose_frustum_runner import (
     load_pointcloud_and_calib,
 )
 from app.modules.lidar_3d.ego_motion import bev_keypoints, estimate_sequence_poses
-from app.modules.lidar_3d.sequence_postprocess import absorb_riders, clean_barrier_tracks, postprocess_sequence
+from app.modules.lidar_3d.sequence_postprocess import (
+    DEFAULT_TRACK_MIN_MEAN_CONF,
+    SequenceCleanupConfig,
+    absorb_riders,
+    calibrate_track_confidence,
+    clean_barrier_tracks,
+    postprocess_sequence,
+    shift_boxes_radially,
+)
 from app.modules.lidar_3d.barrier_kind import drop_fence_barriers, get_classifier
-from app.modules.lidar_3d.heading_camera import cached_image_getter, get_voter, make_camera_vote, resolve_orient_weights
+from app.modules.lidar_3d.heading_camera import (
+    cached_image_getter,
+    make_camera_vote,
+    resolve_camera_heading_voter,
+)
+from app.modules.lidar_3d.joint_track_refiner import (
+    joint_refiner_config_from_pipeline,
+    refine_tracks_jointly,
+)
 from app.modules.lidar_3d.track_ground import fit_ground_sequence
 from app.modules.lidar_3d.track_occlusion import OcclusionConfig, apply_occlusion_rule, stitch_track_pieces
+from app.modules.lidar_3d.size_floor import floor_box_sizes
 from app.modules.lidar_3d.static_fill import ShapeHeadingConfig, fill_static_tracks, orient_standing_tracks, thin_points
 from app.modules.lidar_3d.guideline import guideline_class
 from app.modules.lidar_3d.prelabel_hints import low_confidence_cut, track_hints
@@ -55,12 +73,21 @@ _CLASS_SYNONYMS: Dict[str, List[str]] = {
     "van": ["van", "minivan", "car", "vehicle"],
     "truck": ["truck", "lorry", "heavy_vehicle", "bus", "van", "car", "vehicle"],
     "bus": ["bus", "truck", "vehicle"],
+    "trailer": ["trailer"],
+    "construction_vehicle": ["construction_vehicle", "construction"],
     "pedestrian": ["pedestrian", "person", "human", "walker", "vru"],
     "cyclist": ["cyclist", "bicycle", "bike", "bicyclist", "rider", "motorcycle", "motorbike", "vru"],
     # The annotation guideline puts bicycles and motorcycles (with their riders) in one class, Two_wheels.
     "bicycle": ["bicycle", "two_wheels", "two_wheel", "two_wheeler", "bike", "cyclist"],
     "motorcycle": ["motorcycle", "two_wheels", "two_wheel", "two_wheeler", "motorbike", "cyclist"],
+    "traffic_cone": ["traffic_cone", "trafficcone", "cone"],
+    "barrier": ["barrier", "barricade"],
 }
+
+GUIDELINE_PROFILES: Tuple[str, ...] = ("vf_guideline", "nuscenes_native")
+CALIBRATION_MODES: Tuple[str, ...] = ("auto", "nominal_nuscenes_auto", "nominal_n008", "nominal_n015")
+_CAMERA_IMAGE_EXTS: Tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
+_NUSC_CAMERAS_BY_LEN: Tuple[str, ...] = tuple(sorted(NUSC_CAMERAS, key=len, reverse=True))
 
 _NUSCENES_SEGMENT_ALIASES: Dict[str, str] = {
     "trafficcone": "traffic_cone",
@@ -103,13 +130,24 @@ def _resolve_3d_label(raw_cls: str, labels: List[CVATLabelInfo]) -> Optional[str
     return None
 
 
-def _labelled(pred: CuboidPrediction3D) -> bool:
-    """The guideline labels 8 classes only: a traffic cone (which the pipeline still finds) is left out."""
+def _normalize_guideline_profile(params: Optional[Dict[str, Any]]) -> str:
+    raw = str((params or {}).get("guideline_profile") or "vf_guideline").strip().lower()
+    return "nuscenes_native" if raw == "nuscenes_native" else "vf_guideline"
+
+
+def _labelled(pred: CuboidPrediction3D, guideline_profile: str = "vf_guideline") -> bool:
+    """Whether ``pred`` is included in CVAT output under ``guideline_profile``.
+
+    - ``vf_guideline``: 8 simulated VF classes only (drops ``traffic_cone``).
+    - ``nuscenes_native``: all 10 nuScenes detection classes (including ``traffic_cone``).
+    """
+    if guideline_profile == "nuscenes_native":
+        return bool(str(pred.cls_type or "").strip())
     return guideline_class(pred.cls_type) is not None
 
 
 class Lidar3DDetectionAdapter(ModuleAdapter):
-    """nuScenes 3D cuboid adapter: LIDAR_TOP + 6 surround cameras (with optional isolated worker override)."""
+    """nuScenes 3D cuboid adapter: LIDAR_TOP + 6 surround cameras."""
 
     module_id = "det_lidar_3d"
     display_name = "3D Object Detection / Cuboids (nuScenes LiDAR + Cameras)"
@@ -120,6 +158,21 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
     uses_sequential_pipeline = True
 
     _PARAMETERS = [
+        ParameterSpec(
+            name="guideline_profile",
+            label="Annotation Guideline Profile",
+            type="select",
+            default="vf_guideline",
+            options=["vf_guideline", "nuscenes_native"],
+            description=(
+                "Selects the annotation guideline applied after 3D tracking. "
+                "vf_guideline (simulated VinFast): 8 classes (drops traffic_cone), absorbs riders into Two_wheels, "
+                "drops fence-like barriers via CLIP, interpolates <=6 occluded frames, and fits road pitch/roll. "
+                "nuscenes_native (standard nuScenes): all 10 classes incl. traffic_cone, keeps riders separate, "
+                "skips zero-point occlusion interpolation, and keeps boxes upright (pitch=0, roll=0)."
+            ),
+            when_to_use="Use vf_guideline for simulated VinFast annotation tasks; use nuscenes_native for official 10-class nuScenes GT tasks.",
+        ),
         ParameterSpec(
             name="output_mode",
             label="CVAT Output Structure",
@@ -188,7 +241,7 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             label="Enable Pose-Guided VRU Branch",
             type="bool",
             default=True,
-            description="Activates Branch B (YOLOv8s-Pose 17-keypoint 3D orientation reasoning) for Pedestrian & Cyclist.",
+            description="Activates Branch B (17-keypoint pose model: yolov8s-pose on CPU, yolo26x-pose on the GPU bridge) for pedestrian heading and rider coupling.",
             when_to_use="Keep enabled for street scenes with pedestrians and cyclists.",
         ),
         ParameterSpec(
@@ -214,6 +267,33 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             when_to_use="Keep enabled on sequential LiDAR frames.",
         ),
         ParameterSpec(
+            name="run_on",
+            label="Run On",
+            type="select",
+            default="auto",
+            options=["auto", "cpu", "gpu", "cloud"],
+            description=(
+                "Where camera 2D detection runs (run_modes.py). cpu: this server's processor, YOLO26m-seg. "
+                "gpu: the GPU of the computer running the GPU bridge, YOLO26x-seg. cloud: a Google Colab GPU "
+                "through the bridge, YOLO26x-seg (uses Colab compute units). auto: the .env default."
+            ),
+            when_to_use="The dashboard sets it from the person's choice; GET /api/run-modes lists what can run now.",
+        ),
+        ParameterSpec(
+            name="calibration_mode",
+            label="Calibration Source Mode",
+            type="select",
+            default="auto",
+            options=["auto", "nominal_nuscenes_auto", "nominal_n008", "nominal_n015"],
+            description=(
+                "How camera calibration (K, T_lidar_to_cam) is resolved when a task ZIP does not embed "
+                "# NUSCENES_* in .pcd headers. auto: reads exact calibration from CVAT ZIP raw files, .pcd header, "
+                "mounted nuScenes dataroot, or legacy sidecar (fails explicitly if missing). "
+                "nominal_*: opt-in fallback using static nuScenes vehicle rig calibration (n008 Boston / n015 Singapore)."
+            ),
+            when_to_use="Keep 'auto' for normal CVAT ZIPs with calibration; pick 'nominal_nuscenes_auto' only for quick tests on ZIPs missing calibration files.",
+        ),
+        ParameterSpec(
             name="include_heading_pointer",
             label="Include 3D Heading Arrow Cuboid",
             type="bool",
@@ -223,54 +303,10 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         ),
     ]
 
-    def __init__(
-        self,
-        worker_python: Optional[str | Path] = None,
-        worker_script: Optional[str | Path] = None,
-        *,
-        use_builtin_pose_frustum: bool = True,
-    ) -> None:
-        self._worker_python = str(worker_python) if worker_python else None
-        self._worker_script = str(worker_script) if worker_script else None
-        self._use_builtin_pose_frustum = bool(use_builtin_pose_frustum)
-
-    def _resolve_worker_paths(self) -> Tuple[Optional[Path], Optional[Path]]:
-        py_raw = (
-            self._worker_python
-            if self._worker_python is not None
-            else os.environ.get("AUTOLABEL_LIDAR_WORKER_PYTHON", "").strip()
-        )
-        sc_raw = (
-            self._worker_script
-            if self._worker_script is not None
-            else os.environ.get("AUTOLABEL_LIDAR_WORKER_SCRIPT", "").strip()
-        )
-        py_path = Path(py_raw).expanduser() if py_raw else None
-        sc_path = Path(sc_raw).expanduser() if sc_raw else None
-        return py_path, sc_path
-
-    def _is_worker_configured(self) -> Tuple[bool, str]:
-        py_path, sc_path = self._resolve_worker_paths()
-        if py_path is None or sc_path is None:
-            return (
-                False,
-                "Disabled: no isolated 3D LiDAR worker environment "
-                "(AUTOLABEL_LIDAR_WORKER_PYTHON) or 3D point cloud checkpoint is configured.",
-            )
-        if not py_path.is_file() or not sc_path.is_file():
-            return (
-                False,
-                f"Disabled: configured isolated 3D LiDAR worker paths do not exist "
-                f"(python={py_path}, script={sc_path}).",
-            )
-        return True, ""
-
     def _is_builtin_available(self, local_models: LocalModelManager) -> Tuple[bool, str]:
-        if not self._use_builtin_pose_frustum:
-            return False, "Built-in Pose-Frustum-3D disabled for this adapter instance."
         pf_root = find_pose_frustum_root(local_models.settings.project_root)
         if pf_root is None:
-            return False, "pose-frustum-3d package not found in workspace."
+            return False, "pose_frustum package not found in workspace."
         seg_w = local_models.settings.weights_dir / "yolov8s-seg.pt"
         pose_w = local_models.settings.weights_dir / "yolov8s-pose.pt"
         if not seg_w.is_file():
@@ -284,19 +320,9 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             )
         return True, ""
 
-    def _has_explicit_worker_override(self) -> bool:
-        if self._worker_python is not None or self._worker_script is not None:
-            return True
-        return bool(
-            os.environ.get("AUTOLABEL_LIDAR_WORKER_PYTHON", "").strip()
-            and os.environ.get("AUTOLABEL_LIDAR_WORKER_SCRIPT", "").strip()
-        )
-
     def resolve_required_model_ids(
         self, params: Dict[str, Any], backend_type: BackendType
     ) -> List[str]:
-        if self._has_explicit_worker_override() or not self._use_builtin_pose_frustum:
-            return []
         return ["pose_frustum_dual_branch"]
 
     def describe_capability(
@@ -304,11 +330,10 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         task_meta: Optional[TaskMetadata],
         local_models: LocalModelManager,
     ) -> AdapterCapability:
-        worker_ok, worker_msg = self._is_worker_configured()
         builtin_ok, builtin_msg = self._is_builtin_available(local_models)
 
-        enabled = worker_ok or builtin_ok
-        disabled_msg = "" if enabled else (worker_msg if not self._use_builtin_pose_frustum else builtin_msg)
+        enabled = builtin_ok
+        disabled_msg = "" if enabled else builtin_msg
 
         return AdapterCapability(
             module_id=self.module_id,
@@ -325,7 +350,7 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             supported_data_types=self.supported_data_types,
             supported_backends=self.supported_backends,
             output_shape_types=self.output_shape_types,
-            required_models=["pose_frustum_dual_branch"] if builtin_ok and not worker_ok else [],
+            required_models=["pose_frustum_dual_branch"] if builtin_ok else [],
             parameters=self._PARAMETERS,
             uses_sequential_pipeline=self.uses_sequential_pipeline,
             enabled=enabled,
@@ -339,28 +364,24 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         backend_type: BackendType,
         local_models: LocalModelManager,
     ) -> PreflightReport:
-        worker_ok, worker_msg = self._is_worker_configured()
         builtin_ok, builtin_msg = self._is_builtin_available(local_models)
-        if not (worker_ok or builtin_ok):
-            msg = worker_msg if not self._use_builtin_pose_frustum else builtin_msg
-            return PreflightReport(compatible=False, warnings=[msg], summary=msg)
+        if not builtin_ok:
+            return PreflightReport(compatible=False, warnings=[builtin_msg], summary=builtin_msg)
         if not task_meta.labels:
             return PreflightReport(
                 compatible=False,
                 summary="CVAT task has zero labels defined.",
                 warnings=["Create 3D cuboid labels in the CVAT task before running inference."],
             )
-        if worker_ok and self._has_explicit_worker_override():
-            return PreflightReport(
-                compatible=True,
-                matched_labels=[lbl.name for lbl in task_meta.labels],
-                summary="Isolated 3D LiDAR worker environment verified.",
-            )
-
-        canonical_classes = [
-            "Car", "Van", "Truck", "Bus", "Pedestrian", "Cyclist",
-            "Bicycle", "Motorcycle", "Traffic Cone", "Barrier",
-        ]
+        guideline_profile = _normalize_guideline_profile(params)
+        nuscenes_native = guideline_profile == "nuscenes_native"
+        if nuscenes_native:
+            canonical_classes = list(NUSC_DET_CLASSES) + ["van", "cyclist"]
+        else:
+            canonical_classes = [
+                "Car", "Van", "Truck", "Bus", "Trailer", "Construction_vehicle",
+                "Pedestrian", "Cyclist", "Bicycle", "Motorcycle", "Barrier",
+            ]
         matched = sorted(
             {
                 m
@@ -374,33 +395,75 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                 "Task labels do not match standard 3D driving classes (Car, Van, Truck, Bus, Pedestrian, Cyclist, nuScenes classes). "
                 "Ensure at least one matching cuboid label exists on the CVAT task."
             )
+        elif nuscenes_native:
+            missing_nusc = [c for c in NUSC_DET_CLASSES if _resolve_3d_label(c, task_meta.labels) is None]
+            if missing_nusc:
+                warnings.append(
+                    f"Guideline 'nuscenes_native' expects 10 nuScenes classes, but this CVAT task has no label for: "
+                    f"{', '.join(missing_nusc)} (those detections will be skipped)."
+                )
+            moto_lbl = _resolve_3d_label("motorcycle", task_meta.labels)
+            bike_lbl = _resolve_3d_label("bicycle", task_meta.labels)
+            if moto_lbl is not None and moto_lbl == bike_lbl:
+                warnings.append(
+                    f"In 'nuscenes_native' mode, both 'motorcycle' and 'bicycle' map to the shared label '{moto_lbl}'."
+                )
         for w in missing_optional_weights(local_models.settings.project_root):
             warnings.append(f"weights/{w.file} is missing on this server: {w.without}.")
+
+        calibration_mode = str(params.get("calibration_mode") or "auto").strip().lower()
+        resolver = CalibrationResolver(local_models.settings.project_root)
+        cal_summary = resolver.inspect_task_calibration(
+            data_id=getattr(task_meta, "data_id", None),
+            active_frames=getattr(task_meta, "active_frames", []) or [],
+            frame_names=getattr(task_meta, "frame_names", {}) or {},
+            total_frames=int(getattr(task_meta, "total_frames", 0) or 0),
+            calibration_mode=calibration_mode,
+        )
+        warnings.extend(cal_summary.warnings)
+
+        compatible = bool(matched)
+        if not cal_summary.has_cameras:
+            compatible = False
+        elif cal_summary.source == "none" and cal_summary.matched_frames == 0:
+            compatible = False
+
+        if not matched:
+            summary = "No matching 3D cuboid labels found on CVAT task."
+        elif not cal_summary.has_cameras:
+            summary = "CVAT task ZIP has no camera images (related_images/) required by 2D->3D Frustum Auto-label."
+        elif cal_summary.source == "none" and cal_summary.matched_frames == 0:
+            summary = "No camera calibration found in task ZIP or .pcd headers."
+        else:
+            summary = f"nuScenes pipeline ready ({guideline_profile}): matched {len(matched)} CVAT label(s): {', '.join(matched)}."
+
         return PreflightReport(
-            compatible=bool(matched),
+            compatible=compatible,
             matched_labels=matched,
             warnings=warnings,
-            summary=(
-                f"nuScenes pipeline ready: matched {len(matched)} CVAT label(s): {', '.join(matched)}."
-                if matched
-                else "No matching 3D cuboid labels found on CVAT task."
-            ),
+            summary=summary,
+            calibration_summary=cal_summary.detail,
         )
 
     @staticmethod
     def _nuscenes_camera_paths(pc_path: Path) -> Dict[str, Path]:
         prefix = f"{pc_path.stem}_context_"
-        files = sorted(pc_path.parent.glob(f"{prefix}*.jpg"))
+        files = sorted(
+            p
+            for p in pc_path.parent.iterdir()
+            if p.is_file() and p.name.startswith(prefix) and p.suffix.lower() in _CAMERA_IMAGE_EXTS
+        ) if pc_path.parent.is_dir() else []
         if not files:
             return {}
         cam_upper_map = {c.upper(): c for c in NUSC_CAMERAS}
+        cams_by_len = [(c.upper(), c) for c in _NUSC_CAMERAS_BY_LEN]
         matched_paths: Dict[str, Path] = {}
         for fpath in files:
             suffix = fpath.stem[len(prefix) :].upper()
             if suffix in cam_upper_map:
                 matched_paths[cam_upper_map[suffix]] = fpath
                 continue
-            for cu, cname in cam_upper_map.items():
+            for cu, cname in cams_by_len:
                 if cu in suffix:
                     matched_paths[cname] = fpath
                     break
@@ -419,32 +482,30 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                 images[cname] = img
         return images
 
-    @staticmethod
+    @classmethod
     def _load_nuscenes_frame_calib(
+        cls,
         project_root: Path,
         fidx: int,
         fpath: Path,
         task_meta: TaskMetadata,
+        *,
+        resolver: Optional[CalibrationResolver] = None,
+        calibration_mode: str = "auto",
+        camera_stems: Tuple[str, ...] = (),
     ) -> Optional[NuScenesFrameCalib]:
-        calib: Optional[NuScenesFrameCalib] = None
-        try:
-            calib = parse_nuscenes_pcd_header(fpath.read_bytes()[:16384])
-        except OSError:
-            calib = None
-        if calib is None or calib.T_lidar_to_global is None or not calib.location:
-            raw_name = task_meta.frame_names.get(fidx, fpath.name)
-            sidecar = load_nuscenes_sidecar(project_root, _strip_pc_stem(raw_name))
-            if calib is None:
-                calib = sidecar
-            elif sidecar is not None:
-                if calib.T_lidar_to_global is None:
-                    calib.T_lidar_to_global = sidecar.T_lidar_to_global
-                if not calib.location:
-                    calib.location = sidecar.location
-                if calib.timestamp <= 0:
-                    calib.timestamp = sidecar.timestamp
-                calib.ego_forward_xy = sidecar.ego_forward_xy
-        return calib
+        active_resolver = resolver or CalibrationResolver(project_root)
+        raw_name = (getattr(task_meta, "frame_names", None) or {}).get(fidx, fpath.name)
+        resolved = active_resolver.resolve_frame(
+            frame_idx=fidx,
+            frame_name=raw_name,
+            pc_path=fpath,
+            data_id=getattr(task_meta, "data_id", None),
+            total_frames=int(getattr(task_meta, "total_frames", 0) or 0),
+            camera_stems=camera_stems,
+            calibration_mode=calibration_mode,
+        )
+        return resolved.calib if resolved is not None else None
 
     @staticmethod
     def _require_full_frame(
@@ -456,11 +517,13 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         """Every frame needs its calibration and camera images; there is no LiDAR-only fallback."""
         if calib is None or not calib.cameras:
             raise ConfigurationError(
-                f"Frame {fidx} ({fpath.name}) has no nuScenes calibration (# NUSCENES_* .pcd header or sidecar)."
+                f"Frame {fidx} ({fpath.name}) has no camera calibration. Include calib/*.json, nuScenes "
+                "metadata JSONs, or CVAT/Supervisely .jpg.json sidecars in the CVAT task ZIP (or embed "
+                "# NUSCENES_* in the .pcd header, or opt in to calibration_mode='nominal_nuscenes_auto')."
             )
         if not cam_images:
             raise ConfigurationError(
-                f"Frame {fidx} ({fpath.name}) has no camera images (<frame>_context_CAM_*.jpg)."
+                f"Frame {fidx} ({fpath.name}) has no camera images under related_images/."
             )
 
     def _predict_nuscenes_frame(
@@ -471,13 +534,26 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         params: Dict[str, Any],
         local_models: LocalModelManager,
         nusc_bundle: Tuple[NuScenesDetector2D, NuScenesFrustumPipeline],
+        *,
+        resolver: Optional[CalibrationResolver] = None,
     ) -> List[CuboidPrediction3D]:
         project_root = local_models.settings.project_root
         points_n, _ = load_pointcloud_and_calib(fpath, profile="nuscenes")
         if len(points_n) == 0:
             return []
 
-        calib = self._load_nuscenes_frame_calib(project_root, fidx, fpath, task_meta)
+        cam_paths = self._nuscenes_camera_paths(fpath)
+        cam_stems = tuple(p.stem for p in cam_paths.values())
+        calibration_mode = str(params.get("calibration_mode") or "auto").strip().lower()
+        calib = self._load_nuscenes_frame_calib(
+            project_root,
+            fidx,
+            fpath,
+            task_meta,
+            resolver=resolver,
+            calibration_mode=calibration_mode,
+            camera_stems=cam_stems,
+        )
 
         cam_images = self._collect_nuscenes_camera_images(fpath)
         self._require_full_frame(fidx, fpath, calib, cam_images)
@@ -498,7 +574,8 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         local_models: LocalModelManager,
     ) -> Tuple[NuScenesDetector2D, NuScenesFrustumPipeline]:
         project_root = local_models.settings.project_root
-        cfg = load_tuned_config()
+        guideline_profile = _normalize_guideline_profile(params)
+        cfg = load_tuned_config(guideline_profile=guideline_profile)
         if "enable_pose_branch" in params:
             cfg.enable_pose_branch = bool(params["enable_pose_branch"])
         if "enable_anti_flip" in params:
@@ -510,10 +587,13 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         if "min_vehicle_points" in params:
             cfg.min_vehicle_pts = max(0, int(params.get("min_vehicle_points") or 0))
 
-        det2d = NuScenesDetector2D(
+        backend_override, remote_target = resolve_run_on(params)
+        det2d = NuScenesDetector2D.from_env(
             project_root,
             local_models=local_models,
             enable_pose=cfg.enable_pose_branch,
+            backend_override=backend_override,
+            remote_target=remote_target,
         )
         pipeline = NuScenesFrustumPipeline(project_root, config=cfg)
         return det2d, pipeline
@@ -523,10 +603,16 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         frame_idx: int,
         preds: List[CuboidPrediction3D],
         task_meta: TaskMetadata,
+        *,
+        guideline_profile: str = "vf_guideline",
     ) -> List[IRRecord]:
         records: List[IRRecord] = []
         for idx, pred in enumerate(preds, start=1):
-            matched_label = _resolve_3d_label(pred.cls_type, task_meta.labels) if _labelled(pred) else None
+            matched_label = (
+                _resolve_3d_label(pred.cls_type, task_meta.labels)
+                if _labelled(pred, guideline_profile)
+                else None
+            )
             if matched_label is None:
                 continue
             records.append(
@@ -558,52 +644,6 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                 )
         return records
 
-    def _run_isolated_worker_frame(
-        self,
-        frame_idx: int,
-        image_path: Path,
-        task_meta: TaskMetadata,
-        params: Dict[str, Any],
-    ) -> List[IRRecord]:
-        py_path, sc_path = self._resolve_worker_paths()
-        configured, disabled_msg = self._is_worker_configured()
-        if not configured or py_path is None or sc_path is None:
-            raise ConfigurationError(disabled_msg)
-
-        runner = IsolatedWorkerRunner(py_path, sc_path)
-        response = runner.run(
-            {
-                "frame_idx": frame_idx,
-                "frame_path": str(image_path),
-                "task_id": task_meta.task_id,
-                "labels": [lbl.name for lbl in task_meta.labels],
-                "params": params,
-            }
-        )
-
-        label_lookup = {lbl.name.strip().lower(): lbl.name for lbl in task_meta.labels}
-        records: List[IRRecord] = []
-        for item in response.get("predictions", []):
-            raw_label = str(item.get("label", "")).strip()
-            matched_label = label_lookup.get(raw_label.lower())
-            if matched_label is None:
-                continue
-            points = [float(v) for v in item.get("points", [])]
-            if not points:
-                continue
-            conf = min(1.0, max(0.0, float(item.get("confidence", 1.0))))
-            records.append(
-                CanonicalShape(
-                    frame=frame_idx,
-                    label=matched_label,
-                    shape_type=ShapeType.CUBOID,
-                    points=points,
-                    confidence=conf,
-                    source_module=self.module_id,
-                )
-            )
-        return records
-
     def predict_frame(
         self,
         frame_idx: int,
@@ -616,14 +656,14 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         if backend_type != BackendType.LOCAL:
             raise ConfigurationError(f"Unsupported backend for LiDAR 3D adapter: {backend_type}")
 
-        if self._has_explicit_worker_override() or not self._use_builtin_pose_frustum:
-            return self._run_isolated_worker_frame(frame_idx, image_path, task_meta, params)
-
+        guideline_profile = _normalize_guideline_profile(params)
         nusc_bundle = self._build_nuscenes_pipeline(params, local_models)
         preds = self._predict_nuscenes_frame(
             frame_idx, image_path, task_meta, params, local_models, nusc_bundle
         )
-        return self._predictions_to_shapes(frame_idx, preds, task_meta)
+        return self._predictions_to_shapes(
+            frame_idx, preds, task_meta, guideline_profile=guideline_profile
+        )
 
     def predict_sequence(
         self,
@@ -639,18 +679,9 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
         if backend_type != BackendType.LOCAL:
             raise ConfigurationError(f"Unsupported backend for LiDAR 3D adapter: {backend_type}")
 
-        if self._has_explicit_worker_override() or not self._use_builtin_pose_frustum:
-            all_recs: List[IRRecord] = []
-            for fidx, fpath in frames:
-                if should_cancel is not None and should_cancel():
-                    raise CancelledError("3D LiDAR inference cancelled by user.")
-                recs = self._run_isolated_worker_frame(fidx, fpath, task_meta, params)
-                all_recs.extend(recs)
-                if on_frame_complete is not None:
-                    on_frame_complete(fidx, recs)
-            return all_recs
-
         output_mode = str(params.get("output_mode") or "tracks")
+        guideline_profile = _normalize_guideline_profile(params)
+        nuscenes_native = guideline_profile == "nuscenes_native"
         det2d, pipeline = nusc_bundle = self._build_nuscenes_pipeline(params, local_models)
         pipeline.reset()
 
@@ -661,15 +692,41 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
 
         project_root = local_models.settings.project_root
         global_conf = float(params.get("confidence", 0.0) or 0.0)
+        calibration_mode = str(params.get("calibration_mode") or "auto").strip().lower()
+        calib_resolver = CalibrationResolver(project_root)
 
         frame_records: List[Tuple[int, NuScenesFrameCalib, List[FrameCandidate3D]]] = []
         bev_cache: Dict[int, np.ndarray] = {}
         fill_points: Dict[int, np.ndarray] = {}
         static_fill = bool(params.get("static_fill", True)) and bool(pipeline.config.static_fill_classes)
         shape_heading = bool(pipeline.config.shape_heading_classes) and pipeline.config.enable_sequence_tracking
-        occlusion_rule = pipeline.config.occlusion_rule and pipeline.config.enable_sequence_tracking
-        fit_ground = bool(params.get("fit_ground", True)) and pipeline.config.fit_ground
+        occlusion_rule = (
+            (not nuscenes_native)
+            and pipeline.config.occlusion_rule
+            and pipeline.config.enable_sequence_tracking
+        )
+        fit_ground = bool(params.get("fit_ground", True)) and bool(pipeline.config.fit_ground)
+        fit_ground_tilt = bool(getattr(pipeline.config, "fit_ground_tilt", True)) and (not nuscenes_native)
         ground_points: Dict[int, np.ndarray] = {}
+
+        # When using a remote GPU backend, batch-upload the whole sequence's JPGs once (~0 extra RAM)
+        # instead of triggering one network round-trip per frame.
+        precomputed_dets: Optional[Dict[int, Dict[str, Any]]] = None
+        if det2d.prefers_batch and frames:
+            if should_cancel is not None and should_cancel():
+                raise CancelledError("nuScenes 3D sequence cancelled by user.")
+            seq_cam_paths: Dict[int, Dict[str, Path]] = {}
+            for fidx, fpath in frames:
+                cpaths = self._nuscenes_camera_paths(fpath)
+                if cpaths:
+                    seq_cam_paths[fidx] = cpaths
+            if seq_cam_paths:
+                logger.info(
+                    "Running batched remote 2D perception for %d frames (%d camera images)...",
+                    len(seq_cam_paths),
+                    sum(len(v) for v in seq_cam_paths.values()),
+                )
+                precomputed_dets = det2d.detect_sequence_paths(seq_cam_paths)
 
         for fidx, fpath in frames:
             if should_cancel is not None and should_cancel():
@@ -680,12 +737,25 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                     on_frame_complete(fidx, [])
                 continue
 
-            calib = self._load_nuscenes_frame_calib(project_root, fidx, fpath, task_meta)
-            cam_images = self._collect_nuscenes_camera_images(fpath)
-            self._require_full_frame(fidx, fpath, calib, cam_images)
+            cpaths = self._nuscenes_camera_paths(fpath)
+            cam_stems = tuple(p.stem for p in cpaths.values())
+            calib = self._load_nuscenes_frame_calib(
+                project_root,
+                fidx,
+                fpath,
+                task_meta,
+                resolver=calib_resolver,
+                calibration_mode=calibration_mode,
+                camera_stems=cam_stems,
+            )
+            if precomputed_dets is not None:
+                self._require_full_frame(fidx, fpath, calib, cpaths)  # type: ignore[arg-type]
+                dets_by_cam = precomputed_dets.pop(fidx, {})
+            else:
+                cam_images = self._collect_nuscenes_camera_images(fpath)
+                self._require_full_frame(fidx, fpath, calib, cam_images)
+                dets_by_cam = {cn: det2d.detect_image(im) for cn, im in cam_images.items()}
             assert calib is not None
-
-            dets_by_cam = {cn: det2d.detect_image(im) for cn, im in cam_images.items()}
             cands = pipeline.extract_frame_candidates(
                 points_n,
                 calib,
@@ -696,7 +766,7 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             bev_cache[fidx] = bev_keypoints(points_n)
             if static_fill or shape_heading or occlusion_rule:
                 fill_points[fidx] = thin_points(points_n)
-            if fit_ground:
+            if fit_ground or bool(getattr(pipeline.config, "enable_joint_track_refiner", False)):
                 ground_points[fidx] = np.asarray(points_n[:, :3], dtype=np.float32)
             if on_frame_complete is not None:
                 on_frame_complete(fidx, [])
@@ -726,7 +796,7 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             path_map = dict(frames)
             refined_map = {
                 fidx: self._predict_nuscenes_frame(
-                    fidx, path_map[fidx], task_meta, params, local_models, nusc_bundle
+                    fidx, path_map[fidx], task_meta, params, local_models, nusc_bundle, resolver=calib_resolver
                 )
                 for fidx, _cal, _cands in frame_records
             }
@@ -741,15 +811,23 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
 
         # Anchor-frame refinement, then dropping weak tracks, then removing boxes that collide
         # in a frame.
+        cleanup_cfg = SequenceCleanupConfig(
+            track_min_mean_conf={
+                **DEFAULT_TRACK_MIN_MEAN_CONF,
+                **(getattr(pipeline.config, "track_min_mean_conf", None) or {}),
+            }
+        )
         preds_by_frame = postprocess_sequence(
             preds_by_frame,
             anchor_refine=bool(params.get("track_anchor_refine", True)),
             filter_tracks=True,
+            config=cleanup_cfg,
+            asymmetric_overlaps=bool(getattr(pipeline.config, "asymmetric_overlap_resolution", False)),
         )
         path_map = dict(frames)
         frame_calibs = {f: cal for f, cal, _c in frame_records}
         image_getter = cached_image_getter(lambda f, cam: self._nuscenes_camera_paths(path_map[f]).get(cam))
-        if pipeline.config.barrier_fence_margin > 0.0:
+        if (not nuscenes_native) and pipeline.config.barrier_fence_margin > 0.0:
             clip_weights = resolve_nuscenes_2d_weights(project_root, local_models).get("clip")
             if clip_weights is None:
                 logger.warning("Barrier kind check skipped: offline CLIP weights not found")
@@ -770,8 +848,11 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                 pipeline.config.static_fill_classes,
             )
             logger.info("Static fill: %d boxes of standing tracks added to frames that missed them", n_filled)
-        # A person riding a bicycle / motorcycle belongs in the cycle's box, not in a pedestrian box beside it.
-        preds_by_frame = absorb_riders(preds_by_frame, margin_m=pipeline.config.rider_absorb_margin_m)
+        # Official nuScenes and VF guideline both include the seated rider inside the cycle box:
+        # VF uses margin 0.3 m; nuScenes native uses margin 0.0 m (only inside the cycle's own footprint).
+        rider_margin = float(getattr(pipeline.config, "rider_absorb_margin_m", -1.0))
+        if rider_margin > -1.0:
+            preds_by_frame = absorb_riders(preds_by_frame, margin_m=rider_margin)
         if pipeline.config.enable_sequence_tracking:
             # Needs track ids: without tracking every barrier would count as a one-frame track.
             preds_by_frame = clean_barrier_tracks(
@@ -782,11 +863,13 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             )
         camera_vote = None
         if pipeline.config.camera_heading_classes and pipeline.config.enable_sequence_tracking:
-            orient_weights = resolve_orient_weights(project_root)
-            if orient_weights is None:
-                logger.warning("Camera heading skipped: weights/orient_anything_small_crop.pt not found")
-            else:
-                camera_vote = make_camera_vote(get_voter(str(orient_weights)), frame_calibs, image_getter)
+            heading_voter = resolve_camera_heading_voter(
+                project_root,
+                backend=pipeline.config.camera_heading_backend,
+                explicit_weights=pipeline.config.camera_heading_weights or None,
+            )
+            if heading_voter is not None:
+                camera_vote = make_camera_vote(heading_voter, frame_calibs, image_getter)
         if shape_heading or camera_vote is not None:
             preds_by_frame, n_turned = orient_standing_tracks(
                 preds_by_frame,
@@ -796,15 +879,35 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                 ShapeHeadingConfig(
                     min_diff_m=pipeline.config.shape_heading_min_diff_m,
                     camera_margin=pipeline.config.camera_heading_margin,
+                    camera_weighted=pipeline.config.camera_heading_weighted,
+                    max_spread_m=pipeline.config.heading_standing_spread_m,
                 ),
                 camera_classes=pipeline.config.camera_heading_classes,
                 camera_vote=camera_vote,
             )
             logger.info("Heading of standing tracks: %d boxes turned to face the vehicle's front", n_turned)
+        if bool(getattr(pipeline.config, "enable_joint_track_refiner", False)) and pipeline.config.enable_sequence_tracking:
+            jr_cfg = joint_refiner_config_from_pipeline(pipeline.config)
+            preds_by_frame, jr_stats = refine_tracks_jointly(
+                preds_by_frame,
+                ground_points,
+                {f: cal.T_lidar_to_global for f, cal, _c in frame_records},
+                pipeline.config.class_priors,
+                pipeline.config.size_bounds,
+                cfg=jr_cfg,
+                frame_times_s={
+                    f: (float(cal.timestamp) * 1e-6 if cal.timestamp > 0 else 0.5 * idx)
+                    for idx, (f, cal, _c) in enumerate(frame_records)
+                },
+            )
+            logger.info("Joint L-BFGS track refiner: %s", jr_stats)
         if occlusion_rule:
             # Guideline 4.2: one id per object while it is hidden for at most 6 keyframes (interpolated, occluded),
             # a new id after a longer gap. Before the fit ground, so the interpolated boxes land on the road too.
-            occ_cfg = OcclusionConfig(max_occluded_frames=pipeline.config.max_occluded_frames)
+            occ_cfg = OcclusionConfig(
+                max_occluded_frames=pipeline.config.max_occluded_frames,
+                use_hermite=bool(getattr(pipeline.config, "enable_hermite_interp", False)),
+            )
             poses_g = {f: cal.T_lidar_to_global for f, cal, _c in frame_records}
             preds_by_frame, n_joined = stitch_track_pieces(preds_by_frame, poses_g, cfg=occ_cfg)
             preds_by_frame, n_occ, n_split = apply_occlusion_rule(
@@ -819,21 +922,50 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                 preds_by_frame,
                 ground_points,
                 {f: cal.T_lidar_to_global for f, cal, _c in frame_records},
+                tilt=fit_ground_tilt,
             )
             ground_points.clear()
-            logger.info("Fit ground: %d boxes moved onto the road", n_grounded)
+            logger.info("Fit ground (tilt=%s): %d boxes moved onto the road", fit_ground_tilt, n_grounded)
+        barrier_shift = float(getattr(pipeline.config, "barrier_radial_shift_m", 0.0) or 0.0)
+        if abs(barrier_shift) > 1e-6:
+            preds_by_frame = shift_boxes_radially(preds_by_frame, {"barrier": barrier_shift})
+        if pipeline.config.size_floor_factors and pipeline.config.enable_sequence_tracking:
+            preds_by_frame, n_grown = floor_box_sizes(
+                preds_by_frame,
+                pipeline.config.class_priors,
+                pipeline.config.size_floor_factors,
+                centre_classes=() if fit_ground else pipeline.config.size_floor_centre_classes,
+            )
+            logger.info("Size floor: %d boxes grown to their class prior", n_grown)
+        if bool(getattr(pipeline.config, "enable_track_conf_calibration", False)) and pipeline.config.enable_sequence_tracking:
+            preds_by_frame = calibrate_track_confidence(
+                preds_by_frame,
+                mean_blend=float(getattr(pipeline.config, "track_conf_mean_blend", 0.8)),
+                len_full=int(getattr(pipeline.config, "track_conf_len_full", 6)),
+                len_power=float(getattr(pipeline.config, "track_conf_len_power", 0.50)),
+                interp_scale=float(getattr(pipeline.config, "track_conf_interp_scale", 0.80)),
+                zero_pts_scale=float(getattr(pipeline.config, "track_conf_zero_pts_scale", 0.70)),
+            )
 
         for fidx, _fpath in frames:
             preds = preds_by_frame.get(fidx, [])
             if output_mode == "tracks":
                 for pred in preds:
-                    matched_label = _resolve_3d_label(pred.cls_type, task_meta.labels) if _labelled(pred) else None
+                    matched_label = (
+                        _resolve_3d_label(pred.cls_type, task_meta.labels)
+                        if _labelled(pred, guideline_profile)
+                        else None
+                    )
                     if matched_label is None:
                         continue
                     tid = pred.track_id if pred.track_id > 0 else -(len(tracks_by_id) + 1)
                     tracks_by_id.setdefault(tid, []).append((fidx, matched_label, pred))
             else:
-                all_shape_recs.extend(self._predictions_to_shapes(fidx, preds, task_meta))
+                all_shape_recs.extend(
+                    self._predictions_to_shapes(
+                        fidx, preds, task_meta, guideline_profile=guideline_profile
+                    )
+                )
 
         if output_mode != "tracks":
             return all_shape_recs

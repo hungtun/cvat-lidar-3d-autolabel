@@ -83,6 +83,9 @@ class SequenceConfig:
     min_inside_share: float = 0.3
     inside_margin_m: float = 0.3
     yaw_half_window: int = 2         # moving: sliding median of the heading over this many frames each side
+    # Paper A (arXiv:2609.34103): optional joint analytical L-BFGS-B pass before fit_ground_track.
+    use_joint_lbfgs: bool = False
+    lbfgs_optimize_size: bool = False
 
 
 @dataclass
@@ -286,7 +289,9 @@ def snap_sequence(
     pinned: Optional[set[int]] = None,
 ) -> SequenceResult:
     cfg = cfg or SequenceConfig()
-    snap_cfg = snap_cfg or SnapConfig()
+    # Multi-frame snap_sequence keeps variance yaw (avoids sparse-frame hull jitter during size lock)
+    # while benefiting from Paper B2 WYSIWYG 3D free-space ray-casting (+0.5% <0.3m, +0.004 BEV IoU).
+    snap_cfg = snap_cfg or SnapConfig(yaw_criterion="variance", free_space_weight=0.35)
     gcfg = gcfg or GroundConfig()
     pinned_frames = pinned or set()
     items = sorted(track, key=lambda b: b.frame)
@@ -344,6 +349,97 @@ def snap_sequence(
                 f.current = with_size(new[f.box.frame], size)
         if moved < cfg.converged_m:
             break
+
+    # 6b. Optional Paper A joint analytical L-BFGS-B pass across the whole track (keeps pinned frames locked).
+    if cfg.use_joint_lbfgs and len(frames) >= 2:
+        from app.modules.lidar_3d.joint_track_refiner import JointRefinerConfig, refine_tracks_jointly
+        from app.modules.lidar_3d.nuscenes_pipeline import DEFAULT_CLASS_PRIORS
+        from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D, box7_to_cvat_cuboid16
+
+        cls_name = limits.class_for_label(label) or label.strip().lower()
+        prior_map = dict(DEFAULT_CLASS_PRIORS)
+        if cls_name not in prior_map:
+            prior_map[cls_name] = [float(size[0]), float(size[1]), float(size[2])]
+        _c, rng = _class_ranges(label, frames[0].current, snap_cfg)
+        bounds_map = {
+            cls_name: (
+                float(min(rng[0, 0] / max(prior_map[cls_name][0], 1e-3), rng[1, 0] / max(prior_map[cls_name][1], 1e-3))),
+                float(max(rng[0, 1] / max(prior_map[cls_name][0], 1e-3), rng[1, 1] / max(prior_map[cls_name][1], 1e-3))),
+            )
+        }
+        preds_in: Dict[int, List[CuboidPrediction3D]] = {}
+        pts_in: Dict[int, np.ndarray] = {}
+        poses_in: Dict[int, Optional[np.ndarray]] = {}
+        times_in: Dict[int, float] = {}
+        for f in frames:
+            n = f.box.frame
+            b7 = [float(f.current[0]), float(f.current[1]), float(f.current[2]),
+                  float(f.current[3]), float(f.current[4]), float(f.current[5]), float(f.current[6])]
+            frame_preds = [
+                CuboidPrediction3D(
+                    cls_type=cls_name,
+                    cuboid_points=box7_to_cvat_cuboid16(b7),
+                    heading_points=None,
+                    confidence=0.85,
+                    track_id=1,
+                    occluded=(f.how != "snapped" and n not in pinned_frames),
+                    attributes={},
+                    num_pts=count_points(clouds[n], f.current),
+                )
+            ]
+            # Include neighboring boxes on the frame so without_boxes excludes neighbor points.
+            for ob in exclude_for(others, n, f.box.client_id):
+                ob7 = [float(ob[0]), float(ob[1]), float(ob[2]),
+                       float(ob[3]), float(ob[4]), float(ob[5]), float(ob[6])]
+                frame_preds.append(
+                    CuboidPrediction3D(
+                        cls_type="__other__",
+                        cuboid_points=box7_to_cvat_cuboid16(ob7),
+                        heading_points=None,
+                        confidence=1.0,
+                        track_id=None,
+                        occluded=False,
+                        attributes={},
+                        num_pts=0,
+                    )
+                )
+            preds_in[n] = frame_preds
+            pts_in[n] = clouds[n].points
+            poses_in[n] = clouds[n].pose
+            times_in[n] = float(n) * float(dt)
+        jr_cfg = JointRefinerConfig(
+            enabled_classes=(cls_name,),
+            optimize_static=False,
+            optimize_moving=True,
+            optimize_size=bool(cfg.lbfgs_optimize_size and not pinned_objs),
+            crop_margin_xy_m=0.35,
+            w_init_pos=0.05,
+            w_init_yaw=0.10,
+            max_center_shift_m=0.55,
+            min_pts_per_obs_frame=6,
+            min_total_pts=20,
+            use_free_space_verify=True,
+        )
+        refined_map, _jr_stats = refine_tracks_jointly(
+            preds_in,
+            pts_in,
+            poses_in,
+            prior_map,
+            bounds_map,
+            cfg=jr_cfg,
+            pinned_by_track={1: pinned_frames} if pinned_frames else None,
+            frame_times_s=times_in,
+        )
+        for f in frames:
+            if f.box.frame in pinned_frames:
+                continue
+            rp = refined_map[f.box.frame][0].cuboid_points
+            f.current = np.array(
+                [rp[0], rp[1], rp[2], rp[6], rp[7], rp[8], rp[5], f.current[7], f.current[8]],
+                dtype=np.float64,
+            )
+        if cfg.lbfgs_optimize_size and not pinned_objs:
+            size = (float(frames[0].current[3]), float(frames[0].current[4]), float(size[2]))
 
     # 7. Ground for the whole track (keeping manually pinned frames untouched).
     boxes = [ToolBox(f.box.client_id, label, f.box.frame, box9_to_points(f.current, f.box.points), f.box.server_id)

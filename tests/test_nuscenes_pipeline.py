@@ -961,6 +961,86 @@ class NuScenesPipelineTests(unittest.TestCase):
         self.assertEqual(len(cars), 1)
         self.assertLessEqual(cars[0].num_pts, 30)       # the 90 older points shape the box but do not count
 
+    def test_sparse_lidar_anchor_recovers_single_point_cone(self) -> None:
+        calib = _make_synthetic_calib()
+        ground = _sample_ground_plane()
+        # Single non-ground point on a traffic cone at (0.0, 15.0, -1.45), below min_cluster_pts_small=2
+        # (plus a distant background cluster elsewhere so the frame has >= 5 non-ground points overall).
+        cone_pt = np.array([[0.0, 15.0, -1.45, 1.0]], dtype=np.float32)
+        bg_pts = _sample_box_points(-25.0, -20.0, -1.0, 1.0, 1.0, 1.5, n=12)
+        cone_corners = _sample_box_points(0.0, 15.07, -1.47, 0.46, 0.47, 0.73, n=24)
+        det_box = _project_box2d(cone_corners[:, :3], calib.cameras["CAM_FRONT"])
+        points = np.vstack([ground, cone_pt, bg_pts])
+        dets = {"CAM_FRONT": [Det2D(cls_type="traffic_cone", box2d=det_box, confidence=0.80, branch="seg")]}
+
+        cfg_off = NuScenesPipelineConfig(enable_monocular_fallback=False, enable_sparse_lidar_anchor=False)
+        cands_off = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg_off).extract_frame_candidates(points, calib, dets)
+        self.assertEqual([c for c in cands_off if c.cls_type == "traffic_cone"], [])
+
+        cfg_on = NuScenesPipelineConfig(enable_monocular_fallback=False, enable_sparse_lidar_anchor=True)
+        cands_on = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg_on).extract_frame_candidates(points, calib, dets)
+        cones = [c for c in cands_on if c.cls_type == "traffic_cone"]
+        self.assertEqual(len(cones), 1)
+        self.assertEqual(cones[0].yaw_source, "lidar_sparse_prior")
+        self.assertAlmostEqual(float(cones[0].box7[1]), 15.07, delta=0.25)
+
+    def test_tracker_multi_frame_lookahead_links_sporadic_moving_bicycle(self) -> None:
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
+
+        # Bicycle moving along +Y at 4 m/s (2 m/frame @ 0.5 s), detected on frames 0, 1, 3, 4 (missed frame 2!).
+        # With lookahead=1, frame 0->1 cannot be confirmed by empty frame 2; with lookahead=3, frame 3 confirms it.
+        frames_in = []
+        for fidx in range(5):
+            cal = _make_synthetic_calib()
+            cal.T_lidar_to_global = np.eye(4, dtype=np.float64)
+            cal.timestamp = (fidx + 1) * 500_000
+            if fidx == 2:
+                frames_in.append((fidx, cal, []))
+                continue
+            cand = FrameCandidate3D(
+                cls_type="bicycle",
+                box7=np.array([2.0, 10.0 + 2.0 * fidx, -1.2, 1.8, 0.65, 1.22, -math.pi / 2.0]),
+                score2d=0.8, fused_conf=0.75, reproj_iou=0.6, num_pts=20, valid_kpts=0,
+                yaw_source="l_shape", flag_color="GREEN", branch_attr="B_pose_guided", camera="CAM_FRONT",
+            )
+            frames_in.append((fidx, cal, [cand]))
+
+        out_la1 = NuScenesGlobalTracker(NuScenesPipelineConfig(tracker_move_lookahead_frames=1)).refine_sequence(frames_in)
+        out_la3 = NuScenesGlobalTracker(NuScenesPipelineConfig(tracker_move_lookahead_frames=3)).refine_sequence(frames_in)
+        tids_la1 = {p.track_id for ps in out_la1.values() for p in ps}
+        tids_la3 = {p.track_id for ps in out_la3.values() for p in ps}
+        self.assertGreater(len(tids_la1), 1)
+        self.assertEqual(len(tids_la3), 1)
+        # Velocity-aligned heading flips the backwards (-pi/2) initial yaw to +pi/2 (+Y motion).
+        self.assertAlmostEqual(float(out_la3[0][0].cuboid_points[5]), math.pi / 2.0, delta=0.2)
+
+    def test_tracker_lookahead_does_not_merge_parked_motorcycle_row(self) -> None:
+        from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
+
+        # Parked row of 3 motorcycles at y=10, 12, 14 (all static!).
+        # Frame 0: bike A (y=10); Frame 1: bike B (y=12, A missed); Frame 2: A & B both seen (refutes moving!);
+        # Frame 3: bike C (y=14, A & B missed). Three-state lookahead must NOT merge A->B->C as a moving track!
+        def _mc(y: float) -> FrameCandidate3D:
+            return FrameCandidate3D(
+                cls_type="motorcycle",
+                box7=np.array([2.0, y, -1.0, 2.0, 0.7, 1.5, math.pi / 2.0]),
+                score2d=0.85, fused_conf=0.80, reproj_iou=0.6, num_pts=25, valid_kpts=0,
+                yaw_source="l_shape", flag_color="GREEN", branch_attr="B_pose_guided", camera="CAM_FRONT",
+            )
+
+        dets_per_f = [[_mc(10.0)], [_mc(12.0)], [_mc(10.0), _mc(12.0)], [_mc(14.0)]]
+        frames_in = []
+        for fidx, cs in enumerate(dets_per_f):
+            cal = _make_synthetic_calib()
+            cal.T_lidar_to_global = np.eye(4, dtype=np.float64)
+            cal.timestamp = (fidx + 1) * 500_000
+            frames_in.append((fidx, cal, cs))
+
+        out = NuScenesGlobalTracker(NuScenesPipelineConfig(tracker_move_lookahead_frames=3)).refine_sequence(frames_in)
+        # Frame 2 must still have 2 distinct tracks (A and B never merged into one moving track).
+        self.assertEqual(len({p.track_id for p in out[2]}), 2)
+        self.assertNotEqual(out[0][0].track_id, out[1][0].track_id)
+
 
 if __name__ == "__main__":
     unittest.main()

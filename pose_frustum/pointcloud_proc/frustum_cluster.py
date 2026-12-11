@@ -105,6 +105,8 @@ class FrustumDBSCANClusterer:
         frustum_pts_3d: np.ndarray,
         frustum_pts_2d: np.ndarray,
         box2d: np.ndarray,
+        *,
+        labels_override: Optional[np.ndarray] = None,
     ) -> FrustumClusterResult:
         """
         Chạy thuật toán DBSCAN trên các điểm trong Frustum và chọn cụm thuộc về đối tượng mục tiêu.
@@ -127,17 +129,21 @@ class FrustumDBSCANClusterer:
                 frustum_pts_3d, frustum_pts_2d, frustum_pts_3d, frustum_pts_2d, labels, 0
             )
 
-        # Thuật toán DBSCAN trong không gian 3D (nén nhẹ trục Z để các vòng quét LiDAR dọc cơ thể dễ liên kết)
-        scaled_xyz = frustum_pts_3d[:, :3].copy()
-        scaled_xyz[:, 2] *= 0.65
-        db = DBSCAN(eps=self.eps, min_samples=self.min_samples).fit(scaled_xyz)
-        labels = db.labels_
+        if labels_override is not None and len(labels_override) == len(frustum_pts_3d):
+            labels = np.asarray(labels_override, dtype=int)
+        else:
+            # Thuật toán DBSCAN trong không gian 3D (nén nhẹ trục Z để các vòng quét LiDAR dọc cơ thể dễ liên kết)
+            scaled_xyz = frustum_pts_3d[:, :3].copy()
+            scaled_xyz[:, 2] *= 0.65
+            db = DBSCAN(eps=self.eps, min_samples=self.min_samples).fit(scaled_xyz)
+            labels = db.labels_
 
         unique_labels = [lbl for lbl in np.unique(labels) if lbl != -1]
         if not unique_labels:
-            # Nếu mọi điểm đều quá thưa, giữ nguyên tập điểm Frustum
+            # Nếu mọi điểm đều quá thưa, giữ nguyên tập điểm Frustum (gán nhãn 0 khớp selected_cluster_id=0)
+            keep_labels = np.zeros(len(frustum_pts_3d), dtype=int)
             return FrustumClusterResult(
-                frustum_pts_3d, frustum_pts_2d, frustum_pts_3d, frustum_pts_2d, labels, 0
+                frustum_pts_3d, frustum_pts_2d, frustum_pts_3d, frustum_pts_2d, keep_labels, 0
             )
 
         box_cx = 0.5 * (box2d[0] + box2d[2])

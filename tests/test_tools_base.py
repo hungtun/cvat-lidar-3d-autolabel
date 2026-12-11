@@ -196,9 +196,12 @@ class PointCloudCacheTests(unittest.TestCase):
             zf.writestr("pointcloud/f.pcd", _pcd(np.zeros((2, 4)), _pose()))
         self.assertEqual(parse_frame(1, 0, buf.getvalue()).points.shape, (2, 3))
 
-    def test_a_frame_without_pose_is_an_error(self) -> None:
+    def test_a_frame_without_pose_falls_back_cleanly_and_invalid_pcd_errors(self) -> None:
+        cloud = parse_frame(1, 4, _pcd(np.zeros((2, 4)), None))
+        self.assertEqual(cloud.pose_source, "missing")
+        np.testing.assert_allclose(cloud.pose, np.eye(4))
         with self.assertRaisesRegex(FrameDataError, "NUSCENES_POSE"):
-            parse_frame(1, 4, _pcd(np.zeros((2, 4)), None))
+            parse_frame(1, 4, _pcd(np.zeros((2, 4)), None), require_pose=True)
         with self.assertRaisesRegex(FrameDataError, "not a PCD"):
             parse_frame(1, 4, b"\xff\xd8 not a point cloud")
 
@@ -226,10 +229,25 @@ class PointCloudCacheTests(unittest.TestCase):
         self.assertEqual((stats["frames"], stats["hits"]), (3, 1))
 
     def test_one_bad_frame_fails_the_call(self) -> None:
-        frames = {0: _pcd(np.zeros((1, 4)), _pose()), 1: _pcd(np.zeros((1, 4)), None)}
+        frames = {0: _pcd(np.zeros((1, 4)), _pose()), 1: b"\xff\xd8 corrupt payload"}
         cache = PointCloudCache(lambda: _FakeClient(frames, []), workers=2)
         with self.assertRaisesRegex(FrameDataError, "frame 1"):
             cache.get_many(2, [0, 1])
+
+    def test_plain_pcd_uses_identity_for_single_frame_and_icp_for_multi_frame(self) -> None:
+        rng = np.random.default_rng(7)
+        pts0 = np.column_stack([rng.uniform(4.0, 20.0, 120), rng.uniform(-10.0, 10.0, 120), rng.uniform(0.5, 2.0, 120), np.ones(120)])
+        pts1 = pts0.copy()
+        pts1[:, 0] -= 1.0  # ego moved +1m along +x
+        frames = {0: _pcd(pts0, None), 1: _pcd(pts1, None)}
+        cache = PointCloudCache(lambda: _FakeClient(frames, []), workers=2)
+        single = cache.get(5, 0)
+        self.assertEqual(single.pose_source, "identity")
+        np.testing.assert_allclose(single.pose, np.eye(4))
+        both = cache.get_many(5, [0, 1])
+        self.assertEqual(both[0].pose_source, "ego_motion_icp")
+        self.assertEqual(both[1].pose_source, "ego_motion_icp")
+        self.assertEqual(cache.job_pose_source(5), "ego_motion_icp")
 
 
 class SizeLimitsTests(unittest.TestCase):
@@ -305,6 +323,7 @@ class ToolsApiTests(unittest.TestCase):
         state.frames[(620, 0)] = _pcd(cloud, _pose(500.0, 200.0, 0.1))
         state.frames[(620, 1)] = _pcd(cloud, _pose(501.0, 200.0, 0.1))
         state.frames[(620, 2)] = _pcd(cloud, None)
+        state.frames[(620, 3)] = b"\xff\xd8 not a pcd"
         settings = load_settings(root_dir=PROJECT_ROOT)
         settings.workspaces_dir = Path(self._tmp.name) / "ws"
         settings.cvat_host = "http://cvat.mock.local"
@@ -349,9 +368,13 @@ class ToolsApiTests(unittest.TestCase):
         self.assertEqual(self.container.point_clouds.stats()["misses"], 2)
 
     def test_errors_are_explicit(self) -> None:
-        missing_pose = self.tc.post("/api/tools/raise-test", json={"job_id": self.JOB, "boxes": self._boxes([2])})
-        self.assertEqual(missing_pose.status_code, 400)
-        self.assertIn("NUSCENES_POSE", missing_pose.json()["detail"])
+        # Frame 2 has no # NUSCENES_POSE header: single-frame tool still succeeds cleanly using identity pose.
+        plain_ok = self.tc.post("/api/tools/raise-test", json={"job_id": self.JOB, "boxes": self._boxes([2])})
+        self.assertEqual(plain_ok.status_code, 200, plain_ok.text)
+        # Non-PCD payloads still fail explicitly with HTTP 400.
+        bad_pcd = self.tc.post("/api/tools/raise-test", json={"job_id": self.JOB, "boxes": self._boxes([3])})
+        self.assertEqual(bad_pcd.status_code, 400)
+        self.assertIn("not a PCD", bad_pcd.json()["detail"])
         self.assertEqual(self.tc.post("/api/tools/nope", json={"job_id": self.JOB}).status_code, 404)
         bad_points = self._boxes([0])
         bad_points[0]["points"] = [1.0, 2.0]
@@ -360,6 +383,16 @@ class ToolsApiTests(unittest.TestCase):
             "job_id": self.JOB, "boxes": self._boxes([0]), "options": {"dz": 5},
         })
         self.assertEqual(too_far.status_code, 400)
+
+    def test_job_metadata_endpoint_returns_poses(self) -> None:
+        res = self.tc.get(f"/api/tools/job-metadata/{self.JOB}", params={"frames": "0,1"})
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["job_id"], self.JOB)
+        self.assertEqual(body["task_id"], 620)
+        self.assertEqual(body["pose_source"], "pcd_header")
+        self.assertEqual(sorted(body["poses"].keys()), ["0", "1"])
+        self.assertEqual(len(body["poses"]["0"]), 16)
 
     def test_check_id_and_reviewed_pairs(self) -> None:
         boxes = [

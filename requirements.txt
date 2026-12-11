@@ -7,7 +7,8 @@ pydantic>=2.0.0
 cvat-sdk==2.82.0
 
 # ML / Inference & Tracking
-ultralytics>=8.3.0
+ultralytics>=8.4.210,<8.5  # YOLO26 needs >=8.4; host .venv 8.4.210, Docker image 8.4.231 (2026-12-10)
+onnxruntime>=1.19.0
 opencv-python>=4.8.0
 numpy>=1.26.0
 scipy>=1.11.0

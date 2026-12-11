@@ -81,11 +81,95 @@ def _scale_error_ase(p_box: Sequence[float], g_box: Sequence[float]) -> float:
     return float(1.0 - inter / max(1e-9, union))
 
 
+def _axial_err(err_rad: float) -> float:
+    """Heading error folded to the box axis (mod 180 deg): separates a tilted body axis from a 180-deg flip."""
+    err = abs(float(err_rad))
+    return min(err, abs(math.pi - err))
+
+
 def _orientation_error_aoe(p_yaw: float, g_yaw: float, cls_name: str) -> float:
     diff = abs(wrap_angle(float(p_yaw) - float(g_yaw)))
     if cls_name == "barrier":
         diff = min(diff, abs(math.pi - diff))
     return float(diff)
+
+
+def _rect_corners_ccw(cx: float, cy: float, l: float, w: float, yaw: float) -> List[Tuple[float, float]]:
+    """4 BEV corners of an oriented rectangle in counter-clockwise order."""
+    hl, hw = 0.5 * l, 0.5 * w
+    c, s = math.cos(yaw), math.sin(yaw)
+    return [
+        (cx + c * hl - s * (-hw), cy + s * hl + c * (-hw)),
+        (cx + c * hl - s * hw, cy + s * hl + c * hw),
+        (cx + c * (-hl) - s * hw, cy + s * (-hl) + c * hw),
+        (cx + c * (-hl) - s * (-hw), cy + s * (-hl) + c * (-hw)),
+    ]
+
+
+def _clip_convex_polygon(
+    subject: List[Tuple[float, float]], clip: List[Tuple[float, float]]
+) -> List[Tuple[float, float]]:
+    """Sutherland-Hodgman clipping of a CCW convex polygon by a CCW clip polygon."""
+    output = subject
+    for i in range(len(clip)):
+        if not output:
+            return []
+        ax, ay = clip[i]
+        bx, by = clip[(i + 1) % len(clip)]
+        ex, ey = bx - ax, by - ay
+        inp = output
+        output = []
+        sx, sy = inp[-1]
+        s_in = ex * (sy - ay) - ey * (sx - ax) >= -1e-12
+        for px, py in inp:
+            p_in = ex * (py - ay) - ey * (px - ax) >= -1e-12
+            if p_in != s_in:
+                dx, dy = px - sx, py - sy
+                denom = ex * dy - ey * dx
+                if abs(denom) > 1e-15:
+                    t = (ex * (ay - sy) - ey * (ax - sx)) / denom
+                    output.append((sx + t * dx, sy + t * dy))
+            if p_in:
+                output.append((px, py))
+            sx, sy, s_in = px, py, p_in
+    return output
+
+
+def _poly_area(pts: Sequence[Tuple[float, float]]) -> float:
+    n = len(pts)
+    if n < 3:
+        return 0.0
+    area = 0.0
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        area += x1 * y2 - x2 * y1
+    return 0.5 * abs(area)
+
+
+def rotated_iou_3d(b1: Sequence[float], b2: Sequence[float]) -> float:
+    """Exact upright rotated 3D IoU for two ``[cx, cy, cz, l, w, h, yaw]`` boxes."""
+    x1, y1, z1, l1, w1, h1, yaw1 = (float(v) for v in b1[:7])
+    x2, y2, z2, l2, w2, h2, yaw2 = (float(v) for v in b2[:7])
+    if l1 <= 0.0 or w1 <= 0.0 or h1 <= 0.0 or l2 <= 0.0 or w2 <= 0.0 or h2 <= 0.0:
+        return 0.0
+    # Fast bounding-sphere / Z rejection before polygon clipping.
+    z_ov = min(z1 + 0.5 * h1, z2 + 0.5 * h2) - max(z1 - 0.5 * h1, z2 - 0.5 * h2)
+    if z_ov <= 0.0:
+        return 0.0
+    r1 = 0.5 * math.hypot(l1, w1)
+    r2 = 0.5 * math.hypot(l2, w2)
+    if math.hypot(x1 - x2, y1 - y2) >= r1 + r2:
+        return 0.0
+    p1 = _rect_corners_ccw(x1, y1, l1, w1, yaw1)
+    p2 = _rect_corners_ccw(x2, y2, l2, w2, yaw2)
+    inter_poly = _clip_convex_polygon(p1, p2)
+    inter_bev = _poly_area(inter_poly)
+    if inter_bev <= 0.0:
+        return 0.0
+    inter_vol = inter_bev * z_ov
+    union_vol = l1 * w1 * h1 + l2 * w2 * h2 - inter_vol
+    return float(max(0.0, min(1.0, inter_vol / max(1e-12, union_vol))))
 
 
 def _gt_speed(gt: Dict[str, Any]) -> Optional[float]:
@@ -176,6 +260,7 @@ def _accumulate_matches(
                     "range_m": _box_range_m(g_box),
                     "orient_err": float(orient_errs[idx]),
                     "speed": gt_speed_per_frame[fid][best_j],
+                    "iou_3d": rotated_iou_3d(p_box, g_box),
                 })
         else:
             fp[idx] = 1.0
@@ -245,6 +330,7 @@ def evaluate_nuscenes(
     class_ates: List[float] = []
     class_ases: List[float] = []
     class_aoes: List[float] = []
+    class_ious: List[float] = []
 
     total_tp_2m = 0
     total_fp_2m = 0
@@ -252,6 +338,8 @@ def evaluate_nuscenes(
     total_pred_all = 0
     all_tp_details: List[Dict[str, Any]] = []
     vru_tp_details: List[Dict[str, Any]] = []
+    all_iou_3d: List[float] = []
+    all_yaw_rad: List[float] = []
 
     for cls_name in classes:
         aps_by_dist: Dict[str, float] = {}
@@ -296,6 +384,16 @@ def evaluate_nuscenes(
             aps_by_dist[f"{d_th:.1f}m"] = round(ap_d, 4)
             ap_vals.append(ap_d)
 
+        cls_ious = [float(d["iou_3d"]) for d in tp_details]
+        all_iou_3d.extend(cls_ious)
+        cls_axial = [_axial_err(d["orient_err"]) for d in tp_details] if cls_name != "traffic_cone" else []
+        if cls_name != "traffic_cone":
+            all_yaw_rad.extend(float(d["orient_err"]) for d in tp_details)
+        iou3d_mean = float(np.mean(cls_ious)) if cls_ious else 0.0
+        iou3d_med = float(np.median(cls_ious)) if cls_ious else 0.0
+        rec_iou025 = float(sum(1 for v in cls_ious if v >= 0.25) / n_gt) if n_gt > 0 else 0.0
+        rec_iou050 = float(sum(1 for v in cls_ious if v >= 0.50) / n_gt) if n_gt > 0 else 0.0
+
         cls_ap = float(np.mean(ap_vals)) if n_gt > 0 else 0.0
         if n_gt > 0:
             class_aps.append(cls_ap)
@@ -303,6 +401,8 @@ def evaluate_nuscenes(
             class_ases.append(ase)
             if aoe is not None:
                 class_aoes.append(aoe)
+            if cls_ious:
+                class_ious.append(iou3d_mean)
 
         total_tp_2m += tp_count
         total_fp_2m += fp_count
@@ -323,6 +423,12 @@ def evaluate_nuscenes(
             "ate": round(ate, 4),
             "ase": round(ase, 4),
             "aoe": None if aoe is None else round(aoe, 4),
+            "yaw_err_deg": None if aoe is None else round(math.degrees(aoe), 2),
+            "axial_yaw_err_median_deg": round(math.degrees(float(np.median(cls_axial))), 2) if cls_axial else None,
+            "iou_3d_mean": round(iou3d_mean, 4) if cls_ious else None,
+            "iou_3d_median": round(iou3d_med, 4) if cls_ious else None,
+            "recall_iou3d_025": round(rec_iou025, 4),
+            "recall_iou3d_050": round(rec_iou050, 4),
             "flip": flip,
         }
 
@@ -357,6 +463,16 @@ def evaluate_nuscenes(
         "mATE": round(mATE, 4),
         "mASE": round(mASE, 4),
         "mAOE": round(mAOE, 4),
+        "mAOE_deg": round(math.degrees(mAOE), 2),
+        "yaw_err_mean_deg": round(math.degrees(float(np.mean(all_yaw_rad))), 2) if all_yaw_rad else None,
+        "axial_yaw_err_median_deg": (
+            round(math.degrees(float(np.median([_axial_err(v) for v in all_yaw_rad]))), 2) if all_yaw_rad else None
+        ),
+        "mIoU_3d": round(float(np.mean(class_ious)), 4) if class_ious else 0.0,
+        "iou_3d_mean": round(float(np.mean(all_iou_3d)), 4) if all_iou_3d else 0.0,
+        "iou_3d_median": round(float(np.median(all_iou_3d)), 4) if all_iou_3d else 0.0,
+        "recall_iou3d_025": round(sum(1 for v in all_iou_3d if v >= 0.25) / max(1, total_gt_all), 4),
+        "recall_iou3d_050": round(sum(1 for v in all_iou_3d if v >= 0.50) / max(1, total_gt_all), 4),
         "NDS_proxy": round(nds_proxy, 4),
         "flip": _flip_stats(all_tp_details),
         "flip_vru": _flip_stats(vru_tp_details),
@@ -366,30 +482,39 @@ def evaluate_nuscenes(
 
 def format_eval_table(metrics: Dict[str, Any], title: str = "nuScenes Evaluation") -> str:
     """Format an evaluation summary dict into an aligned ASCII table."""
+    iou3d_hdr = ""
+    if "iou_3d_mean" in metrics:
+        iou3d_hdr = (
+            f" | IoU3D={metrics['iou_3d_mean']:.3f} (med {metrics.get('iou_3d_median', 0.0):.3f})"
+            f" R@0.5={metrics.get('recall_iou3d_050', 0.0):.3f}"
+        )
     lines = [
         f"=== {title} ({metrics['frames']} frames) ===",
         (
             f"NDS_proxy={metrics['NDS_proxy']:.4f} | mAP={metrics['mAP']:.4f} | "
-            f"mATE={metrics['mATE']:.3f}m | mASE={metrics['mASE']:.3f} | mAOE={metrics['mAOE']:.3f}rad | "
+            f"mATE={metrics['mATE']:.3f}m | mASE={metrics['mASE']:.3f} | "
+            f"mAOE={metrics['mAOE']:.3f}rad ({math.degrees(metrics['mAOE']):.1f}deg){iou3d_hdr} | "
             f"P@2m={metrics['precision_2m']:.3f} R@2m={metrics['recall_2m']:.3f} F1@2m={metrics['f1_2m']:.3f} "
             f"(TP={metrics['tp_2m']}/{metrics['gt_total']} pred={metrics['pred_total']})"
         ),
         (
             f"{'Class':<22} {'GT':>4} {'Pred':>5} {'TP':>4} {'P@2m':>6} {'R@2m':>6} "
-            f"{'F1@2m':>6} {'AP':>6} {'ATE':>6} {'ASE':>6} {'AOE':>6} {'Flip%':>6}"
+            f"{'F1@2m':>6} {'AP':>6} {'IoU3D':>6} {'ATE':>6} {'ASE':>6} {'AOE':>6} {'Flip%':>6}"
         ),
-        "-" * 99,
+        "-" * 106,
     ]
     for cls_name, row in metrics["per_class"].items():
         if row["gt_count"] == 0 and row["pred_count"] == 0:
             continue
         aoe_str = "  n/a" if row["aoe"] is None else f"{row['aoe']:6.3f}"
+        iou_v = row.get("iou_3d_mean")
+        iou_str = "  n/a" if iou_v is None else f"{iou_v:6.3f}"
         flip = row.get("flip")
         flip_str = "   n/a" if not flip or flip["flip_rate"] is None else f"{100 * flip['flip_rate']:6.1f}"
         lines.append(
             f"{cls_name:<22} {row['gt_count']:4d} {row['pred_count']:5d} {row['tp_2m']:4d} "
             f"{row['precision_2m']:6.3f} {row['recall_2m']:6.3f} {row['f1_2m']:6.3f} "
-            f"{row['ap']:6.3f} {row['ate']:6.3f} {row['ase']:6.3f} {aoe_str} {flip_str}"
+            f"{row['ap']:6.3f} {iou_str} {row['ate']:6.3f} {row['ase']:6.3f} {aoe_str} {flip_str}"
         )
     for key, name in (("flip", "all classes"), ("flip_vru", "pedestrian + 2-wheelers")):
         stats = metrics.get(key)

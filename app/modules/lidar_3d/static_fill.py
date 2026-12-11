@@ -197,6 +197,11 @@ class ShapeHeadingConfig:
     min_diff_m: float = 0.05
     # Camera vote: the track's mean p_front must be this far from 0.5 to decide.
     camera_margin: float = 0.1
+    # Weight each box's vote by how sure it is (|p_front - 0.5|). The DINOv2 preprocessing keeps the middle square
+    # of a crop, so a side view of a long vehicle loses both ends and gives a vote near 0.5 or a wrong sure one,
+    # while end-on views keep the whole vehicle; a plain mean lets the many unsure side views drown the sure ones
+    # (docs/TRACKING.md, section 24).
+    camera_weighted: bool = False
 
 
 def _shape_front_sign(
@@ -303,8 +308,14 @@ def orient_standing_tracks(
         ref = float(box_w[6])
         sign = 0
         if votes.get(t):
-            q = [pf if abs(_wrap(float(world[j][6]) - ref)) <= math.pi / 2.0 else 1.0 - pf for j, pf in votes[t]]
-            mean_q = float(np.mean(q))
+            q = np.array(
+                [pf if abs(_wrap(float(world[j][6]) - ref)) <= math.pi / 2.0 else 1.0 - pf for j, pf in votes[t]]
+            )
+            if cfg.camera_weighted:
+                w = np.abs(q - 0.5) + 1e-6
+                mean_q = float(np.sum(w * q) / np.sum(w))
+            else:
+                mean_q = float(np.mean(q))
             sign = 1 if mean_q > 0.5 + cfg.camera_margin else -1 if mean_q < 0.5 - cfg.camera_margin else 0
         if sign == 0 and cls in shape_cls:
             sign = _shape_front_sign(box_w, points_by_frame, used_poses, cfg)

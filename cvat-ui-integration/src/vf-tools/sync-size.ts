@@ -295,7 +295,7 @@ export async function runApplyFromReference(
     const refPose = poses.get(refFrame) ?? null;
     if ((mode === 'full-global' || mode === 'orientation-global') && !refPose) {
         throw new Error(
-            `Frame ${refFrame} does not carry a LiDAR-to-World pose header (# NUSCENES_POSE). Use "Sync size to all" instead.`,
+            `Frame ${refFrame} does not carry a LiDAR-to-World pose (neither in the PCD header nor from the auto-label service). Use "Sync size to all" instead.`,
         );
     }
 

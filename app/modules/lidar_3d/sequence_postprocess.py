@@ -138,11 +138,18 @@ def filter_weak_tracks(
 
 def resolve_overlaps(
     preds_by_frame: Dict[int, List[CuboidPrediction3D]],
+    *,
+    asymmetric: bool = False,
 ) -> Dict[int, List[CuboidPrediction3D]]:
     """Per frame, keep the stronger of every pair of physically colliding cuboids.
 
     Strength: boxes with LiDAR points first, then the track's mean confidence (+0.15 for tracks
     of 3+ frames), then the box's own confidence.
+
+    When ``asymmetric=True``, small scene elements (barrier, traffic_cone, pedestrian) never
+    suppress a rigid vehicle, and a barrier never suppresses a two-wheeler — matching
+    ``apply_strict_non_overlap_nms`` so a high-confidence barrier beside a construction vehicle
+    or bicycle does not delete the larger object.
     """
     stats = _track_stats(preds_by_frame)
     out: Dict[int, List[CuboidPrediction3D]] = {}
@@ -158,7 +165,19 @@ def resolve_overlaps(
 
         kept: List[int] = []
         for i in sorted(range(len(preds)), key=strength, reverse=True):
-            if all(not boxes_conflict(preds[i].cls_type, boxes[i], preds[k].cls_type, boxes[k]) for k in kept):
+            gi = _group(preds[i].cls_type)
+            blocked = False
+            for k in kept:
+                if asymmetric:
+                    gk = _group(preds[k].cls_type)
+                    if gi == "vehicle" and gk in ("barrier", "traffic_cone", "pedestrian"):
+                        continue
+                    if gi == "two_wheeler" and gk == "barrier":
+                        continue
+                if boxes_conflict(preds[i].cls_type, boxes[i], preds[k].cls_type, boxes[k]):
+                    blocked = True
+                    break
+            if not blocked:
                 kept.append(i)
         out[fidx] = [preds[i] for i in sorted(kept)]
     return out
@@ -170,6 +189,7 @@ def postprocess_sequence(
     anchor_refine: bool = True,
     filter_tracks: bool = True,
     config: Optional[SequenceCleanupConfig] = None,
+    asymmetric_overlaps: bool = False,
 ) -> Dict[int, List[CuboidPrediction3D]]:
     """Anchor-frame refinement, weak-track filter, then overlap resolution."""
     out = preds_by_frame
@@ -177,7 +197,84 @@ def postprocess_sequence(
         out = refine_tracks_with_anchor_frame(out)
     if filter_tracks:
         out = filter_weak_tracks(out, config)
-    return resolve_overlaps(out)
+    return resolve_overlaps(out, asymmetric=asymmetric_overlaps)
+
+
+def shift_boxes_radially(
+    preds_by_frame: Dict[int, List[CuboidPrediction3D]],
+    shifts_by_class: Dict[str, float],
+) -> Dict[int, List[CuboidPrediction3D]]:
+    """Shift box XY centres radially away from the LiDAR origin by a per-class offset (metres).
+
+    Compensates single-surface front-face bias (e.g. barriers where LiDAR only illuminates the
+    near face of a ~0.62 m block) after tracking without affecting the 2D reprojection gate.
+    """
+    active = {k.strip().lower(): float(v) for k, v in shifts_by_class.items() if abs(float(v)) > 1e-6}
+    if not active:
+        return preds_by_frame
+    out: Dict[int, List[CuboidPrediction3D]] = {}
+    for fidx, preds in preds_by_frame.items():
+        row: List[CuboidPrediction3D] = []
+        for p in preds:
+            dr = active.get(p.cls_type.strip().lower(), 0.0)
+            if abs(dr) <= 1e-6:
+                row.append(p)
+                continue
+            box = cuboid_to_box7(p)
+            r = math.hypot(float(box[0]), float(box[1]))
+            if r > 0.5:
+                box[0] += dr * (float(box[0]) / r)
+                box[1] += dr * (float(box[1]) / r)
+                row.append(
+                    replace(
+                        p,
+                        cuboid_points=box7_to_cvat_cuboid16(box),
+                        heading_points=(
+                            box7_to_heading_cuboid16(box) if p.heading_points is not None else None
+                        ),
+                    )
+                )
+            else:
+                row.append(p)
+        out[fidx] = row
+    return out
+
+
+def calibrate_track_confidence(
+    preds_by_frame: Dict[int, List[CuboidPrediction3D]],
+    *,
+    mean_blend: float = 0.8,
+    len_full: int = 6,
+    len_power: float = 0.50,
+    interp_scale: float = 0.80,
+    zero_pts_scale: float = 0.70,
+) -> Dict[int, List[CuboidPrediction3D]]:
+    """Calibrate per-box confidence using track-level consistency and LiDAR support.
+
+    Blends frame confidence with track mean confidence and gently scales short tracks,
+    interpolated boxes, and zero-point boxes so multi-frame LiDAR-backed objects rank above
+    transient single-frame noise in precision-recall evaluation without deleting any boxes.
+    """
+    stats = _track_stats(preds_by_frame)
+    blend = float(np.clip(mean_blend, 0.0, 1.0))
+    out: Dict[int, List[CuboidPrediction3D]] = {}
+    for fidx, preds in preds_by_frame.items():
+        row: List[CuboidPrediction3D] = []
+        for p in preds:
+            st = stats.get(int(p.track_id)) if p.track_id > 0 else None
+            n = int(st["n"]) if st else 1
+            mean_c = float(st["mean_conf"]) if st else float(p.confidence)
+            c = (1.0 - blend) * float(p.confidence) + blend * mean_c
+            if len_full > 1 and n < len_full:
+                c *= (float(n) / float(len_full)) ** float(len_power)
+            attrs = p.attributes or {}
+            if attrs.get("interp") == "1" or attrs.get("static_fill") == "1":
+                c *= float(interp_scale)
+            if int(p.num_pts) == 0:
+                c *= float(zero_pts_scale)
+            row.append(replace(p, confidence=round(float(np.clip(c, 0.001, 0.999)), 4)))
+        out[fidx] = row
+    return out
 
 
 def _heading_gap_deg(yaw_a: float, yaw_b: float) -> float:

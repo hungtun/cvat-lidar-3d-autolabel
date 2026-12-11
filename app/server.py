@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,7 +25,9 @@ from app.core.exceptions import (
 from app.cvat.client import CVATClient
 from app.cvat.task_service import TaskMetadata, TaskService
 from app.modules.base_adapter import ModuleAdapter
+from app.modules.lidar_3d.calibration_resolver import CalibrationResolver, serialize_cameras_for_api
 from app.modules.lidar_3d.optional_weights import optional_weights_status
+from app.modules.lidar_3d.run_modes import CloudStartError, describe_run_modes, start_cloud_gpu
 from app.modules.lidar_3d.tools.pointcloud_cache import PointCloudCache
 from app.modules.registry import CapabilityRegistry
 from app.pipeline.batch_queue import BatchQueue, default_params, pick_option
@@ -74,7 +76,9 @@ class StartJobRequest(BaseModel):
     backend_type: BackendType = BackendType.LOCAL
     params: Dict[str, Any] = Field(default_factory=dict)
     frame_subset: Optional[List[int]] = None
-    cleanup_frames_after_run: bool = False
+    # Downloaded frames are a per-run cache (80-150 MB): upload uses predictions.jsonl + fresh CVAT data, rollback the
+    # receipt + backup, and 3D runs have no frame previews. Keep them only when asked (debugging).
+    cleanup_frames_after_run: bool = True
 
 
 class QCRunRequest(BaseModel):
@@ -90,6 +94,7 @@ class ReviewLogRequest(BaseModel):
 class BatchAddRequest(BaseModel):
     task_ids: List[int] = Field(min_length=1, max_length=500)
     merge_mode: MergeMode = MergeMode.REPLACE_AUTO_ONLY
+    run_on: Optional[Literal["cpu", "gpu", "cloud"]] = None
 
 
 class UploadJobRequest(BaseModel):
@@ -141,8 +146,10 @@ class PlatformContainer:
             )
 
         self.make_cvat_client = make_cvat_client
+        self.calibration_resolver = CalibrationResolver(self.settings.project_root)
+        self._job_meta_cache: Dict[int, Dict[str, Any]] = {}
         # Frames read by the annotation tools (/api/tools), shared by every request.
-        self.point_clouds = PointCloudCache(make_cvat_client)
+        self.point_clouds = PointCloudCache(make_cvat_client, pose_provider=self._resolve_job_poses)
         self.job_runner = JobRunner(
             run_store=self.run_store,
             registry=self.registry,
@@ -170,11 +177,96 @@ class PlatformContainer:
             raise ConfigurationError(option.get("disabled_reason") or "Auto-labeling is not available for this task.")
         return meta, option["module_id"], BackendType(option["backend"]), default_params(option)
 
+    def _get_job_task_info(self, job_id: int) -> Dict[str, Any]:
+        jid = int(job_id)
+        cached = self._job_meta_cache.get(jid)
+        if cached is not None:
+            return cached
+        client = self.make_cvat_client()
+        try:
+            job_data = client.get_job(jid)
+            task_id = int(job_data.get("task_id") or 0)
+            data_id: Optional[int] = None
+            raw_data_id = job_data.get("data")
+            if task_id > 0:
+                try:
+                    task_data = client.get_task(task_id)
+                    if task_data.get("data") is not None:
+                        raw_data_id = task_data.get("data")
+                except Exception:
+                    pass
+            if isinstance(raw_data_id, dict) and raw_data_id.get("id") is not None:
+                data_id = int(raw_data_id["id"])
+            elif raw_data_id is not None:
+                try:
+                    data_id = int(raw_data_id)
+                except (TypeError, ValueError):
+                    data_id = None
+
+            frame_names: Dict[int, str] = {}
+            total_frames = 0
+            try:
+                data_meta = client.get_job_data_meta(jid)
+                total_frames = int(data_meta.get("size") or 0)
+                start_f = int(data_meta.get("start_frame") or job_data.get("start_frame") or 0)
+                frames_list = data_meta.get("frames") or []
+                for idx, finfo in enumerate(frames_list):
+                    fnum = idx if len(frames_list) == total_frames else (start_f + idx)
+                    name = str(finfo.get("name") or f"frame_{fnum:06d}")
+                    frame_names[fnum] = name
+            except Exception:
+                pass
+            info = {
+                "job_id": jid,
+                "task_id": task_id,
+                "data_id": data_id,
+                "frame_names": frame_names,
+                "total_frames": total_frames or len(frame_names),
+            }
+            self._job_meta_cache[jid] = info
+            return info
+        finally:
+            client.close()
+
+    def _resolve_job_poses(self, job_id: int, frames: List[int]) -> Dict[int, Any]:
+        info = self._get_job_task_info(job_id)
+        resolved, _src = self.calibration_resolver.resolve_task_frames(
+            frames=frames,
+            frame_names=info["frame_names"],
+            data_id=info["data_id"],
+            total_frames=info["total_frames"],
+        )
+        return {
+            f: r.calib.T_lidar_to_global
+            for f, r in resolved.items()
+            if r.calib.T_lidar_to_global is not None
+        }
+
+    def resolve_job_cameras(
+        self,
+        job_id: int,
+        task_id: int,
+        frames: List[int],
+    ) -> tuple[Dict[str, Dict[str, Any]], str]:
+        info = self._get_job_task_info(job_id)
+        resolved, dominant = self.calibration_resolver.resolve_task_frames(
+            frames=frames,
+            frame_names=info["frame_names"],
+            data_id=info["data_id"],
+            total_frames=info["total_frames"],
+        )
+        cameras_out: Dict[str, Dict[str, Any]] = {}
+        for f, hit in sorted(resolved.items()):
+            if hit.calib.cameras:
+                cameras_out[str(f)] = serialize_cameras_for_api(hit.calib)
+        return cameras_out, dominant
+
     def refresh_settings(self, new_settings: AppSettings) -> None:
         self.settings = new_settings
         self.local_models.settings = new_settings
         # The CVAT host or account may have changed: cached frames may belong to another server.
         self.point_clouds.clear()
+        self._job_meta_cache.clear()
 
 
 def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
@@ -402,10 +494,23 @@ def create_app(container: Optional[PlatformContainer] = None) -> FastAPI:
         )
         return status.model_dump()
 
+    @app.get("/api/run-modes")
+    def run_modes() -> Dict[str, Any]:
+        """Where a run's 2D detection can happen now (cpu / gpu / cloud) and the default choice."""
+        return describe_run_modes()
+
+    @app.post("/api/run-modes/cloud/start")
+    def start_cloud() -> Dict[str, Any]:
+        """The dashboard's "Find a T4": the bridge looks for a Colab GPU in the background."""
+        try:
+            return start_cloud_gpu()
+        except CloudStartError as exc:
+            raise HTTPException(status_code=409, detail=exc.reason) from exc
+
     @app.post("/api/batch")
     async def add_to_batch(req: BatchAddRequest) -> Dict[str, Any]:
         """Queue tasks to auto-label one after another; each is uploaded to CVAT when its run ends."""
-        out = ctx.batch_queue.add(req.task_ids, req.merge_mode)
+        out = ctx.batch_queue.add(req.task_ids, req.merge_mode, run_on=req.run_on)
         return {
             "added": [it.model_dump() for it in out["added"]],
             "skipped_task_ids": out["skipped_task_ids"],

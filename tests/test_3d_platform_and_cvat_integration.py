@@ -75,11 +75,13 @@ class Test3DPlatformAndCVATIntegration(unittest.TestCase):
             ui_dir / "Dockerfile.cvat-ui",
             ui_dir / "docker-compose.autolabel.yml",
             ui_dir / "docker-compose.autolabel.gpu.yml",
-            ui_dir / "docker-compose.autolabel.pose-frustum.yml",
+            ui_dir / "docker-compose.autolabel.dev.yml",
             ui_dir / "build-and-deploy.sh",
         ]
         for path in expected_files:
             self.assertTrue(path.is_file(), f"Missing Docker / CVAT Drawer asset: {path}")
+        # pose_frustum/ is vendored in this repo; the override for an external pose-frustum-3d checkout is gone.
+        self.assertFalse((ui_dir / "docker-compose.autolabel.pose-frustum.yml").exists())
 
         src = (ui_dir / "src" / "components" / "common" / "auto-label-button.tsx").read_text(encoding="utf-8")
         self.assertIn("Auto Label", src)

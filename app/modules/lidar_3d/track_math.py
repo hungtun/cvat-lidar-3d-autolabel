@@ -9,7 +9,7 @@ frame that was only interpolated).
 from __future__ import annotations
 
 import math
-from typing import Sequence, Tuple
+from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -42,6 +42,106 @@ def axis_angle_diff(a: float, b: float) -> float:
 def interp_angle(a0: float, a1: float, alpha: float) -> float:
     diff = wrap_angle(float(a1) - float(a0))
     return wrap_angle(float(a0) + float(alpha) * diff)
+
+
+def cubic_hermite_xy_yaw(
+    p0: Sequence[float],
+    v0: Optional[Sequence[float]],
+    yaw0: float,
+    p1: Sequence[float],
+    v1: Optional[Sequence[float]],
+    yaw1: float,
+    dt_gap: float,
+    alphas: Sequence[float],
+    *,
+    min_curve_speed_mps: float = 0.8,
+    max_tangent_ratio: float = 1.6,
+    heading_tangent_blend: float = 0.5,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """C1 curved trajectory interpolation across an occlusion gap using endpoint world velocities.
+
+    Uses cubic Hermite basis on ``u in (0, 1)``:
+      ``p(u) = (2u^3 - 3u^2 + 1) p0 + (u^3 - 2u^2 + u) m0 + (-2u^3 + 3u^2) p1 + (u^3 - u^2) m1``
+    where ``m0 = v0 * dt_gap``, ``m1 = v1 * dt_gap`` (clamped to ``<= max_tangent_ratio * ||p1 - p0||``
+    so noisy endpoint velocities never create loops or overshoot). Falls back cleanly to linear
+    interpolation when velocities are missing or the object is moving slower than ``min_curve_speed_mps``.
+
+    Returns ``(xy_array (K, 2), yaw_array (K,))``.
+    """
+    a_arr = np.asarray(alphas, dtype=np.float64)
+    k_len = len(a_arr)
+    p0_v = np.asarray(p0[:2], dtype=np.float64)
+    p1_v = np.asarray(p1[:2], dtype=np.float64)
+    chord = p1_v - p0_v
+    chord_len = float(np.linalg.norm(chord))
+    dt = max(1e-3, float(dt_gap))
+
+    # Default linear fallback
+    lin_xy = (1.0 - a_arr[:, None]) * p0_v[None, :] + a_arr[:, None] * p1_v[None, :]
+    lin_yaw = np.array([interp_angle(yaw0, yaw1, float(u)) for u in a_arr], dtype=np.float64)
+
+    if k_len == 0 or chord_len < 0.25 or (v0 is None and v1 is None):
+        return lin_xy, lin_yaw
+
+    avg_speed = chord_len / dt
+    if avg_speed < float(min_curve_speed_mps):
+        return lin_xy, lin_yaw
+
+    chord_dir = chord / chord_len
+    m0 = np.asarray(v0[:2], dtype=np.float64) * dt if v0 is not None else chord.copy()
+    m1 = np.asarray(v1[:2], dtype=np.float64) * dt if v1 is not None else chord.copy()
+
+    # Safety: if an endpoint velocity points opposite the chord (> 90 deg) or is wildly large, clamp/blend
+    max_m = float(max_tangent_ratio) * chord_len
+    for idx_m, m in enumerate((m0, m1)):
+        mn = float(np.linalg.norm(m))
+        if mn < 1e-4 or float(np.dot(m / max(mn, 1e-9), chord_dir)) < 0.15:
+            m_clean = chord.copy()
+        elif mn > max_m:
+            m_clean = m * (max_m / mn)
+        else:
+            m_clean = m
+        if idx_m == 0:
+            m0 = m_clean
+        else:
+            m1 = m_clean
+
+    u = a_arr
+    u2 = u * u
+    u3 = u2 * u
+    h00 = 2.0 * u3 - 3.0 * u2 + 1.0
+    h10 = u3 - 2.0 * u2 + u
+    h01 = -2.0 * u3 + 3.0 * u2
+    h11 = u3 - u2
+    xy = (
+        h00[:, None] * p0_v[None, :]
+        + h10[:, None] * m0[None, :]
+        + h01[:, None] * p1_v[None, :]
+        + h11[:, None] * m1[None, :]
+    )
+
+    # Analytical curve tangent dp/du for smooth turn-following heading
+    dh00 = 6.0 * u2 - 6.0 * u
+    dh10 = 3.0 * u2 - 4.0 * u + 1.0
+    dh01 = -6.0 * u2 + 6.0 * u
+    dh11 = 3.0 * u2 - 2.0 * u
+    tang = (
+        dh00[:, None] * p0_v[None, :]
+        + dh10[:, None] * m0[None, :]
+        + dh01[:, None] * p1_v[None, :]
+        + dh11[:, None] * m1[None, :]
+    )
+    blend = float(np.clip(heading_tangent_blend, 0.0, 1.0))
+    yaws = lin_yaw.copy()
+    if blend > 0.0:
+        for i in range(k_len):
+            tn = float(np.linalg.norm(tang[i]))
+            if tn >= 0.2:
+                ty = math.atan2(float(tang[i, 1]), float(tang[i, 0]))
+                # Only blend if tangent is in the same hemisphere as SLERP yaw (never introduce 180 flip!)
+                if math.cos(ty - float(lin_yaw[i])) > 0.5:
+                    yaws[i] = interp_angle(float(lin_yaw[i]), ty, blend)
+    return xy, yaws
 
 
 def weighted_quantile(values: Sequence[float], weights: Sequence[float], q: float = 0.5) -> float:

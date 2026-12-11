@@ -8,6 +8,9 @@
     dlTimer: null,
     elapsedTimer: null,
     runStartedAt: null,
+    runModes: null,
+    runOn: null,
+    guidelineProfile: "vf_guideline",
   };
 
   const el = (id) => document.getElementById(id);
@@ -165,6 +168,7 @@
       state.option = pickOption(data.capabilities);
       renderTask();
       renderOption();
+      loadRunModes();
       runPreflight();
     } catch (err) {
       taskLine.textContent = "Could not load task";
@@ -214,6 +218,330 @@
     return models.find((m) => m.installed) || models[0] || null;
   }
 
+  // ---------------------------------------------------------------- Where to run
+  // GET /api/run-modes says which of cpu / gpu / cloud can run now. Seconds per frame of a whole run
+  // (2D + 3D + upload) are measured on nuScenes-mini tasks: Docker CPU YOLO26m, Apple M2 GPU and Colab T4.
+  const RUN_ON_KEY = "autolabel.runOn";
+  const RUN_ON = {
+    cpu: {
+      title: "This computer",
+      desc: "Works anywhere, but slowest, and finds a little less, so expect a few more boxes to add by hand.",
+      secPerFrame: 26,
+    },
+    gpu: {
+      title: "GPU on this computer",
+      desc: "Finds the most objects, at no cost.",
+      secPerFrame: 9.5,
+    },
+    cloud: {
+      title: "Cloud GPU",
+      desc: "Finds the most objects, fastest. Uses the team's Google Colab credits while the T4 is on: from when it's found until 15 minutes after the last run.",
+      secPerFrame: 5.5,
+    },
+  };
+  const RUN_ON_OFF = {
+    not_configured: "Not set up on this server.",
+    helper_not_running: "Needs the GPU helper, which isn't running.",
+    no_gpu: "This computer has no GPU the helper can use.",
+    not_served: {
+      gpu: "The GPU helper here only connects to the cloud.",
+      cloud: "The GPU helper here isn't connected to the cloud.",
+    },
+  };
+
+  // Cloud GPU: the labeler first finds a T4 (the helper asks Colab for one and loads the models, about 2 min);
+  // only a T4 that is ready can be picked, so a run never sits waiting on Colab.
+  const CLOUD_ERROR = {
+    no_gpu_free: "No T4 is free on Colab right now. Try again in a few minutes.",
+    sign_in_expired: "The GPU helper's Colab sign-in has expired. Ask whoever runs the helper to sign in again.",
+    start_failed: "Couldn't start the T4. Try again, or pick another option.",
+  };
+  let cloudPollTimer = null;
+  let lastModesLoad = 0;
+  let modesSeq = 0; // a reply to an older /api/run-modes request never overwrites a newer one
+
+  function runOnOffText(mode) {
+    const r = RUN_ON_OFF[mode.reason] || "Not available right now.";
+    return typeof r === "string" ? r : r[mode.id] || "Not available right now.";
+  }
+
+  function cloudState(mode) {
+    if (!mode || mode.id !== "cloud" || !mode.available) return null;
+    return mode.state || (mode.warm ? "ready" : "off");
+  }
+
+  function canPick(mode) {
+    return mode.available && (mode.id !== "cloud" || cloudState(mode) === "ready");
+  }
+
+  function announceRunOn(text) {
+    const live = el("runOnStatus");
+    if (live) live.textContent = text;
+  }
+
+  function runOnEstimate(id) {
+    const frames = (state.task && state.task.active_frames && state.task.active_frames.length) || 0;
+    if (!frames) return "";
+    const min = Math.max(1, Math.round((frames * RUN_ON[id].secPerFrame) / 60));
+    return `About ${min} min for this task`;
+  }
+
+  function cloudAction(mode) {
+    const cs = cloudState(mode);
+    const row = document.createElement("span");
+    row.className = "run-on-action";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-sm btn-secondary";
+    const gpuName = mode.gpu || "T4";
+    const searching = cs === "starting";
+    btn.textContent = searching ? `Looking for a ${gpuName}…` : `Find a ${gpuName}`;
+    btn.disabled = searching;
+    btn.setAttribute("aria-busy", searching ? "true" : "false");
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      findCloudGpu();
+    });
+    const note = document.createElement("span");
+    note.className = "run-on-meta";
+    note.textContent = searching ? "Usually about 2 minutes" : "Takes about 2 minutes";
+    row.append(btn, note);
+    return row;
+  }
+
+  function renderRunModes() {
+    const box = el("runOnOptions");
+    const picker = el("runOnPicker");
+    const modes = (state.runModes && state.runModes.modes) || [];
+    box.innerHTML = "";
+    if (!modes.length || !state.option || !state.option.enabled) {
+      show(picker, false);
+      return;
+    }
+    const usable = modes.filter(canPick).map((m) => m.id);
+    if (!usable.includes(state.runOn)) {
+      let saved = null;
+      try { saved = window.localStorage.getItem(RUN_ON_KEY); } catch (_) { /* storage off */ }
+      if (usable.includes(saved)) state.runOn = saved;
+      else if (usable.includes(state.runModes.default)) state.runOn = state.runModes.default;
+      else state.runOn = usable[0] || null;
+    }
+    for (const m of modes) {
+      const copy = RUN_ON[m.id];
+      if (!copy) continue;
+      const cs = cloudState(m);
+      const pickable = canPick(m);
+      const label = document.createElement("label");
+      label.className = `run-on-option${m.available ? "" : " is-off"}${m.available && !pickable ? " is-waiting" : ""}`;
+      label.dataset.mode = m.id;
+
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "runOn";
+      input.value = m.id;
+      input.checked = m.id === state.runOn;
+      input.disabled = !pickable;
+      input.addEventListener("change", () => {
+        state.runOn = m.id;
+        try { window.localStorage.setItem(RUN_ON_KEY, m.id); } catch (_) { /* storage off */ }
+      });
+
+      const body = document.createElement("span");
+      body.className = "run-on-body";
+      const head = document.createElement("span");
+      head.className = "run-on-head";
+      const title = document.createElement("span");
+      title.className = "run-on-title";
+      title.textContent = copy.title;
+      head.appendChild(title);
+      if (m.id === "gpu" && m.available) {
+        const tag = document.createElement("span");
+        tag.className = "run-on-tag";
+        tag.textContent = "Recommended";
+        head.appendChild(tag);
+      }
+      if (cs === "ready") {
+        const tag = document.createElement("span");
+        tag.className = "run-on-tag";
+        tag.textContent = `${m.gpu || "T4"} ready`;
+        head.appendChild(tag);
+      }
+      const desc = document.createElement("span");
+      desc.className = "run-on-desc";
+      if (!m.available) desc.textContent = runOnOffText(m);
+      else if (cs === "failed") desc.textContent = CLOUD_ERROR[m.error] || CLOUD_ERROR.start_failed;
+      else desc.textContent = copy.desc;
+      if (cs === "failed") desc.classList.add("is-warning");
+      body.append(head, desc);
+
+      if (pickable) {
+        const parts = [runOnEstimate(m.id)];
+        const dev = m.device_name || "";
+        if (m.id === "gpu" && dev && dev !== "mps" && !dev.startsWith("cuda")) parts.push(dev);
+        if (cs === "ready" && m.auto_stop_s) parts.push(`turns off if unused for ${Math.round(m.auto_stop_s / 60)} min`);
+        const text = parts.filter(Boolean).join(" · ");
+        if (text) {
+          const meta = document.createElement("span");
+          meta.className = "run-on-meta";
+          meta.textContent = text;
+          body.appendChild(meta);
+        }
+      } else if (cs) {
+        body.appendChild(cloudAction(m));
+      }
+      label.append(input, body);
+      box.appendChild(label);
+    }
+    show(picker, true);
+  }
+
+  // A T4 found from this page is picked for the labeler as soon as it is ready.
+  function settleCloudSearch() {
+    const cloud = ((state.runModes && state.runModes.modes) || []).find((m) => m.id === "cloud");
+    const cs = cloudState(cloud);
+    if (state.cloudFinding && (cs === "ready" || cs === "failed")) {
+      state.cloudFinding = false;
+      if (cs === "ready") {
+        state.runOn = "cloud";
+        try { window.localStorage.setItem(RUN_ON_KEY, "cloud"); } catch (_) { /* storage off */ }
+        announceRunOn(`${cloud.gpu || "T4"} ready. Cloud GPU is selected.`);
+      } else if (cs === "failed") {
+        announceRunOn(CLOUD_ERROR[cloud.error] || CLOUD_ERROR.start_failed);
+      }
+    }
+    clearTimeout(cloudPollTimer);
+    cloudPollTimer = cs === "starting" ? setTimeout(loadRunModes, 4000) : null;
+  }
+
+  async function loadRunModes() {
+    lastModesLoad = Date.now();
+    const seq = ++modesSeq;
+    let modes;
+    try {
+      modes = await api("/api/run-modes");
+    } catch (_) {
+      modes = { default: "cpu", modes: [{ id: "cpu", available: true }] };
+    }
+    if (seq !== modesSeq) return;
+    state.runModes = modes;
+    settleCloudSearch();
+    renderRunModes();
+  }
+
+  async function findCloudGpu() {
+    state.cloudFinding = true;
+    announceRunOn("Looking for a T4.");
+    const seq = ++modesSeq;
+    let modes;
+    try {
+      modes = await api("/api/run-modes/cloud/start", { method: "POST" });
+    } catch (_) {
+      // The helper went away or no longer serves Colab: show what /api/run-modes says now.
+      state.cloudFinding = false;
+      await loadRunModes();
+      return;
+    }
+    if (seq !== modesSeq) return;
+    state.runModes = modes;
+    settleCloudSearch();
+    renderRunModes();
+  }
+
+  // Coming back to the tab (e.g. after starting the GPU helper) refreshes what can run, at most every 5 s.
+  window.addEventListener("focus", () => {
+    const picker = el("runOnPicker");
+    if (!state.runModes || !picker || picker.disabled || Date.now() - lastModesLoad < 5000) return;
+    loadRunModes();
+  });
+
+  // ---------------------------------------------------------------- Guideline profile
+  const GUIDELINE_KEY = "autolabel.guidelineProfile";
+  const GUIDELINE_OPTIONS = [
+    {
+      id: "vf_guideline",
+      title: "VF Guideline (mô phỏng)",
+      tag: "8 classes",
+      desc: "Drops traffic_cone, absorbs riders into Two_wheels, filters fences, interpolates ≤6 occluded frames, fits road pitch/roll.",
+    },
+    {
+      id: "nuscenes_native",
+      title: "nuScenes standard",
+      tag: "10 classes",
+      desc: "Keeps all 10 classes (incl. traffic_cone), keeps riders separate, no zero-point occlusion fill, upright boxes (pitch=0, roll=0).",
+    },
+  ];
+
+  function renderGuidelinePicker() {
+    const picker = el("guidelinePicker");
+    const box = el("guidelineOptions");
+    if (!picker || !box) return;
+    const opt = state.option;
+    const param = ((opt && opt.parameters) || []).find((p) => p.name === "guideline_profile");
+    if (!opt || !opt.enabled || !param) {
+      show(picker, false);
+      return;
+    }
+    const allowed = Array.isArray(param.options) && param.options.length
+      ? param.options
+      : GUIDELINE_OPTIONS.map((g) => g.id);
+    let saved = null;
+    try { saved = window.localStorage.getItem(GUIDELINE_KEY); } catch (_) { /* storage off */ }
+    if (!allowed.includes(state.guidelineProfile)) {
+      state.guidelineProfile = allowed.includes(saved) ? saved : (param.default || "vf_guideline");
+    } else if (saved && allowed.includes(saved) && !state._guidelinePicked) {
+      state.guidelineProfile = saved;
+    }
+
+    box.innerHTML = "";
+    for (const item of GUIDELINE_OPTIONS) {
+      if (!allowed.includes(item.id)) continue;
+      const label = document.createElement("label");
+      label.className = "run-on-option";
+      label.dataset.guideline = item.id;
+
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "guidelineProfile";
+      input.value = item.id;
+      input.checked = item.id === state.guidelineProfile;
+      input.addEventListener("change", () => {
+        state.guidelineProfile = item.id;
+        state._guidelinePicked = true;
+        try { window.localStorage.setItem(GUIDELINE_KEY, item.id); } catch (_) { /* storage off */ }
+        runPreflight();
+      });
+
+      const body = document.createElement("span");
+      body.className = "run-on-body";
+      const head = document.createElement("span");
+      head.className = "run-on-head";
+      const title = document.createElement("span");
+      title.className = "run-on-title";
+      title.textContent = item.title;
+      head.appendChild(title);
+      if (item.tag) {
+        const tag = document.createElement("span");
+        tag.className = "run-on-tag";
+        tag.textContent = item.tag;
+        head.appendChild(tag);
+      }
+      const desc = document.createElement("span");
+      desc.className = "run-on-desc";
+      desc.textContent = item.desc;
+      body.append(head, desc);
+      label.append(input, body);
+      box.appendChild(label);
+    }
+    show(picker, true);
+  }
+
+  function setRunOnLocked(locked) {
+    const picker = el("runOnPicker");
+    if (picker) picker.disabled = locked;
+    const gp = el("guidelinePicker");
+    if (gp) gp.disabled = locked;
+  }
+
   function setStartDisabled(disabled, reason = "") {
     const btn = el("startJobBtn");
     const reasonEl = el("startDisabledReason");
@@ -258,6 +586,7 @@
     }
 
     setStartDisabled(false);
+    renderGuidelinePicker();
     el("runStepBadge").textContent = "Ready";
     setOverallStatus("idle", "Not run");
   }
@@ -269,6 +598,8 @@
     }
     const m = selectedModel();
     if (m) out.model_id = m.id;
+    if (state.runOn) out.run_on = state.runOn;
+    if (state.guidelineProfile) out.guideline_profile = state.guidelineProfile;
     return out;
   }
 
@@ -290,11 +621,20 @@
       const ls = el("labelSummary");
       ls.textContent = summary;
       ls.title = summary;
+      const cs = el("calibSummary");
+      if (cs) {
+        const ctext = rep.calibration_summary || "";
+        cs.textContent = ctext;
+        cs.title = ctext;
+        show(cs, Boolean(ctext));
+      }
       if (!rep.compatible) {
         showAlert(el("capabilityNotice"), [rep.summary, ...(rep.warnings || [])].join(" "), "warn");
       } else if ((rep.warnings || []).length) {
         // Runs, but worse: e.g. an optional model's weights are missing on this server.
         showAlert(el("capabilityNotice"), rep.warnings.join(" "), "warn");
+      } else {
+        hideAlert(el("capabilityNotice"));
       }
     } catch (_) {
       // Preflight is informational; the run itself reports real errors.
@@ -402,6 +742,7 @@
       });
       state.activeJobId = res.job_id;
       setStartDisabled(true);
+      setRunOnLocked(true);
       show(el("stopJobBtn"));
       show(el("progressBox"));
       setOverallStatus("running", "Running");
@@ -429,6 +770,7 @@
         stopElapsedTimer();
         show(el("stopJobBtn"), false);
         setStartDisabled(false);
+        setRunOnLocked(false);
         el("startJobBtn").textContent = "Run again";
       }
     } catch (err) {
@@ -437,6 +779,7 @@
       stopElapsedTimer();
       show(el("stopJobBtn"), false);
       setStartDisabled(false);
+      setRunOnLocked(false);
       setOverallStatus("error", "Lost status");
       showAlert(el("capabilityNotice"), `Could not read run status: ${err.message}`, "err", [
         { label: "Retry", onClick: pollJob },

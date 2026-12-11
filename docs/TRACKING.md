@@ -5,7 +5,8 @@ sửa lỗi sau đó. Mỗi lần sửa có ba phần: lỗi gì, sửa thế n�
 
 - Mục 1–5: các bước của pipeline. Code nằm ở `nuscenes_tracker.py`, `track_anchor_refiner.py` và
   `sequence_postprocess.py`.
-- Mục 6–21: các lần sửa, theo thứ tự thời gian. Code trỏ tới tài liệu này bằng số mục, nên số mục được giữ nguyên.
+- Mục 6–23: các lần sửa, theo thứ tự thời gian. Code trỏ tới tài liệu này bằng số mục, nên số mục được giữ nguyên.
+- Mọi mốc số liệu gom theo thời gian (để trích vào báo cáo) nằm ở [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md).
 - Số đo trong mục 1–19 là số **trên GT nuScenes gốc, tại thời điểm sửa**, chỉ để so trước/sau của lần sửa đó.
   Điểm hiện tại, chấm trên GT viết lại theo guideline, nằm ở [EVALUATION.md](EVALUATION.md).
 - mini_train (8 scene) dùng để chọn tham số; mini_val (scene-0103 và scene-0916) chỉ dùng để kiểm tra.
@@ -239,7 +240,8 @@ nếu gộp cả scene). mini_val sót 586/1674 box xe đứng yên.
 - `scripts/nuimages_to_yolo.py` chuyển nhãn nuImages thành bộ YOLO bốn lớp (cone, barrier, construction_vehicle,
   trailer).
 - Ảnh thuộc 8 chuyến xe của nuScenes mini bị loại khỏi dữ liệu huấn luyện. Thực tế không có ảnh nào trùng chuyến.
-- `scripts/train_nuimages_det.py` huấn luyện YOLOv8s, ảnh 1280, 30 epoch trên Colab A100.
+- `scripts/train_nuimages_det.py` huấn luyện YOLOv8s, ảnh 1280, 30 epoch trên Colab A100 (script này đã gỡ ngày
+  2026-12-10; huấn luyện 2D nay dùng `scripts/colab_train_2d.py`, xem mục 23).
 - Rò rỉ còn lại: cùng thành phố, có thể cùng con đường vào ngày khác. Số trên mini có thể lạc quan hơn dữ liệu VinFast.
 
 **2D trên val nuImages** (mAP50):
@@ -420,3 +422,168 @@ upload. Auto QC đọc lại và báo theo 5 loại vấn đề của guideline:
 | UNCERTAIN_SCOPE | không có gợi ý; chỉ luật QC dùng (gần ranh giới tầm, quá ít điểm) |
 
 Các luật của Auto QC xếp theo 5 tiêu chí của reviewer. Xem README, mục Auto QC.
+
+## 22. Frustum không cần huấn luyện: FGR + SLF (2026-12-09)
+
+**Vì sao:** sau §6, chỗ mất chính là vật có ít điểm trong frustum và box không khít với mask 2D.
+
+**Cách làm** (`frustum_geometry.py`, nối vào `nuscenes_pipeline.py` và `frustum_cluster.py`):
+- **C1 — Adaptive frustum grow** (SLF, ECCV 2024): cụm thưa hoặc bị cắt ở mép frustum được nới ra theo điểm lân cận
+  (`enable_adaptive_frustum_grow`, 7 lớp xe).
+- **C2 — FGR stage II** (ICRA 2021): đề xuất box từ tia camera (`enable_fgr_ray_proposal`).
+- **C3 — C1 + Mask Dice có xét che khuất + phạt tia phía trước** (`enable_occlusion_mask_dice`, 5 lớp xe,
+  `occlusion_mask_dice_blend` 0,5, `front_ray_weight` 0,35).
+
+**Kết quả:**
+- C1 và C2 không có JSON lưu riêng.
+- C2 (FGR) làm mini_train mAP −1,34%, NDS −1,47% → tắt. Kiểm lại với box YOLO26x-seg (§23), vẫn tắt.
+- C3, trước hậu xử lý chuỗi: mini_val mAP / NDS 0,4347 / 0,4610; mini_train 0,3650 / 0,4256. Đây là code 3D của
+  "Baseline C3" trong các báo cáo N1-01B (EXPERIMENT_LOG C.2–C.3).
+
+## 23. 2D thống nhất 10 lớp (YOLO26-seg) và tune lại 3D (2026-12-10)
+
+**Vì sao:** luồng 2D cũ ghép 3 model (YOLOv8s-seg cho lớp COCO, YOLO-World cho cone / barrier / trailer /
+construction_vehicle, YOLOv8s nuImages 4 lớp) nên dễ vỡ, và mask chỉ có cho lớp COCO.
+
+**Cách làm:**
+- Huấn luyện YOLO26x-seg và YOLO26m-seg 10 lớp trên toàn bộ nuImages (loại các chuyến xe của nuScenes-mini) bằng
+  `scripts/colab_train_2d.py` (Colab A100). Box mAP50 0,7895 (x) / 0,7657 (m). Xem EXPERIMENT_LOG C.1.
+- GPU bridge HTTP để sidecar CPU gửi cả task sang GPU (Colab, Mac MPS, server CUDA), có fallback CPU (ONNX).
+- Tune 3D trên mini_train cho xác suất của YOLO26x-seg: `conf_thresholds` mới, `use_mask_classes` 6 → 9 lớp,
+  `camera_heading_classes` thêm motorcycle và bicycle (EXPERIMENT_LOG C.4).
+
+**Kết quả** (Pilot so với Baseline C3, Bảng 1 `nuScenes` thuần):
+- mini_val: mAP 0,5469 → 0,6206, NDS 0,5757 → 0,6142, R@IoU0.5 0,401 → 0,406; IoU 3D 0,489 → 0,472 và Yaw
+  31,5° → 33,2° vì bắt thêm nhiều người đi bộ, xe máy, cọc tiêu khó.
+- mini_train: mAP 0,3916 → 0,4898, NDS 0,4423 → 0,5144.
+- Motorcycle lật trên mini_val 49,5% → 36,7% nhờ hướng từ camera.
+
+**Đã thử và bỏ:** ảnh 1600 px (mAP val −0,040), SAM 2.1b ghi đè mask (chậm ~3×, hướng kém hơn), RT-DETR-x (huấn
+luyện không ổn định, không có mask).
+
+**Còn lại:** track gấp ~2× GT (ID switch 154 val / 353 train), kích thước trong dung sai ~8%, xe máy lật ~37%,
+construction_vehicle lật ~73% (train). Thứ tự đợt sau: vỡ track → lật 180° xe hai bánh và construction_vehicle →
+gom điểm nhiều frame để lấy kích thước.
+
+
+## 24. Hướng track đứng yên: phiếu camera có trọng số (2026-12-10)
+
+- `orient_standing_tracks` lấy trung bình p_front của Orient Anything có trọng số theo độ chắc |p − 0,5|
+  (`camera_heading_weighted`). Tiền xử lý DINOv2 cắt hình vuông giữa crop: ảnh nhìn ngang một xe dài mất hai đầu
+  xe, cho phiếu gần 0,5 hoặc sai. Ảnh nhìn từ đầu / đuôi xe giữ đủ xe và cho phiếu chắc. Trung bình thường để
+  nhiều phiếu ngang lấn át các phiếu này.
+- Ngưỡng "đứng yên" cho bước hướng là `heading_standing_spread_m` 0,6 m (fill vẫn dùng 0,3 m), để xe đỗ có tâm
+  dao động 0,3–0,6 m cũng được bỏ phiếu.
+- Đã thử và bỏ: crop vuông (thêm ngữ cảnh hoặc viền xám), trung vị, đa số phiếu, margin khác 0,1, bỏ
+  construction_vehicle khỏi camera. Số liệu: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần F.
+- Xe máy đỗ vẫn lật (val 36,7%): Orient Anything cho ~0,5 với mọi crop xe máy, nên chưa có nguồn hướng nào cho chúng.
+
+## 25. Sàn kích thước theo prior trên box cuối (2026-12-10)
+
+- Bộ fit từng frame giữ L, W tối thiểu 0,9 × prior và H tối thiểu 0,85 × prior; ba phần tư box xe con dừng ở đúng
+  mức đó và tracker giữ nguyên (khoá kích thước bằng trung vị các frame).
+- `size_floor.floor_box_sizes` là bước cuối của chuỗi: box nhỏ hơn `size_floor_factors × prior` được nới ra, tâm BEV
+  giữ nguyên, H tăng lên trên (giữ đáy), trừ class trong `size_floor_centre_classes` khi đáy chưa được fit ground.
+- Đặt ở cuối để không đổi NMS, tracker, phiếu hướng, nối mảnh và che khuất: nâng sàn ngay trong bộ fit làm mAP giảm,
+  ở bước khoá kích thước làm lật tăng, ngay sau bước hướng làm IDSW Bảng 2 tăng. Số liệu:
+  [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần G.
+
+## 26. Tối ưu nhánh `nuScenes` thuần (`nuscenes_native_overrides`, 2026-12-10)
+
+**Vì sao:** nhánh `nuscenes_native` trước đây chỉ tắt 4 luật VF (CLIP barrier, gộp rider, nội suy che khuất, fit
+ground) nhưng dùng nguyên bộ tham số đã tune cho `vf_guideline`, khiến nhiều điểm yếu của Bảng 1 chuẩn nuScenes chưa
+được xử lý (thiếu neo LiDAR cho vật 1–6 điểm, barrier đè construction_vehicle, không hạ đáy mặt đất phẳng, confidence
+chưa hiệu chuẩn theo độ dài track).
+
+**Cách làm** (cô lập hoàn toàn qua `nuscenes_native_overrides` trong `nuscenes_tuned_config.json`, nạp bằng
+`load_tuned_config(guideline_profile="nuscenes_native")`, nối đồng bộ vào `adapter.py`, `nuscenes_tune_eval.py`,
+`eval_n1_01b_report.py`; nhánh `vf_guideline` giữ nguyên 100%, `Δ = 0.000`):
+- **Tiền xử lý & 3D từng frame (`nuscenes_pipeline.py`):** thêm `traffic_cone` vào `use_mask_classes` (10/10 class);
+  giới hạn nhánh ép chiều dài `dense_large` 14,5 m cho `[truck, bus, trailer]` (bỏ `construction_vehicle`); thêm bước
+  6b `_sparse_lidar_anchor_fallback` neo các detection 2D có 1–6 điểm LiDAR trực tiếp vào độ sâu LiDAR thật với bù bán
+  kính hướng tia trước khi rơi về monocular.
+- **Tracker (`nuscenes_tracker.py`):** `tracker_move_lookahead_frames = 3` kèm kiểm tra 3 trạng thái
+  (`_step_confirm_status` / `_step_confirmed_multi`: `+1` xác nhận, `−1` bác bỏ dừng ngay khi có xe đứng yên tại chỗ,
+  `0` thiếu box mới xét bước tiếp theo) để nối xe đạp / ô tô chạy bị rớt frame mà không gộp hàng xe đỗ.
+- **Hậu xử lý chuỗi (`sequence_postprocess.py`):** giải xung đột bất đối xứng (`asymmetric_overlap_resolution=True`),
+  bỏ sàn `track_min_mean_conf` cho `bicycle` / `bus`, gộp người lái đúng khung `absorb_riders(margin_m=0.0)`, fit mặt
+  đất phẳng không nghiêng (`fit_ground=True, fit_ground_tilt=False` giữ `pitch=roll=0`), dịch tâm tia `barrier`
+  `+0.10 m` (`shift_boxes_radially`), mở rộng sàn kích thước 9 class (`size_floor_factors`), và hiệu chuẩn confidence
+  theo độ dài track / điểm LiDAR (`calibrate_track_confidence`).
+
+**Kết quả** (chính thức `eval_n1_01b_report.py`, Bảng 1 `nuScenes` 10 class, so với Pilot + Q3 + Q2):
+- `mini_val` (held-out): mAP **0,6206 → 0,6915 (+0,0709)**, NDS_proxy **0,6176 → 0,6402 (+0,0226)**, IoU 3D mean /
+  median **0,489 / 0,513 → 0,532 / 0,585**, R@IoU0.5 **0,425 → 0,516 (+0,091)**; 7/7 class đều tăng AP và IoU 3D.
+- `mini_train`: mAP **0,4898 → 0,5733 (+0,0835)**, NDS_proxy **0,5536 → 0,6041 (+0,0505)**, IoU 3D **0,495 → 0,541**,
+  R@IoU0.5 **0,387 → 0,495 (+0,108)**.
+- Bảng 2 (`vf_guideline`, 8 class): giữ nguyên tuyệt đối `Δ = 0.000` ở cả hai split. Chi tiết:
+  [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần H.
+
+## 27. Tinh chỉnh quỹ đạo L-BFGS-B đạo hàm giải tích (Paper A) & Convex Hull / WYSIWYG (Paper B1/B2) (2026-12-11)
+
+**Vì sao:** sau bước tracking và bỏ phiếu hướng tĩnh, các xe thùng lớn (`truck`, `bus`, `trailer`) di chuyển qua nhiều
+góc nhìn vẫn có sai số tâm và góc yaw nhỏ do fit độc lập từng frame rồi chỉ làm mượt tuyến tính RTS (làm phẳng góc cua
+và không tận dụng lại hình học mặt L nhìn thấy của toàn chuỗi); ở công cụ tương tác `Snap` (thuần LiDAR, không có mask
+2D), L-Shape `variance` và neo mặt nhìn thấy vẫn có thể bị nhiễu bởi điểm mái/nội thất hoặc bị phình vào vùng không gian
+trống phía sau xe.
+
+**Cách làm (4 mô-đun thuần CPU, có cờ bật/tắt đầy đủ, đo cô lập từng bước trên `mini_train` trước khi chốt):**
+- **Paper A (`app/modules/lidar_3d/joint_track_refiner.py`, `joint_refiner_config_from_pipeline`, chạy sau
+  `orient_standing_tracks` và trước `occlusion_rule`/`fit_ground_sequence` trong cả `adapter.py` và
+  `nuscenes_tune_eval.py`):** tối ưu L-BFGS-B đạo hàm giải tích (`scipy.optimize.check_grad < 1e-4`) trên hệ tọa độ thế
+  giới gồm Visible-L Closeness (Pseudo-Huber đơn vị độ dốc trên vỏ ngoài nhìn thấy), Enclosure, **CTRV Kinematic
+  Smoothness** (triệt tiêu trượt ngang + mượt vận tốc tiến + mượt tốc độ quay, bằng 0 tuyệt đối trên cả đường thẳng lẫn
+  đường cong tròn), Kinematic Alignment và cổng kiểm chứng WYSIWYG free-space. Ablation chỉ ra nhóm xe thùng phẳng đang
+  di chuyển `["truck", "bus", "trailer"]` (`optimize_moving=true, optimize_static=false, optimize_size=false`) thắng
+  sạch cả 2 bảng, còn `car`/`motorcycle`/`bicycle`/`construction_vehicle` và tối ưu `(l, w)` gây tụt nên loại khỏi danh
+  sách bật. Bật chung cho cả `vf_guideline` và `nuscenes_native` trong `nuscenes_tuned_config.json`.
+- **Paper B1 (`pose_frustum/box_fitting/l_shape_fitter.py`, `estimate_yaw_min_occlusion`) & Paper B2
+  (`app/modules/lidar_3d/frustum_geometry.py`, `FrameRayIndex`, `free_space_ray_penalty`):** trong Auto-Label (đã có
+  Mask Dice 6 cam + SLF front-ray), cả B1 lẫn B2 đều kéo tụt `mAP`/`NDS` nên giữ `OFF` (`lshape_criterion="variance"`,
+  `free_space_ray_weight=0.0`). Ngược lại, trong công cụ tương tác thuần LiDAR `Snap` (với `FrameCloud.memo` cache chỉ
+  mục tia O(1)/frame): `SnapConfig` bật `yaw_criterion="min_occlusion", free_space_weight=0.35` cho `Snap this frame`,
+  còn `snap_sequence` dùng `SnapConfig(yaw_criterion="variance", free_space_weight=0.35)` (và giữ `use_joint_lbfgs=False`).
+- **Bước 3 (`app/modules/lidar_3d/track_math.py`, `cubic_hermite_xy_yaw`):** nối sẵn cờ `enable_hermite_interp` vào
+  tracker và `OcclusionConfig.use_hermite`, giữ `OFF` mặc định vì trên 1-sweep tốc độ đầu cuối nhiễu làm giảm nhẹ
+  `mAP` (`−0,0006`) và tăng nhẹ `IDSW` (`+3`).
+
+**Kết quả chính thức (`eval_n1_01b_report.py` & `Snap`, so với §26 `nuScenes Native v2`):**
+- Held-out `mini_val`: Bảng 1 `mAP` **0,6915 → 0,7003 (+0,0088)**, `NDS_proxy` **0,6402 → 0,6495 (+0,0093)**, `mATE`
+  **0,388 → 0,359 m** (riêng `bus`: `AP 0,638 → 0,700`, `IoU 3D 0,777 → 0,820`, `ATE −20,2 cm`); Bảng 2 (`vf_guideline`)
+  `mAP` **0,7177 → 0,7287 (+0,0110)**, `IDSW 154` giữ nguyên.
+- `mini_train`: Bảng 1 `mAP` **0,5733 → 0,5781 (+0,0048)**, `NDS_proxy` **0,6041 → 0,6084 (+0,0043)**, `mATE`
+  **0,359 → 0,349 m**; Bảng 2 `mAP` **0,5070 → 0,5121 (+0,0051)**, `R@0.5` **0,463 → 0,465**, `IDSW` **353 → 351**.
+- Held-out `mini_val` `Snap`: `Snap this frame` `<0,3 m` **52,2% → 54,0% (+1,8%)**, `BEV_IoU` **0,624 → 0,630**, `AOE`
+  **6,18° → 5,81°**; `Snap the sequence` `<0,3 m` **70,8% → 71,5% (+0,7%)**, `BEV_IoU` **0,654 → 0,655**. Chi tiết toàn
+  bộ bảng ablation: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần I.
+
+## 28. Gói C: `FrustumPointNetLite` (7 class đơn cam) + `LetterboxHeading2DNet` (`ConvNeXt-Tiny`) (2026-12-11)
+
+**Vì sao:** sau §27, nhánh hình học 1-sweep đã chạm trần ở 3 điểm nghẽn cố hữu: (1) tâm và kích thước của vật nhỏ/thưa
+điểm (`pedestrian`, `motorcycle`, `bicycle`, `traffic_cone`, `construction_vehicle`, xe con xa) chỉ thấy một mặt LiDAR;
+(2) `Orient Anything` crop vuông giữa 224×224 cắt cụt đầu/đuôi xe dài và xe máy đỗ (`scene-0916` lật 36–51%); (3) vẫn
+cần giữ đúng kiến trúc frustum 2D→3D của đề tài `N1-01B` và chạy nhẹ trên CPU ONNX Docker không cần GPU.
+
+**Cách làm (huấn luyện trên toàn bộ 10/10 blob `nuScenes v1.0-trainval`, loại cứng `MINI_VAL_SCENES` khỏi cả train & val):**
+- **Trụ 1 (`app/modules/lidar_3d/frustum_pointnet.py`, `weights/frustum_pointnet_lite.onnx`, 5,2 MB CPU ONNX, ~25 ms/30 box):**
+  mạng 3 giai đoạn (3D Instance Seg → Light T-Net → Amodal 3D Box + 12-bin Heading + 3D IoU confidence) nhận 128 điểm
+  trong frustum chuẩn hóa theo tia camera + `z_above_ground`. Tích hợp ở bước 2c trong `nuscenes_pipeline.py`
+  (`enable_frustum_pointnet=true`, `mode="replace"`, `min_pts=2`, `min_iou=0.18`, `iou_blend=0.35`, `use_mask=false`) cho
+  **7 class đơn cam** (`car`, `construction_vehicle`, `pedestrian`, `motorcycle`, `bicycle`, `traffic_cone`, `barrier`),
+  kèm **mở rộng hình bao 2D→3D theo class** (`frustum_pointnet_box_expand`, khắc phục độ hẹp 15–55% giữa bbox pixel
+  YOLO26x và hình bao chiếu 3D lúc train) và giữ nguyên `truck`, `bus`, `trailer` trên nhánh 360° LiDAR-first + tách đầu
+  kéo `_split_articulated` + Paper A L-BFGS. Đồng thời đặt `barrier_radial_shift_m = 0.0` (vì FPN đã dự đoán tâm amodal)
+  và giữ `_extract_global_vehicle_components` chỉ dùng `ground_z_batch` khi `ground_mode == "field"`.
+- **Trụ 2 (`app/modules/lidar_3d/heading_2d_model.py`, `heading_camera.py`, `weights/heading_2d_letterbox.onnx`, 107 MB `ConvNeXt-Tiny`, ~14 ms/crop CPU):**
+  thay `Orient Anything` bằng crop letterbox 160×160 giữ nguyên tỷ lệ khung hình, dự đoán phân bố góc nhìn 36-bin +
+  `(sin, cos)`, tự động chọn khi `camera_heading_backend="auto"` (thiếu file thì tự lùi về `orient_anything_small_crop.pt`).
+
+**Kết quả chính thức (`eval_n1_01b_report.py`, bật chung cả 2 profile, so với §27 Paper A/B):**
+- Held-out `mini_val` (zero data leakage):
+  - Bảng 1 (`nuScenes` 10 class): `mAP` **0,7003 → 0,7609 (+0,0606)**, `NDS_proxy` **0,6495 → 0,7481 (+0,0986)**, `IoU 3D`
+    **0,533 / 0,585 → 0,563 / 0,595**, `R@0.50` **0,517 → 0,592 (+0,075)**, `mATE` **0,359 → 0,271 m**, `Yaw` **34,36° → 20,13°**, `Flip` **10,0% → 4,7%**.
+  - Bảng 2 (`vf_guideline` 8 class): `mAP` **0,7287 → 0,7695 (+0,0408)**, `IoU 3D` **0,535 / 0,588 → 0,566 / 0,603**,
+    `R@0.50` **0,515 → 0,604 (+0,089)**, `Yaw` **32,41° → 21,26°**, `Flip` **9,0% → 5,3%**, `IDSW` **154 → 114 (−26%)**.
+- `mini_train`: Bảng 1 `mAP` **0,5781 → 0,6338**, `NDS_proxy` **0,6084 → 0,6930**, `R@0.50` **0,495 → 0,596**, `Flip`
+  **4,5% → 1,7%**; Bảng 2 `mAP` **0,5121 → 0,5602**, `R@0.50` **0,465 → 0,570**, `IDSW` **351 → 260**. Chi tiết toàn bộ
+  số liệu huấn luyện và ablation: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần J.

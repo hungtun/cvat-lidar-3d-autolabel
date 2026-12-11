@@ -104,6 +104,17 @@ class TestBatchQueue(unittest.TestCase):
         self.assertEqual(items[1].replaced_objects, 2)
         self.assertEqual(items[1].processed_frames, 10)
 
+    def test_run_on_choice_reaches_the_run_params(self) -> None:
+        runner = FakeRunner()
+        q = BatchQueue(runner, prepare, poll_s=0.001)
+        out = q.add([4], run_on="gpu")
+        self.assertEqual(out["added"][0].run_on, "gpu")
+        self.assertTrue(q.wait_idle())
+        self.assertEqual(runner.last_params[2], {"a": 1, "run_on": "gpu"})
+        q.add([5])
+        self.assertTrue(q.wait_idle())
+        self.assertEqual(runner.last_params[2], {"a": 1})  # no choice keeps the .env default
+
     def test_a_task_waiting_or_running_is_not_queued_twice(self) -> None:
         hold = threading.Event()
         runner = FakeRunner(hold=hold)
