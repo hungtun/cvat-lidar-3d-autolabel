@@ -250,6 +250,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             cvat-ui-integration/build-and-deploy.sh \
             cvat-ui-integration/docker-compose.autolabel.yml \
+            cvat-ui-integration/cvat-settings-overlay.py \
             "${AZURE_USER}@${AZURE_HOST}:${REMOTE_DEPLOY_DIR}/cvat-ui-integration/"
           scp \
             -i ~/.ssh/azure_deploy_key \
@@ -424,8 +425,12 @@ jobs:
               up -d
             printf '%s\n' "${CVAT_VERSION}" > "${CVAT_DIR}/.cvat-version"
           else
-            echo "  Core CVAT (${CVAT_VERSION}) is already running; updating cvat_ui + cvat_autolabel..."
+            echo "  Core CVAT (${CVAT_VERSION}) is already running; updating cvat_ui, cvat_autolabel, traefik, cvat_server..."
             ./cvat-ui-integration/build-and-deploy.sh --pull
+            docker compose \
+              -f "${CVAT_DIR}/docker-compose.yml" \
+              -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml" \
+              up -d --no-deps traefik cvat_server
           fi
 
           echo "=== [4/4] Verifying cvat_autolabel health ==="

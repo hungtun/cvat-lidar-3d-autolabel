@@ -1,4 +1,18 @@
 services:
+  traefik:
+    environment:
+      # Preserve X-Forwarded-Proto/Host when CVAT runs behind an external HTTPS reverse proxy
+      # (Nginx, Caddy, Cloudflare, Azure) terminating TLS in front of Traefik :8080.
+      TRAEFIK_ENTRYPOINTS_web_FORWARDEDHEADERS_INSECURE: "true"
+
+  cvat_server:
+    environment:
+      CVAT_HOST: "${CVAT_HOST:-localhost}"
+      CVAT_CSRF_TRUSTED_ORIGINS: "${CVAT_CSRF_TRUSTED_ORIGINS:-}"
+      DJANGO_SETTINGS_MODULE: "cvat.settings.autolabel_production"
+    volumes:
+      - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/cvat-ui-integration/cvat-settings-overlay.py:/opt/cvat/cvat/settings/autolabel_production.py:ro"
+
   cvat_ui:
     image: "${CVAT_AUTOLABEL_UI_IMAGE:-sual/cvat-ui:v2.85.0-autolabel}"
 
