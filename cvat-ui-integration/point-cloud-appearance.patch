@@ -1,8 +1,8 @@
 diff --git a/cvat-canvas3d/src/typescript/canvas3d.ts b/cvat-canvas3d/src/typescript/canvas3d.ts
-index 28a9b0a..cf00400 100644
+index 581004cdd4e9c66663f81b5d14c5981fa8d46b52..b4765a645422ee5cb99465619b6a780a0aa65f04 100644
 --- a/cvat-canvas3d/src/typescript/canvas3d.ts
 +++ b/cvat-canvas3d/src/typescript/canvas3d.ts
-@@ -17,12 +17,19 @@ import {
+@@ -18,7 +18,12 @@ import {
      MergeData,
  } from './canvas3dModel';
  import {
@@ -14,7 +14,9 @@ index 28a9b0a..cf00400 100644
 +    ViewsDOM,
 +    CameraAction,
  } from './canvas3dView';
- import { Master } from './master';
+ import {
+     cameraRayFromImagePoint, projectCuboid,
+@@ -29,6 +34,8 @@ import type { Master } from './master';
  
  interface Canvas3d {
      html(): ViewsDOM;
@@ -23,8 +25,8 @@ index 28a9b0a..cf00400 100644
      setup(frameData: any, objectStates: any[]): void;
      isAbleToChangeFrame(): boolean;
      mode(): Mode;
-@@ -57,6 +64,13 @@ class Canvas3dImpl implements Canvas3d {
-         return this.view.html();
+@@ -68,6 +75,14 @@ class Canvas3dImpl implements Canvas3d {
+         this.view.cameraControl(action);
      }
  
 +    public getPcdHeader(): PcdHeaderInfo | null {
@@ -34,20 +36,22 @@ index 28a9b0a..cf00400 100644
 +    public getDrawnCuboids(): DrawnCuboidSnapshot[] {
 +        return this.view.getDrawnCuboids();
 +    }
-     public keyControls(keys: KeyboardEvent): void {
-         this.view.keyControls(keys);
++
+     public render(): void {
+         this.view.render();
      }
-@@ -131,4 +145,4 @@ export {
-     Canvas3dImpl as Canvas3d, ViewType, MouseInteraction, CameraAction, Mode as CanvasMode,
+@@ -144,5 +159,5 @@ export {
  };
  
--export type { ViewsDOM };
-+export type { ViewsDOM, PcdHeaderInfo, DrawnCuboidSnapshot };
+ export type {
+-    ViewsDOM, CameraCalibration, CameraRayData, ProjectedPoint,
++    ViewsDOM, CameraCalibration, CameraRayData, ProjectedPoint, PcdHeaderInfo, DrawnCuboidSnapshot,
+ };
 diff --git a/cvat-canvas3d/src/typescript/canvas3dModel.ts b/cvat-canvas3d/src/typescript/canvas3dModel.ts
-index bd56e79..cf2a2a5 100644
+index 3d669867073cfedac2f3d701353b5f08e7018c0d..2a75f2f2e5d5a82e004c183d78addd7d40bdab3c 100644
 --- a/cvat-canvas3d/src/typescript/canvas3dModel.ts
 +++ b/cvat-canvas3d/src/typescript/canvas3dModel.ts
-@@ -73,6 +73,13 @@ export interface OrientationVisibility {
+@@ -80,6 +80,13 @@ export interface OrientationVisibility {
      z: boolean;
  }
  
@@ -61,7 +65,7 @@ index bd56e79..cf2a2a5 100644
  export interface Configuration {
      colorBy: string;
      shapeOpacity: number;
-@@ -81,6 +88,14 @@ export interface Configuration {
+@@ -88,6 +95,14 @@ export interface Configuration {
      controlPointsSize: number;
      focusedObjectPadding: number;
      orientationVisibility: OrientationVisibility;
@@ -76,7 +80,7 @@ index bd56e79..cf2a2a5 100644
  }
  
  export enum UpdateReasons {
-@@ -200,6 +215,14 @@ export class Canvas3dModelImpl extends MasterImpl implements Canvas3dModel {
+@@ -211,6 +226,14 @@ export class Canvas3dModelImpl extends MasterImpl implements Canvas3dModel {
                  selectedShapeOpacity: 60,
                  focusedObjectPadding: 50,
                  controlPointsSize: consts.BASE_POINT_SIZE,
@@ -91,7 +95,7 @@ index bd56e79..cf2a2a5 100644
                  orientationVisibility: {
                      x: false,
                      y: false,
-@@ -437,6 +460,58 @@ export class Canvas3dModelImpl extends MasterImpl implements Canvas3dModel {
+@@ -454,6 +477,58 @@ export class Canvas3dModelImpl extends MasterImpl implements Canvas3dModel {
              );
          }
  
@@ -151,14 +155,14 @@ index bd56e79..cf2a2a5 100644
      }
  
 diff --git a/cvat-canvas3d/src/typescript/canvas3dView.ts b/cvat-canvas3d/src/typescript/canvas3dView.ts
-index 695c101..ff456af 100644
+index 574f361e5e6dd5672e684e1166bd27cc17e0f5fc..a053b3d21621b2acb22e62ab63ec345bc49cee3e 100644
 --- a/cvat-canvas3d/src/typescript/canvas3dView.ts
 +++ b/cvat-canvas3d/src/typescript/canvas3dView.ts
-@@ -18,10 +18,31 @@ import {
-     createCuboidEdges, removeCuboidEdges, CuboidModel, makeCornerPointsMatrix,
+@@ -19,10 +19,31 @@ import {
  } from './cuboid';
  import { ObjectState, ObjectType } from '.';
--import { disposeScene } from './utils';
+ import { ThickArrowHelper } from './thickArrowHelper';
+-import { disposeObject3D, disposeScene } from './utils';
 +import {
 +    createFloatingTextSprite,
 +    createRangeRingsGroup,
@@ -185,12 +189,12 @@ index 695c101..ff456af 100644
 +    getPcdHeader(): PcdHeaderInfo | null;
 +    getDrawnCuboids(): DrawnCuboidSnapshot[];
      render(): void;
-     keyControls(keys: KeyboardEvent): void;
+     cameraControl(action: CameraAction): void;
      focusObjectByClientId(clientID: number, animate?: boolean): void;
-@@ -130,6 +151,16 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
-         cuboid: CuboidModel;
+@@ -132,6 +153,16 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
      }>;
      private hoverNeedsUpdate: boolean;
+     private cameraRayHelpers: ThickArrowHelper[];
 +    private pointCloudGeometry: THREE.BufferGeometry | null = null;
 +    private perspectivePointsMaterial: THREE.PointsMaterial | null = null;
 +    private orthoPointsMaterial: THREE.PointsMaterial | null = null;
@@ -204,7 +208,7 @@ index 695c101..ff456af 100644
  
      public focusObjectByClientId(clientID: number, animate: boolean = true): void {
          const cuboidModel = this.drawnObjects[clientID];
-@@ -1401,6 +1432,9 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -1463,6 +1494,9 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
                          }
                      } else {
                          model.data.image.imageData.arrayBuffer().then((data) => {
@@ -214,7 +218,7 @@ index 695c101..ff456af 100644
                              const defaultImpl = console.error;
                              // loader.parse will throw some errors to console when nan values are in PCD file
                              // there is not way to prevent it, because three.js opinion is that nan values
-@@ -1518,6 +1552,11 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -1580,6 +1614,11 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
                  // in case of changing control points size, need to update all helper points size
                  this.updateHelperPointsSize(view);
              });
@@ -223,10 +227,10 @@ index 695c101..ff456af 100644
 +                this.applyPointCloudAppearance();
 +                this.updateRangeRings();
 +            }
+         } else if (reason === UpdateReasons.CAMERA_RAY_CHANGED) {
+             this.updateCameraRayHelpers(model.data.cameraRays);
          } else if (reason === UpdateReasons.SHAPE_ACTIVATED) {
-             this.deactivateObject();
-             this.activateObject();
-@@ -1643,6 +1682,16 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -1707,6 +1746,16 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
      }
  
      private clearScene(): void {
@@ -243,7 +247,7 @@ index 695c101..ff456af 100644
          Object.entries(this.drawnObjects).forEach(([clientID, { cuboid }]) => {
              this.removeSceneChildren(cuboid, +clientID);
          });
-@@ -1794,6 +1843,35 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -1852,6 +1901,35 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
          points.material.size = 0.05;
          points.material.color.set(new THREE.Color(0xffffff));
  
@@ -279,7 +283,7 @@ index 695c101..ff456af 100644
          const { controls } = this.views.perspective;
          controls.mouseButtons.wheel = CameraControls.ACTION.DOLLY;
  
-@@ -1843,8 +1921,14 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -1913,8 +1991,14 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
          (topScenePlane as any).verticesNeedUpdate = true;
          // eslint-disable-next-line no-param-reassign
          points.material = material;
@@ -295,7 +299,7 @@ index 695c101..ff456af 100644
          this.views.top.scene.add(topCloud);
          this.views.top.scene.add(topScenePlane);
          // Setup Side View
-@@ -1868,6 +1952,7 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -1938,6 +2022,7 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
          (sideScenePlane.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
          (sideScenePlane as any).verticesNeedUpdate = true;
          const sideCloud = points.clone();
@@ -303,7 +307,7 @@ index 695c101..ff456af 100644
          this.views.side.scene.add(sideCloud);
          this.views.side.scene.add(sideScenePlane);
          // Setup front View
-@@ -1890,12 +1975,246 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -1960,12 +2045,246 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
          (frontScenePlane.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
          (frontScenePlane as any).verticesNeedUpdate = true;
          const frontCloud = points.clone();
@@ -550,7 +554,7 @@ index 695c101..ff456af 100644
      }
  
      private positionAllViews(x: number, y: number, z: number, animation: boolean): void {
-@@ -2011,6 +2330,7 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -2088,6 +2407,7 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
      };
  
      public render(): void {
@@ -558,7 +562,7 @@ index 695c101..ff456af 100644
          Object.keys(this.views).forEach((view: string): void => {
              const viewType = this.views[view as keyof Views];
              if (!(viewType.controls && viewType.camera && viewType.rayCaster)) return;
-@@ -2547,6 +2867,26 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
+@@ -2618,6 +2938,26 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
          }
      }
  
@@ -586,10 +590,10 @@ index 695c101..ff456af 100644
          return {
              perspective: this.views.perspective.renderer.domElement,
 diff --git a/cvat-canvas3d/src/typescript/consts.ts b/cvat-canvas3d/src/typescript/consts.ts
-index 1835b50..8a89cda 100644
+index 146d2216d8c0ff3a4b5c0c0f5f8edd35132a153c..3c055501b175d4af8db7da2ebde9afa8e240c89b 100644
 --- a/cvat-canvas3d/src/typescript/consts.ts
 +++ b/cvat-canvas3d/src/typescript/consts.ts
-@@ -24,6 +24,10 @@ const GROUPING_COLOR = '#8b008b';
+@@ -23,6 +23,10 @@ const GROUPING_COLOR = '#8b008b';
  const MERGING_COLOR = '#0000ff';
  const SPLITTING_COLOR = '#1e90ff';
  const BASE_POINT_SIZE = 4;
@@ -600,7 +604,7 @@ index 1835b50..8a89cda 100644
  
  export default {
      BASE_GRID_WIDTH,
-@@ -47,4 +51,8 @@ export default {
+@@ -45,4 +49,8 @@ export default {
      MERGING_COLOR,
      SPLITTING_COLOR,
      BASE_POINT_SIZE,
@@ -610,10 +614,10 @@ index 1835b50..8a89cda 100644
 +    DEFAULT_RANGE_RINGS,
  };
 diff --git a/cvat-canvas3d/src/typescript/cuboid.ts b/cvat-canvas3d/src/typescript/cuboid.ts
-index 5df51fc..a8b7d03 100644
+index 2e1fd09a42923f53fb12f28dc0eaf3e32741dd7d..fe60a7fba9182b69883d94300cd5816b0f199cd5 100644
 --- a/cvat-canvas3d/src/typescript/cuboid.ts
 +++ b/cvat-canvas3d/src/typescript/cuboid.ts
-@@ -267,8 +267,12 @@ export class CuboidModel {
+@@ -283,8 +283,12 @@ export class CuboidModel {
  
  export function createCuboidEdges(instance: THREE.Mesh): THREE.LineSegments {
      const geometry = new THREE.EdgesGeometry(instance.geometry);
@@ -628,7 +632,7 @@ index 5df51fc..a8b7d03 100644
      return edges;
  }
 diff --git a/cvat-canvas3d/src/typescript/utils.ts b/cvat-canvas3d/src/typescript/utils.ts
-index 647085c..b46d1e2 100644
+index 647085cd4790c93f2d32fb09c7b5eb2644f89667..b46d1e238310fe975d5e2b4823bc5f1c9905c29b 100644
 --- a/cvat-canvas3d/src/typescript/utils.ts
 +++ b/cvat-canvas3d/src/typescript/utils.ts
 @@ -53,3 +53,178 @@ export function disposeScene(scene: THREE.Scene): void {
@@ -811,19 +815,19 @@ index 647085c..b46d1e2 100644
 +    return group;
 +}
 diff --git a/cvat-ui/src/actions/settings-actions.ts b/cvat-ui/src/actions/settings-actions.ts
-index 7ddcd89..0ecb883 100644
+index a16e9fee75064130c5dfd59a958b71318578801f..f8a51de690b8c52cb3b9ad26d0ba1db8ea3e0781 100644
 --- a/cvat-ui/src/actions/settings-actions.ts
 +++ b/cvat-ui/src/actions/settings-actions.ts
 @@ -8,7 +8,7 @@ import { AnyAction } from 'redux';
  import { ThunkAction } from 'utils/redux';
  import {
-     GridColor, ColorBy, SettingsState, ToolsBlockerState,
+     GridColor, ColorBy, SettingsState,
 -    CombinedState,
 +    CombinedState, PointCloudAppearance,
  } from 'reducers';
  import { OrientationVisibility } from 'cvat-canvas3d-wrapper';
  import { SerializedImageFilter } from 'cvat-core-wrapper';
-@@ -61,6 +61,7 @@ export enum SettingsActionTypes {
+@@ -62,6 +62,7 @@ export enum SettingsActionTypes {
      DISABLE_IMAGE_FILTER = 'DISABLE_IMAGE_FILTER',
      RESET_IMAGE_FILTERS = 'RESET_IMAGE_FILTERS',
      CHANGE_SHAPES_ORIENTATION_VISIBILITY = 'CHANGE_SHAPES_ORIENTATION_VISIBILITY',
@@ -831,7 +835,7 @@ index 7ddcd89..0ecb883 100644
  }
  
  export function changeShapesOpacity(opacity: number): AnyAction {
-@@ -136,6 +137,15 @@ export function changeOrientationVisibility(orientationVisibility: Partial<Orien
+@@ -137,6 +138,15 @@ export function changeOrientationVisibility(orientationVisibility: Partial<Orien
      };
  }
  
@@ -848,7 +852,7 @@ index 7ddcd89..0ecb883 100644
      return {
          type: SettingsActionTypes.SWITCH_ROTATE_ALL,
 diff --git a/cvat-ui/src/components/annotation-page/appearance-block.tsx b/cvat-ui/src/components/annotation-page/appearance-block.tsx
-index d170bef..a8bfb33 100644
+index d170befdba26814ba9e0b7698b4b98b6227cd1cb..a8bfb3350441759aee0f42f1f041e18350e123cc 100644
 --- a/cvat-ui/src/components/annotation-page/appearance-block.tsx
 +++ b/cvat-ui/src/components/annotation-page/appearance-block.tsx
 @@ -3,7 +3,7 @@
@@ -1246,19 +1250,19 @@ index d170bef..a8bfb33 100644
                          )}
                          {is2D && (
 diff --git a/cvat-ui/src/components/annotation-page/canvas/views/canvas3d/canvas-wrapper3D.tsx b/cvat-ui/src/components/annotation-page/canvas/views/canvas3d/canvas-wrapper3D.tsx
-index ad14fd4..0c62a5f 100644
+index 6dcc4fa12d1c0178b86fd56597b1cf13705076d5..809edceeb5ab9076bc00118d788ae732af790745 100644
 --- a/cvat-ui/src/components/annotation-page/canvas/views/canvas3d/canvas-wrapper3D.tsx
 +++ b/cvat-ui/src/components/annotation-page/canvas/views/canvas3d/canvas-wrapper3D.tsx
-@@ -34,7 +34,7 @@ import {
- import getHiddenZLayers from 'utils/get-hidden-z-layers';
+@@ -37,7 +37,7 @@ import getHiddenZLayers from 'utils/get-hidden-z-layers';
  import { shallowEqual } from 'utils/redux';
  import {
+     cameraRayFromImagePoint,
 -    OrientationVisibility, CameraAction, Canvas3d, ViewsDOM,
 +    OrientationVisibility, PointColorMode, CameraAction, Canvas3d, ViewsDOM,
+     CameraRayData,
  } from 'cvat-canvas3d-wrapper';
  
- import CVATTooltip from 'components/common/cvat-tooltip';
-@@ -134,6 +134,14 @@ interface StateToProps {
+@@ -140,6 +140,14 @@ interface StateToProps {
      outlineColor: string;
      colorBy: ColorBy;
      orientationVisibility: OrientationVisibility;
@@ -1273,7 +1277,7 @@ index ad14fd4..0c62a5f 100644
      controlPointsSize: number;
      focusedObjectPadding: number;
      frameFetching: boolean;
-@@ -195,6 +203,8 @@ function mapStateToProps(state: CombinedState): StateToProps {
+@@ -205,6 +213,8 @@ function mapStateToProps(state: CombinedState): StateToProps {
              },
              shapes: {
                  opacity, colorBy, selectedOpacity, outlined, outlineColor, orientationVisibility,
@@ -1282,7 +1286,7 @@ index ad14fd4..0c62a5f 100644
              },
          },
      } = state;
-@@ -214,6 +224,14 @@ function mapStateToProps(state: CombinedState): StateToProps {
+@@ -225,6 +235,14 @@ function mapStateToProps(state: CombinedState): StateToProps {
          outlined,
          outlineColor,
          orientationVisibility,
@@ -1297,7 +1301,7 @@ index ad14fd4..0c62a5f 100644
          controlPointsSize,
          focusedObjectPadding,
          activeLabelID,
-@@ -591,6 +609,14 @@ const Canvas3DWrapperComponent = React.memo((props: Props): null => {
+@@ -649,6 +667,14 @@ const Canvas3DWrapperComponent = React.memo((props: Props): null => {
          outlined,
          outlineColor,
          orientationVisibility,
@@ -1312,7 +1316,7 @@ index ad14fd4..0c62a5f 100644
          controlPointsSize,
          focusedObjectPadding,
          selectedOpacity,
-@@ -835,6 +861,14 @@ const Canvas3DWrapperComponent = React.memo((props: Props): null => {
+@@ -880,6 +906,14 @@ const Canvas3DWrapperComponent = React.memo((props: Props): null => {
              shapeOpacity: opacity,
              selectedShapeOpacity: selectedOpacity,
              orientationVisibility,
@@ -1327,7 +1331,7 @@ index ad14fd4..0c62a5f 100644
              outlinedBorders: outlined ? outlineColor : false,
              controlPointsSize,
              focusedObjectPadding,
-@@ -843,7 +877,9 @@ const Canvas3DWrapperComponent = React.memo((props: Props): null => {
+@@ -888,7 +922,9 @@ const Canvas3DWrapperComponent = React.memo((props: Props): null => {
          opacity, outlined, outlineColor,
          selectedOpacity, colorBy, focusedObjectPadding,
          orientationVisibility, controlPointsSize,
@@ -1339,23 +1343,23 @@ index ad14fd4..0c62a5f 100644
  
      useEffect(() => {
 diff --git a/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx b/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
-index 7afd8bf..cb0580b 100644
+index a89ea703a8b03ab8392f0143c3d4d7a2d6182693..e03211cefbd90b3acc6b1c3cd7c7bd24569034da 100644
 --- a/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
 +++ b/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
-@@ -3,7 +3,9 @@
- // SPDX-License-Identifier: MIT
+@@ -4,9 +4,7 @@
  
  import './styles.scss';
--import React, { useEffect, useRef, useState } from 'react';
-+import React, {
+ import React, {
+-    useEffect,
+-    useRef,
+-    useState,
 +    useEffect, useMemo, useRef, useState,
-+} from 'react';
+ } from 'react';
  import { useSelector } from 'react-redux';
- import { shallowEqual } from 'utils/redux';
- import PropTypes from 'prop-types';
-@@ -13,13 +15,27 @@ import Text from 'antd/lib/typography/Text';
- import { SettingOutlined } from '@ant-design/icons';
  
+@@ -19,7 +17,15 @@ import { SettingOutlined } from '@ant-design/icons';
+ import { shallowEqual } from 'utils/redux';
+ import type { Size } from 'utils/geometry';
  import CVATTooltop from 'components/common/cvat-tooltip';
 -import { CombinedState } from 'reducers';
 +import { ColorBy, CombinedState } from 'reducers';
@@ -1368,9 +1372,10 @@ index 7afd8bf..cb0580b 100644
 +    ProjectedCuboidInput,
 +} from 'utils/pcd-calibration';
  import ContextImageSelector from './context-image-selector';
+ import useContextImageViewport from './hooks/use-context-image-viewport';
  
- interface Props {
-     offset: number[];
+@@ -35,6 +41,12 @@ interface Props {
+     onClick?(): void;
  }
  
 +function resolveCuboidColor(state: ObjectState, colorBy: ColorBy): string {
@@ -1380,9 +1385,9 @@ index 7afd8bf..cb0580b 100644
 +}
 +
  function ContextImage(props: Props): JSX.Element {
-     const { offset } = props;
+     const { offset, Overlay, onClick } = props;
      const defaultFrameOffset = (offset[0] || 0);
-@@ -30,10 +46,24 @@ function ContextImage(props: Props): JSX.Element {
+@@ -46,10 +58,24 @@ function ContextImage(props: Props): JSX.Element {
          job,
          frame,
          relatedFiles,
@@ -1405,9 +1410,9 @@ index 7afd8bf..cb0580b 100644
 +        projectSelectedOnly: state.settings.shapes.projectSelectedOnly,
 +        showDistanceToEgo: state.settings.shapes.showDistanceToEgo,
      }), shallowEqual);
-     const frameIndex = frame + defaultFrameOffset;
  
-@@ -45,6 +75,32 @@ function ContextImage(props: Props): JSX.Element {
+     // context image base
+@@ -63,6 +89,32 @@ function ContextImage(props: Props): JSX.Element {
  
      const [hasError, setHasError] = useState<boolean>(false);
      const [showSelector, setShowSelector] = useState<boolean>(false);
@@ -1440,7 +1445,7 @@ index 7afd8bf..cb0580b 100644
  
      useEffect(() => {
          let unmounted = false;
-@@ -84,9 +140,65 @@ function ContextImage(props: Props): JSX.Element {
+@@ -102,9 +154,65 @@ function ContextImage(props: Props): JSX.Element {
                  canvasRef.current.width = image.width;
                  canvasRef.current.height = image.height;
                  context.drawImage(image, 0, 0);
@@ -1506,12 +1511,12 @@ index 7afd8bf..cb0580b 100644
 +    ]);
  
      const contextImageName = Object.keys(contextImageData).sort()[contextImageOffset];
-     return (
+     const contextImage = contextImageData[contextImageName];
 diff --git a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/styles.scss b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/styles.scss
-index dc14d7e..314cb71 100644
+index b9bdfcd3e68411cf12b885c13b7b7a787e53f34d..b0801b11e5260c368c379a0352978719599d2d02 100644
 --- a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/styles.scss
 +++ b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/styles.scss
-@@ -761,7 +761,7 @@
+@@ -878,7 +878,7 @@
  }
  
  .cvat-objects-appearance-content {
@@ -1520,7 +1525,7 @@ index dc14d7e..314cb71 100644
          width: 100%;
  
          > label {
-@@ -773,6 +773,82 @@
+@@ -890,6 +890,82 @@
      .ant-checkbox-wrapper {
          margin-left: 0;
      }
@@ -1604,12 +1609,12 @@ index dc14d7e..314cb71 100644
  
  .cvat-context-menu-item.ant-menu-item {
 diff --git a/cvat-ui/src/cvat-canvas3d-wrapper.ts b/cvat-ui/src/cvat-canvas3d-wrapper.ts
-index 0d67284..7e1d693 100644
+index 717b8b00893ad7f459efe14316dd1e5f87eb227e..802440169a1b3d7a7798b7e21d5eb92942bc5503 100644
 --- a/cvat-ui/src/cvat-canvas3d-wrapper.ts
 +++ b/cvat-ui/src/cvat-canvas3d-wrapper.ts
-@@ -11,10 +11,19 @@ import {
-     ViewsDOM,
-     CanvasMode,
+@@ -20,7 +20,14 @@ import type {
+     CameraRayData,
+     ProjectedPoint,
  } from 'cvat-canvas3d/src/typescript/canvas3d';
 -import { OrientationVisibility } from 'cvat-canvas3d/src/typescript/canvas3dModel';
 +import {
@@ -1622,27 +1627,33 @@ index 0d67284..7e1d693 100644
 +} from 'cvat-canvas3d/src/typescript/canvas3dModel';
  
  export {
-     Canvas3d, MouseInteraction, ViewType, CameraAction, CanvasMode,
+     cameraRayFromImagePoint,
+@@ -32,8 +39,10 @@ export {
+     ViewType,
+     CameraAction,
+     CanvasMode,
 +    POINT_DISTANCE_SLIDER_MAX, POINT_HEIGHT_SLIDER_MIN, POINT_HEIGHT_SLIDER_MAX,
 +    DEFAULT_RANGE_RINGS,
  };
  
--export type { ViewsDOM, OrientationVisibility };
-+export type { ViewsDOM, OrientationVisibility, PointColorMode };
+ export type {
+-    ViewsDOM, OrientationVisibility, CameraCalibration, CameraRayData, ProjectedPoint,
++    ViewsDOM, OrientationVisibility, CameraCalibration, CameraRayData, ProjectedPoint, PointColorMode,
+ };
 diff --git a/cvat-ui/src/reducers/index.ts b/cvat-ui/src/reducers/index.ts
-index 0235530..bce3a3e 100644
+index 43b0e31fa7943c8b3915b09635e58df02856ec79..872dffcd425ea802ab9d0774bd4f2cc68d349f9b 100644
 --- a/cvat-ui/src/reducers/index.ts
 +++ b/cvat-ui/src/reducers/index.ts
 @@ -7,7 +7,7 @@ import { Canvas3d } from 'cvat-canvas3d/src/typescript/canvas3d';
  import {
-     Canvas, RectDrawingMethod, CuboidDrawingMethod, RenderData,
+     Canvas, RectDrawingMethod, CuboidDrawingMethod, RenderData, CanvasHistorySource,
  } from 'cvat-canvas-wrapper';
 -import { OrientationVisibility } from 'cvat-canvas3d-wrapper';
 +import { OrientationVisibility, PointColorMode } from 'cvat-canvas3d-wrapper';
  import {
-     Webhook, MLModel, Organization, Job, Task, Project, Label, User,
-     QualityConflict, FramesMetaData, RQStatus, Event, Invitation, SerializedAPISchema,
-@@ -1077,6 +1077,18 @@ export interface WorkspaceSettingsState {
+     Webhook, MLModel, Organization, Job, Task, Project, Label, User, QualityConflict,
+     QualityConflictRequirement, FramesMetaData, FrameData, RQStatus, Event, Invitation, SerializedAPISchema,
+@@ -1132,6 +1132,18 @@ export interface WorkspaceSettingsState {
      showTagsOnFrame: boolean;
  }
  
@@ -1661,7 +1672,7 @@ index 0235530..bce3a3e 100644
  export interface ShapesSettingsState {
      colorBy: ColorBy;
      opacity: number;
-@@ -1087,6 +1099,15 @@ export interface ShapesSettingsState {
+@@ -1142,6 +1154,15 @@ export interface ShapesSettingsState {
      showProjections: boolean;
      showGroundTruth: boolean;
      orientationVisibility: OrientationVisibility;
@@ -1678,7 +1689,7 @@ index 0235530..bce3a3e 100644
  
  export interface SettingsState {
 diff --git a/cvat-ui/src/reducers/settings-reducer.ts b/cvat-ui/src/reducers/settings-reducer.ts
-index 2f06046..d0d5e0b 100644
+index 96745f727839a7b783956e2662199d7b9c310297..efb596499cd57bc6d371506a55a7f5c2e8ca0256 100644
 --- a/cvat-ui/src/reducers/settings-reducer.ts
 +++ b/cvat-ui/src/reducers/settings-reducer.ts
 @@ -27,6 +27,15 @@ const defaultState: SettingsState = {
@@ -1697,7 +1708,7 @@ index 2f06046..d0d5e0b 100644
      },
      workspace: {
          autoSave: false,
-@@ -183,6 +192,15 @@ export default (state = defaultState, action: AnyAction): SettingsState => {
+@@ -180,6 +189,15 @@ export default (state = defaultState, action: AnyAction): SettingsState => {
                  },
              };
          }
@@ -1715,7 +1726,7 @@ index 2f06046..d0d5e0b 100644
                  ...state,
 diff --git a/cvat-ui/src/utils/pcd-calibration.ts b/cvat-ui/src/utils/pcd-calibration.ts
 new file mode 100644
-index 0000000..605156c
+index 0000000000000000000000000000000000000000..605156c373397fd4fff06b812385692e2a0b4ec2
 --- /dev/null
 +++ b/cvat-ui/src/utils/pcd-calibration.ts
 @@ -0,0 +1,411 @@

@@ -1,8 +1,8 @@
 diff --git a/cvat-ui/src/components/annotation-page/styles.scss b/cvat-ui/src/components/annotation-page/styles.scss
-index 64eb547..df5f2a6 100644
+index 6dc50a34657a98977221d304ba1456f23b5e783d..85ac985adcd37082544e2335c6c880ea425d33d1 100644
 --- a/cvat-ui/src/components/annotation-page/styles.scss
 +++ b/cvat-ui/src/components/annotation-page/styles.scss
-@@ -84,6 +84,17 @@
+@@ -86,6 +86,17 @@
                  fill: $info-icon-color;
              }
          }
@@ -21,7 +21,7 @@ index 64eb547..df5f2a6 100644
  
      .cvat-annotation-header-left-group {
 diff --git a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
-index 45bdc2e..ffbe0b4 100644
+index 45bdc2eaba8a9e1b2c5477f36989424557789d78..ffbe0b43b9c246744e9985ee074ae1164294d1cc 100644
 --- a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
 +++ b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
 @@ -12,6 +12,7 @@ import Modal from 'antd/lib/modal';
@@ -46,7 +46,7 @@ index 45bdc2e..ffbe0b4 100644
                  type='link'
                  className='cvat-annotation-header-fullscreen-button cvat-annotation-header-button'
 diff --git a/cvat-ui/src/components/jobs-page/actions-menu-items.tsx b/cvat-ui/src/components/jobs-page/actions-menu-items.tsx
-index 118407f..ecfb5df 100644
+index 9d2364476b4466e8604f0b2a712c111e44bd6ae2..b2a6f2c2322ab663a79e3b8a0c3e03ad85451029 100644
 --- a/cvat-ui/src/components/jobs-page/actions-menu-items.tsx
 +++ b/cvat-ui/src/components/jobs-page/actions-menu-items.tsx
 @@ -8,6 +8,7 @@ import { LoadingOutlined } from '@ant-design/icons';
@@ -57,7 +57,7 @@ index 118407f..ecfb5df 100644
  import { Job, JobType } from 'cvat-core-wrapper';
  
  interface MenuItemsData {
-@@ -32,6 +33,7 @@ enum MenuKeys {
+@@ -35,6 +36,7 @@ enum MenuKeys {
      EDIT_STATE = 'edit_state',
      EDIT_STAGE = 'edit_stage',
      EXPORT_JOB = 'export_job',
@@ -65,8 +65,8 @@ index 118407f..ecfb5df 100644
      DELETE = 'delete',
      GO_TO_PARENT = 'go_to_parent',
      GO_TO_REPLICAS = 'go_to_replicas',
-@@ -143,6 +145,13 @@ export default function JobActionsItems(
-         disabled: isDisabled(MenuKeys.EXPORT_JOB),
+@@ -156,6 +158,13 @@ export default function JobActionsItems(
+         disabled: isExportAnnotationsDisabled || isDisabled(MenuKeys.EXPORT_JOB),
      }, 60]);
  
 +    menuItems.push([{
@@ -80,7 +80,7 @@ index 118407f..ecfb5df 100644
          menuItems.push([{
              key: MenuKeys.MERGE_SPECIFIC_CONSENSUS_JOBS,
 diff --git a/cvat-ui/src/components/task-page/styles.scss b/cvat-ui/src/components/task-page/styles.scss
-index 51163f8..0be90fd 100644
+index 51163f8e7ed1280595bc5161c060542353a90912..0be90fdd6ee1cc6f8ab502aa315c35d16ec5e5c1 100644
 --- a/cvat-ui/src/components/task-page/styles.scss
 +++ b/cvat-ui/src/components/task-page/styles.scss
 @@ -104,6 +104,12 @@
@@ -97,7 +97,7 @@ index 51163f8..0be90fd 100644
  
  .cvat-task-preview-wrapper {
 diff --git a/cvat-ui/src/components/task-page/top-bar.tsx b/cvat-ui/src/components/task-page/top-bar.tsx
-index 0e000d2..86f946f 100644
+index 0e000d229171ed4600df22910964a3ddd332962c..86f946fd69cb4f8c6f6c3cc2de3c04fb5cf1c5b5 100644
 --- a/cvat-ui/src/components/task-page/top-bar.tsx
 +++ b/cvat-ui/src/components/task-page/top-bar.tsx
 @@ -10,6 +10,7 @@ import { LeftOutlined, MoreOutlined } from '@ant-design/icons';
@@ -119,7 +119,7 @@ index 0e000d2..86f946f 100644
                      taskInstance={taskInstance}
                      onUpdateTask={onUpdateTask}
 diff --git a/cvat-ui/src/components/tasks-page/actions-menu-items.tsx b/cvat-ui/src/components/tasks-page/actions-menu-items.tsx
-index 2bc7fae..8974ae2 100644
+index dd8e8e30ef81fa49ab8488c336c532f3b5043109..8e7dd913bf42777f020b421d1eac18a33a491bf8 100644
 --- a/cvat-ui/src/components/tasks-page/actions-menu-items.tsx
 +++ b/cvat-ui/src/components/tasks-page/actions-menu-items.tsx
 @@ -7,6 +7,8 @@ import { LoadingOutlined } from '@ant-design/icons';
@@ -131,8 +131,8 @@ index 2bc7fae..8974ae2 100644
  import { CVATMenuEditLabel } from '../common/cvat-menu-edit-label';
  
  interface MenuItemsData {
-@@ -28,7 +30,9 @@ interface MenuItemsData {
-     selectedIds: number[];
+@@ -29,7 +31,9 @@ interface MenuItemsData {
+     isQualityControlDisabled: boolean;
  }
  
 -const bulkAllowedKeys = ['edit_assignee', 'backup_task', 'export_task_dataset', 'delete_task', 'edit_organization'];
@@ -142,7 +142,7 @@ index 2bc7fae..8974ae2 100644
  
  export default function TaskActionsItems(menuItemsData: MenuItemsData, taskMenuProps: unknown): MenuProps['items'] {
      const {
-@@ -85,6 +89,20 @@ export default function TaskActionsItems(menuItemsData: MenuItemsData, taskMenuP
+@@ -87,6 +91,20 @@ export default function TaskActionsItems(menuItemsData: MenuItemsData, taskMenuP
          label: withCount('Automatic annotation', 'run_auto_annotation'),
      }, 30]);
  
@@ -164,7 +164,7 @@ index 2bc7fae..8974ae2 100644
          key: 'backup_task',
          onClick: onBackupTask,
 diff --git a/cvat-ui/src/components/tasks-page/styles.scss b/cvat-ui/src/components/tasks-page/styles.scss
-index b8bc0ec..78f0059 100644
+index 80a6e8581a3cdee6b3010226743d490dc766b08b..e191252d22998633f81f2bd3e3163adb9fbc6e2f 100644
 --- a/cvat-ui/src/components/tasks-page/styles.scss
 +++ b/cvat-ui/src/components/tasks-page/styles.scss
 @@ -33,6 +33,13 @@
@@ -182,7 +182,7 @@ index b8bc0ec..78f0059 100644
      }
  }
 diff --git a/cvat-ui/src/components/tasks-page/top-bar.tsx b/cvat-ui/src/components/tasks-page/top-bar.tsx
-index 64c8841..dc591e1 100644
+index 64c8841f6c2006bd1095f5b2ed2c32f5f2c837ae..dc591e1d53806a8727d0db3442a088da7305d715 100644
 --- a/cvat-ui/src/components/tasks-page/top-bar.tsx
 +++ b/cvat-ui/src/components/tasks-page/top-bar.tsx
 @@ -26,6 +26,7 @@ import { usePrevious } from 'utils/hooks';

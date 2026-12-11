@@ -261,12 +261,46 @@ def get_voter(weights: str, device: Optional[str] = None) -> OrientAnythingVoter
 
 
 def make_camera_vote(
-    voter: OrientAnythingVoter,
+    voter: object,
     calibs: Dict[int, object],
     get_image: Callable[[int, str], Optional[np.ndarray]],
 ) -> Callable[[Sequence[Tuple[int, Sequence[float]]]], List[Optional[float]]]:
     """The ``camera_vote`` callable of ``static_fill.orient_standing_tracks``."""
     return lambda requests: voter.p_front(requests, calibs, get_image)
+
+
+def resolve_camera_heading_voter(
+    project_root: Path | str,
+    *,
+    backend: str = "auto",
+    explicit_weights: Optional[str] = None,
+    device: Optional[str] = None,
+) -> Optional[object]:
+    """Load the preferred 2D camera heading voter.
+
+    - ``backend="auto"`` (default): uses ``weights/heading_2d_letterbox.{onnx,pt}`` when present,
+      otherwise falls back seamlessly to ``weights/orient_anything_small_crop.pt``.
+    - ``backend="letterbox_2d"``: requires ``heading_2d_letterbox.{onnx,pt}`` (or ``explicit_weights``).
+    - ``backend="orient_anything"``: forces legacy Orient Anything small-crop.
+    """
+    mode = (backend or "auto").strip().lower()
+    if mode in ("auto", "letterbox_2d"):
+        from app.modules.lidar_3d.heading_2d_model import (
+            get_heading_2d_voter,
+            resolve_heading_2d_weights,
+        )
+
+        h2d_path = resolve_heading_2d_weights(project_root, explicit=explicit_weights if mode == "letterbox_2d" else None)
+        if h2d_path is not None:
+            return get_heading_2d_voter(str(h2d_path), device=device)
+        if mode == "letterbox_2d":
+            logger.warning("Letterbox 2D heading weights not found; camera heading skipped")
+            return None
+    orient_path = resolve_orient_weights(project_root)
+    if orient_path is None:
+        logger.warning("Camera heading skipped: weights/orient_anything_small_crop.pt not found")
+        return None
+    return get_voter(str(orient_path), device=device)
 
 
 def cached_image_getter(

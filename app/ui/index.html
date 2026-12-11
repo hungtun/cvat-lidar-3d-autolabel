@@ -135,6 +135,7 @@
                 <div>
                   <h2 id="stepRunTitle">Run auto-labeling</h2>
                   <p id="labelSummary" class="step-subline hint" title=""></p>
+                  <p id="calibSummary" class="step-subline hint hidden" title=""></p>
                 </div>
               </div>
               <span id="runStepBadge" class="badge">Ready</span>
@@ -157,6 +158,17 @@
                   <button id="downloadModelBtn" class="btn btn-sm btn-secondary" type="button">Download</button>
                 </div>
               </div>
+
+              <fieldset id="guidelinePicker" class="run-on hidden">
+                <legend class="run-on-legend">Annotation guideline</legend>
+                <div id="guidelineOptions" class="run-on-options"></div>
+              </fieldset>
+
+              <fieldset id="runOnPicker" class="run-on hidden">
+                <legend class="run-on-legend">Where to run</legend>
+                <div id="runOnOptions" class="run-on-options"></div>
+                <p id="runOnStatus" class="sr-only" role="status" aria-live="polite"></p>
+              </fieldset>
 
               <div class="row-actions">
                 <button id="startJobBtn" class="btn btn-primary btn-lg" type="button" disabled>Start auto-labeling</button>

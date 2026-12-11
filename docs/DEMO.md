@@ -14,13 +14,19 @@ mentor yêu cầu:
 
 - CVAT đã deploy bằng `./cvat-ui-integration/build-and-deploy.sh` (có Auto Label, review tools, VinFast tools, theme).
   Kiểm tra bằng `curl -s http://localhost:8080/autolabel/api/health`.
-- Sau khi sửa code Python, khởi động lại sidecar (`docker restart cvat_autolabel`) để code mới có hiệu lực.
-- Máy chạy demo phải có hai weights tuỳ chọn `nuimages_det_yolov8s.pt` và `orient_anything_small_crop.pt` trong
-  `weights/`: thiếu thì auto label vẫn chạy nhưng kém hẳn (barrier, hướng xe). Kiểm tra bằng
+- Sau khi sửa code Python, khởi động lại sidecar (`docker restart cvat_autolabel`) để code mới có hiệu lực. Sau khi
+  sửa `.env`, chạy lại `./cvat-ui-integration/build-and-deploy.sh --backend-only --dev` (`docker restart` không nạp lại
+  `.env`).
+- Chọn preset 2D trong `.env` ([DEPLOYMENT.md](DEPLOYMENT.md)): mặc định YOLO26m-seg ONNX trên CPU (~15 phút cho 40
+  frame); muốn giống Pilot và nhanh thì bật GPU bridge (YOLO26x-seg).
+- Máy chạy demo nên có `orient_anything_small_crop.pt` trong `weights/`: thiếu thì auto label vẫn chạy nhưng xe đứng
+  yên lật hướng nhiều hơn. Kiểm tra bằng
   `curl -s http://localhost:8080/autolabel/api/health` (trường `optional_weights`); dashboard cũng cảnh báo trước khi chạy.
-- Task nuScenes có calib camera trong file PCD, tạo bằng `scripts/nuscenes_prepare_cvat_task.py --create-task`.
-  - Script tạo đúng 8 nhãn của guideline, không có thuộc tính riêng.
-  - Camera tự nổi và hộp chiếu lên ảnh **chỉ chạy khi PCD có calib**.
+- Hỗ trợ cả 2 cách tạo task CVAT 3D:
+  - Tạo sẵn bằng `scripts/nuscenes_prepare_cvat_task.py --create-task` (nhúng `# NUSCENES_*` trong `.pcd`, hoặc dùng thêm `--plain-pcd --include-calib nuscenes_meta` để tạo ZIP `.pcd` thuần).
+  - Hoặc tạo task thủ công trên CVAT từ file ZIP bình thường (`.pcd` thuần không sửa header + `related_images/` + thư mục `calib/*.json`, bộ JSON `v1.0-mini/*.json`, hoặc sidecar `.jpg.json` chuẩn CVAT/Supervisely): backend tự đọc trực tiếp từ `cvat_data` (chỉ đọc), nên Auto-label, chiếu hộp 3D→2D, Best-View Camera, Global Map và toàn bộ Mi-CVAT tools đều chạy bình thường.
+  - Với task `.pcd` thuần không có ảnh camera/calib: toàn bộ tool LiDAR (Fit ground, Snap, Track, CheckID, Global Map) vẫn chạy mượt bằng `identity` / ước lượng ego-motion ICP.
+- Ngay trong drawer **Auto Label**, có thể chọn trực tiếp chuẩn **Annotation guideline** trên cùng 1 task: `VF Guideline (mô phỏng)` (8 class, pitch/roll theo đường) hoặc `nuScenes standard` (đủ 10 class gồm `traffic_cone`, hộp đứng thẳng `pitch=roll=0`).
 - Project **12 "nuScenes-mini — guideline GT"** (task 80–89) chứa GT đã viết lại theo guideline cho cả 10 scene. Dùng
   project này để xem một bản gán nhãn đúng guideline trông thế nào, và để so với prelabel.
   - Task 80–81 là mini_val, task 82–89 là mini_train.
@@ -66,6 +72,7 @@ mentor yêu cầu:
 | Câu hỏi | Lệnh | Kết quả lưu ở |
 | --- | --- | --- |
 | Viết lại GT nuScenes theo guideline | `python scripts/guideline_gt_eval.py --stage convert` | `datasets/nuscenes_cvat/guideline_gt/` |
+| N1-01B hai bảng (nuScenes thuần / mô phỏng guideline) | `python scripts/eval_n1_01b_report.py --split mini_val --cache-dir datasets/nuscenes_cvat/cache/det2d_yolo26x_seg_1280 --cache-only` | `datasets/nuscenes_cvat/eval/n1_01b_report_<split>.md` |
 | Prelabel đạt bao nhiêu theo 5 tiêu chí | `python scripts/guideline_gt_eval.py --stage score --split mini_val` (và `mini_train`) | `datasets/nuscenes_cvat/eval/guideline_score_<split>.md` |
 | Tool VinFast sửa được bao nhiêu | `python scripts/eval_tools.py {ground,snap,track,checkid,checkid-real} --gt guideline` | `--json <file>` |
 | Auto QC bắt được bao nhiêu lỗi | `python scripts/qc_tune.py --job-id <id>` (job có GT, ví dụ job 73 / 74) | `--json <file>` |

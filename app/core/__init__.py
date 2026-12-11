@@ -26,7 +26,6 @@ from app.core.ir import (
     UploadReceipt,
     ValidationReport,
 )
-from app.core.lap_shim import install_lap_shim, is_lap_available
 
 __all__ = [
     "AnnotationMethod",
@@ -49,6 +48,4 @@ __all__ = [
     "UploadReceipt",
     "ValidationError",
     "ValidationReport",
-    "install_lap_shim",
-    "is_lap_available",
 ]

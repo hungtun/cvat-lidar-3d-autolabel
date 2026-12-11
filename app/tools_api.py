@@ -118,6 +118,59 @@ def create_tools_router(ctx: "PlatformContainer") -> APIRouter:
         """Size table per class (``[min, max]`` of l, w, h and the warning margin); ``labels`` maps names."""
         return limits.size_limits(labels)
 
+    @router.get("/job-metadata/{job_id}")
+    async def get_job_metadata(
+        job_id: int,
+        include_cameras: bool = Query(default=False),
+        frames: Optional[str] = Query(default=None),
+    ) -> Dict[str, Any]:
+        """Per-frame LiDAR-to-World poses (and optional camera calibration) for a CVAT 3D job.
+
+        Used by frontend tools (Global Map, Apply full 3D box, 3D->2D projection, Best-View Camera)
+        when a manually uploaded CVAT ZIP has plain ``.pcd`` headers without ``# NUSCENES_*`` lines.
+        """
+        parsed_frames: Optional[List[int]] = None
+        if frames:
+            try:
+                parsed_frames = sorted({int(tok.strip()) for tok in frames.split(",") if tok.strip()})
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=f"Invalid frames parameter: {exc}") from exc
+
+        def work() -> Dict[str, Any]:
+            client = ctx.make_cvat_client()
+            try:
+                job_data = client.get_job(job_id)
+                task_id = int(job_data.get("task_id") or 0)
+                start_f = int(job_data.get("start_frame") or 0)
+                stop_f = int(job_data.get("stop_frame") if job_data.get("stop_frame") is not None else start_f)
+            finally:
+                client.close()
+
+            target_frames = parsed_frames if parsed_frames is not None else list(range(start_f, stop_f + 1))
+            clouds = ctx.point_clouds.get_many(job_id, target_frames) if target_frames else {}
+            poses_out: Dict[str, List[float]] = {
+                str(f): [float(v) for v in clouds[f].pose.reshape(-1)]
+                for f in sorted(clouds)
+            }
+            pose_source = ctx.point_clouds.job_pose_source(job_id, sorted(clouds))
+            cameras_out: Dict[str, Dict[str, Any]] = {}
+            calib_source = "none"
+            camera_fn = getattr(ctx, "resolve_job_cameras", None)
+            if include_cameras and callable(camera_fn):
+                cameras_out, calib_source = camera_fn(job_id, task_id, sorted(clouds))
+            elif pose_source in ("pcd_header", "task_calib"):
+                calib_source = pose_source
+            return {
+                "job_id": int(job_id),
+                "task_id": task_id,
+                "pose_source": pose_source,
+                "calib_source": calib_source,
+                "poses": poses_out,
+                "cameras": cameras_out,
+            }
+
+        return await run_in_threadpool(work)
+
     def store() -> CheckIdStore:
         return CheckIdStore(ctx.settings.workspaces_dir)  # settings may change at run time
 
@@ -171,12 +224,23 @@ def create_tools_router(ctx: "PlatformContainer") -> APIRouter:
         result = await run_in_threadpool(
             spec.run, ToolContext(job_id=req.job_id, clouds=ctx.point_clouds), tool_input,
         )
+        summary = result.summary
+        touched_frames = {b.frame for b in tool_input.boxes}
+        if tool_input.frame is not None:
+            touched_frames.add(int(tool_input.frame))
+        if tool_input.frames:
+            touched_frames.update(int(f) for f in tool_input.frames)
+        if (
+            ctx.point_clouds.job_pose_source(req.job_id, touched_frames or None) == "ego_motion_icp"
+            and "ego-motion" not in summary.lower()
+        ):
+            summary = f"{summary} (estimated LiDAR ego-motion)"
         return ToolResponse(
             tool=tool_id,
             job_id=req.job_id,
             proposals=[ProposalModel(client_id=p.client_id, frame=p.frame, points=p.points) for p in result.proposals],
             report=result.report,
-            summary=result.summary,
+            summary=summary,
             elapsed_ms=int((time.perf_counter() - started) * 1000),
         )
 

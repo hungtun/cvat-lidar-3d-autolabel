@@ -103,14 +103,31 @@ def load_gt_by_token() -> Dict[str, List[Dict[str, Any]]]:
     return out
 
 
-def stage_score(ds: NuScenesMini, split: str) -> Dict[str, Any]:
+def stage_score(
+    ds: NuScenesMini,
+    split: str,
+    *,
+    cache_dir: Path | None = None,
+    out_dir: Path | None = None,
+    cache_version: str | None = None,
+    cache_only: bool = False,
+    config_path: Path | None = None,
+) -> Dict[str, Any]:
     gt_by_token = load_gt_by_token()
     if not gt_by_token:
         raise SystemExit("No guideline GT: run --stage convert first.")
-    cfg = load_tuned_config()
+    cfg = load_tuned_config(config_path) if config_path is not None else load_tuned_config()
+    eff_cache = cache_dir if cache_dir is not None else te.CACHE_DIR
+    eff_out = out_dir if out_dir is not None else te.EVAL_DIR
     te._load_priors_into_cfg(cfg, te.EVAL_DIR)
     pipeline = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg)
-    pre = te._preload_cached_samples(ds, ds.split_sample_tokens(split), te.CACHE_DIR)
+    pre = te._preload_cached_samples(
+        ds,
+        ds.split_sample_tokens(split),
+        eff_cache,
+        cache_version=cache_version,
+        cache_only=cache_only,
+    )
     scenes: Dict[str, list] = {}
     for fidx, tok, smp, dets, _gts in pre:
         scenes.setdefault(smp.scene_name, []).append((fidx, tok, smp, dets))
@@ -126,10 +143,10 @@ def stage_score(ds: NuScenesMini, split: str) -> Dict[str, Any]:
         score.add_scene(name, seq, {f: gt_by_token[tok] for f, tok, _s, _d in items})
         print(f"[score] {name}: {len(items)} frames ({time.time() - t0:.1f}s)", flush=True)
     rep = score.report()
-    te.EVAL_DIR.mkdir(parents=True, exist_ok=True)
-    (te.EVAL_DIR / f"guideline_score_{split}.json").write_text(json.dumps(rep, indent=1), encoding="utf-8")
+    eff_out.mkdir(parents=True, exist_ok=True)
+    (eff_out / f"guideline_score_{split}.json").write_text(json.dumps(rep, indent=1), encoding="utf-8")
     md = report_markdown(rep, f"Auto label vs guideline GT ({split})")
-    (te.EVAL_DIR / f"guideline_score_{split}.md").write_text(md, encoding="utf-8")
+    (eff_out / f"guideline_score_{split}.md").write_text(md, encoding="utf-8")
     print(md)
     return rep
 
@@ -140,12 +157,25 @@ def main() -> int:
     ap.add_argument("--split", default="mini_val", help="score: mini_val, mini_train or all")
     ap.add_argument("--scenes", nargs="*", help="convert: these scenes only (default: all)")
     ap.add_argument("--dataroot", type=Path, default=PROJECT_ROOT / "datasets" / "nuscenes")
+    ap.add_argument("--cache-dir", type=Path, default=te.CACHE_DIR)
+    ap.add_argument("--out-dir", type=Path, default=te.EVAL_DIR)
+    ap.add_argument("--cache-version", default=None)
+    ap.add_argument("--cache-only", action="store_true")
+    ap.add_argument("--config", type=Path, default=None)
     args = ap.parse_args()
     ds = NuScenesMini(dataroot=args.dataroot, version="v1.0-mini")
     if args.stage == "convert":
         stage_convert(ds, args.scenes or ds.scene_names())
     else:
-        stage_score(ds, args.split)
+        stage_score(
+            ds,
+            args.split,
+            cache_dir=args.cache_dir,
+            out_dir=args.out_dir,
+            cache_version=args.cache_version,
+            cache_only=args.cache_only,
+            config_path=args.config,
+        )
     return 0
 
 

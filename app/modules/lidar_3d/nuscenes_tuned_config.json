@@ -94,18 +94,28 @@
     ]
   },
   "conf_thresholds": {
-    "car": 0.18,
-    "truck": 0.3,
+    "car": 0.45,
+    "truck": 0.4,
     "bus": 0.22,
     "trailer": 0.3,
-    "construction_vehicle": 0.22,
+    "construction_vehicle": 0.15,
     "pedestrian": 0.12,
-    "motorcycle": 0.14,
-    "bicycle": 0.4,
-    "traffic_cone": 0.08,
-    "barrier": 0.06
+    "motorcycle": 0.35,
+    "bicycle": 0.22,
+    "traffic_cone": 0.15,
+    "barrier": 0.22
   },
-  "use_mask_classes": ["car", "truck", "bus", "pedestrian", "motorcycle", "bicycle"],
+  "use_mask_classes": [
+    "car",
+    "truck",
+    "bus",
+    "trailer",
+    "construction_vehicle",
+    "pedestrian",
+    "motorcycle",
+    "bicycle",
+    "barrier"
+  ],
   "enable_pose_branch": true,
   "enable_anti_flip": true,
   "enable_temporal_tracking": true,
@@ -169,8 +179,141 @@
   "barrier_full_conf_frames": 5,
   "shape_heading_classes": ["car"],
   "shape_heading_min_diff_m": 0.05,
-  "camera_heading_classes": ["car", "truck", "bus", "trailer", "construction_vehicle"],
+  "camera_heading_classes": [
+    "car",
+    "truck",
+    "bus",
+    "trailer",
+    "construction_vehicle",
+    "motorcycle",
+    "bicycle"
+  ],
+  "camera_heading_backend": "auto",
   "camera_heading_margin": 0.1,
+  "camera_heading_weighted": true,
+  "heading_standing_spread_m": 0.6,
+  "size_floor_factors": {
+    "car": [1.0, 0.95, 1.0],
+    "pedestrian": [0.0, 0.0, 1.0],
+    "bus": [0.0, 0.0, 1.0]
+  },
+  "size_floor_centre_classes": ["car"],
   "rider_absorb_margin_m": 0.3,
-  "barrier_fence_margin": 0.5
+  "barrier_fence_margin": 0.5,
+  "enable_adaptive_frustum_grow": true,
+  "adaptive_grow_classes": [
+    "car",
+    "truck",
+    "bus",
+    "trailer",
+    "construction_vehicle",
+    "motorcycle",
+    "bicycle"
+  ],
+  "enable_fgr_ray_proposal": false,
+  "enable_occlusion_mask_dice": true,
+  "occlusion_dice_classes": [
+    "car",
+    "truck",
+    "bus",
+    "trailer",
+    "construction_vehicle"
+  ],
+  "occlusion_mask_dice_blend": 0.5,
+  "front_ray_weight": 0.35,
+  "lshape_criterion": "variance",
+  "free_space_ray_weight": 0.0,
+  "enable_hermite_interp": false,
+  "enable_joint_track_refiner": true,
+  "joint_refiner_optimize_static": false,
+  "joint_refiner_optimize_moving": true,
+  "joint_refiner_optimize_size": false,
+  "joint_refiner_classes": [
+    "truck",
+    "bus",
+    "trailer"
+  ],
+  "joint_refiner_crop_margin_xy_m": 0.35,
+  "joint_refiner_w_init_pos": 0.05,
+  "joint_refiner_w_init_yaw": 0.1,
+  "joint_refiner_max_center_shift_m": 0.55,
+  "joint_refiner_min_pts_per_obs_frame": 6,
+  "joint_refiner_min_total_pts": 20,
+  "joint_refiner_use_free_space_verify": true,
+  "enable_frustum_pointnet": true,
+  "frustum_pointnet_mode": "replace",
+  "frustum_pointnet_classes": [
+    "car",
+    "construction_vehicle",
+    "pedestrian",
+    "motorcycle",
+    "bicycle",
+    "traffic_cone",
+    "barrier"
+  ],
+  "frustum_pointnet_min_pts": 2,
+  "frustum_pointnet_min_iou": 0.18,
+  "frustum_pointnet_iou_blend": 0.35,
+  "frustum_pointnet_use_mask": false,
+  "frustum_pointnet_ego_heading_classes": [
+    "construction_vehicle"
+  ],
+  "frustum_pointnet_box_expand": {
+    "car": [1.18, 1.15],
+    "construction_vehicle": [1.19, 1.25],
+    "pedestrian": [1.55, 1.08],
+    "motorcycle": [1.48, 1.17],
+    "bicycle": [1.31, 1.09],
+    "traffic_cone": [1.47, 1.09],
+    "barrier": [1.24, 1.15]
+  },
+  "nuscenes_native_overrides": {
+    "use_mask_classes": [
+      "car",
+      "truck",
+      "bus",
+      "trailer",
+      "construction_vehicle",
+      "pedestrian",
+      "motorcycle",
+      "bicycle",
+      "traffic_cone",
+      "barrier"
+    ],
+    "dense_large_length_classes": [
+      "truck",
+      "bus",
+      "trailer"
+    ],
+    "enable_sparse_lidar_anchor": true,
+    "sparse_anchor_min_conf": 0.25,
+    "sparse_anchor_max_pts": 6,
+    "sparse_anchor_exclude_classes": [
+      "trailer",
+      "barrier"
+    ],
+    "tracker_move_lookahead_frames": 3,
+    "asymmetric_overlap_resolution": true,
+    "track_min_mean_conf": {
+      "bicycle": 0.0,
+      "bus": 0.0
+    },
+    "rider_absorb_margin_m": 0.0,
+    "fit_ground": true,
+    "fit_ground_tilt": false,
+    "size_floor_factors": {
+      "car": [1.0, 0.98, 1.0],
+      "truck": [0.0, 1.0, 1.0],
+      "bus": [0.0, 1.0, 1.0],
+      "construction_vehicle": [0.0, 0.0, 1.0],
+      "pedestrian": [1.0, 1.0, 1.0],
+      "motorcycle": [1.0, 0.95, 0.85],
+      "bicycle": [1.0, 0.95, 1.0],
+      "traffic_cone": [0.0, 0.0, 1.0],
+      "barrier": [0.0, 0.0, 1.0]
+    },
+    "size_floor_centre_classes": [],
+    "barrier_radial_shift_m": 0.0,
+    "enable_track_conf_calibration": true
+  }
 }

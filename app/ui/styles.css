@@ -1103,3 +1103,128 @@ dialog::backdrop {
     border: 1px solid ButtonText;
   }
 }
+
+/* ------------------------------------------------------------------ where to run (cpu / gpu / cloud) */
+.run-on {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.run-on-legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.run-on-options {
+  display: grid;
+  gap: 8px;
+}
+
+.run-on-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+
+.run-on-option input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--ink);
+}
+
+.run-on-option:has(input:checked) {
+  border-color: var(--ink);
+  background: var(--raised);
+}
+
+.run-on-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.run-on-option.is-off {
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.run-on-option.is-off .run-on-title,
+.run-on-option.is-off .run-on-desc { color: var(--ink-3); }
+
+.run-on:disabled .run-on-option { cursor: default; }
+
+.run-on-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.run-on-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.run-on-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.run-on-tag {
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  color: var(--pos);
+}
+
+.run-on-desc {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.run-on-meta {
+  font-size: 0.75rem;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-on-desc.is-warning { color: var(--warn); }
+
+/* Cloud GPU before a T4 is found: readable, not greyed out, but not pickable yet. */
+.run-on-option.is-waiting { cursor: default; }
+
+.run-on-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+
+.run-on-action .btn[aria-busy="true"] { cursor: progress; }
+
+@media (hover: hover) and (pointer: fine) {
+  .run-on-option:not(.is-off):hover { border-color: var(--line-strong); }
+  .run-on:disabled .run-on-option:hover { border-color: var(--line); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-on-option { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .run-on-option:has(input:checked) { border: 2px solid Highlight; }
+}

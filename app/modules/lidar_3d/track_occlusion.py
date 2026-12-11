@@ -46,7 +46,7 @@ from app.modules.lidar_3d.pose_frustum_runner import (
 )
 from app.modules.lidar_3d.sequence_postprocess import _group, cuboid_to_box7
 from app.modules.lidar_3d.static_fill import box_from_world, box_to_world, count_support
-from app.modules.lidar_3d.track_math import interp_angle
+from app.modules.lidar_3d.track_math import cubic_hermite_xy_yaw, interp_angle
 
 PredsByFrame = Dict[int, List[CuboidPrediction3D]]
 
@@ -94,6 +94,8 @@ class OcclusionConfig:
     # object's place. Looser than the duplicate clean-up: cars parked in a row nearly touch.
     clash_iou: float = 0.2
     clash_ios: float = 0.4
+    # Use C1 cubic Hermite spline (from endpoint world velocities) for moving tracks instead of straight lines.
+    use_hermite: bool = False
 
     def speed_slack(self, fast_mpf: float) -> float:
         """How much two pieces' velocities (m per frame) may differ, the faster one going ``fast_mpf``."""
@@ -436,11 +438,29 @@ def _interpolate(
     max_r = CLASS_RANGE_LIMIT_M.get(pc.cls, 50.0)
     conf = round(cfg.interp_conf_factor * min(p0.confidence, p1.confidence), 4)
     fill: List[Tuple[int, CuboidPrediction3D]] = []
-    for pos in range(pos0 + 1, pos1):
+    gap_positions = list(range(pos0 + 1, pos1))
+    alphas = [(pos - pos0) / float(pos1 - pos0) for pos in gap_positions]
+    if cfg.use_hermite and len(gap_positions) > 0:
+        # Estimate endpoint world velocities (m per frame; 2 Hz -> *2.0 for m/s, using dt_gap = steps * 0.5)
+        v0_pf = _velocity(pc.world[: k + 1], [r[0] for r in pc.rows[: k + 1]], at_end=True)
+        v1_pf = _velocity(pc.world[k + 1 :], [r[0] for r in pc.rows[k + 1 :]], at_end=False)
+        v0_mps = (v0_pf * 2.0) if v0_pf is not None else None
+        v1_mps = (v1_pf * 2.0) if v1_pf is not None else None
+        dt_gap = 0.5 * float(pos1 - pos0)
+        h_xy, h_yaw = cubic_hermite_xy_yaw(
+            w0[:2], v0_mps, float(w0[6]), w1[:2], v1_mps, yaw1, dt_gap, alphas
+        )
+    else:
+        h_xy, h_yaw = None, None
+    for idx_g, (pos, a) in enumerate(zip(gap_positions, alphas)):
         f = order[pos]
-        a = (pos - pos0) / float(pos1 - pos0)
         wb = (1.0 - a) * w0 + a * w1
-        wb[6] = interp_angle(float(w0[6]), yaw1, a)
+        if h_xy is not None and h_yaw is not None:
+            wb[0] = float(h_xy[idx_g, 0])
+            wb[1] = float(h_xy[idx_g, 1])
+            wb[6] = float(h_yaw[idx_g])
+        else:
+            wb[6] = interp_angle(float(w0[6]), yaw1, a)
         box = box_from_world(wb, _pose(poses, f))
         if math.hypot(float(box[0]), float(box[1])) > max_r:
             return None, "range"  # out of range on the way: the object left, so the track ends (outside)

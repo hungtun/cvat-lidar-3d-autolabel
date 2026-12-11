@@ -64,6 +64,7 @@ class TaskMetadata(BaseModel):
     task_id: int
     task_name: str
     project_id: Optional[int] = None
+    data_id: Optional[int] = None
     job_id: Optional[int] = None
     job_start_frame: Optional[int] = None
     job_stop_frame: Optional[int] = None
@@ -375,10 +376,23 @@ class TaskService:
             raw_annotations, from_job_fallback=from_fallback
         )
 
+        raw_data_id = task_data.get("data")
+        if raw_data_id is None and job_data is not None:
+            raw_data_id = job_data.get("data")
+        data_id: Optional[int] = None
+        if isinstance(raw_data_id, dict) and raw_data_id.get("id") is not None:
+            data_id = int(raw_data_id["id"])
+        elif raw_data_id is not None:
+            try:
+                data_id = int(raw_data_id)
+            except (TypeError, ValueError):
+                data_id = None
+
         meta = TaskMetadata(
             task_id=task_id,
             task_name=str(task_data.get("name") or f"Task #{task_id}"),
             project_id=task_data.get("project_id"),
+            data_id=data_id,
             job_id=job_id,
             job_start_frame=job_start,
             job_stop_frame=job_stop,

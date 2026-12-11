@@ -19,6 +19,19 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from app.modules.lidar_3d.frustum_geometry import (
+    DetMaskOcclusion,
+    FrameRayIndex,
+    adaptive_region_grow,
+    build_camera_occlusion_maps,
+    build_frame_ray_index,
+    compute_occluded_mask_dice,
+    free_space_ray_penalty,
+    front_surface_ray_score,
+    frustum_side_lines_bev,
+    propose_fgr_frustum_box_rot,
+    slice_wedge_rays,
+)
 from app.modules.lidar_3d.nuscenes_detector2d import Det2D, _bbox_iou_xyxy
 from app.modules.lidar_3d.nuscenes_profile import (
     NUSC_DET_CLASSES,
@@ -243,10 +256,21 @@ class NuScenesPipelineConfig:
     # all frames in the box (static_fill.orient_standing_tracks; run after the static fill). Empty turns it off.
     shape_heading_classes: List[str] = field(default_factory=list)
     shape_heading_min_diff_m: float = 0.05
-    # Classes whose standing tracks take their front from the camera (heading_camera.py, Orient Anything; needs
-    # weights/orient_anything_small_crop.pt, else skipped); for classes in both lists the camera goes first.
+    # Classes whose standing tracks take their front from the camera (heading_camera.py / heading_2d_model.py).
     camera_heading_classes: List[str] = field(default_factory=list)
+    camera_heading_backend: str = "auto"  # "auto" | "letterbox_2d" | "orient_anything"
+    camera_heading_weights: str = ""
     camera_heading_margin: float = 0.1
+    # Weight each camera vote by its confidence (ShapeHeadingConfig.camera_weighted).
+    camera_heading_weighted: bool = False
+    # A track counts as standing for the heading vote when its world centres stay within this of their median
+    # (the static fill keeps its own 0.3 m).
+    heading_standing_spread_m: float = 0.3
+    # size_floor.floor_box_sizes, last step of the sequence: per class (l, w, h) factors of the prior below which
+    # a final box is grown (0 = leave that dimension). Empty turns it off.
+    size_floor_factors: Dict[str, List[float]] = field(default_factory=dict)
+    # Classes whose height grows about the centre when the bottoms were not fitted to the road.
+    size_floor_centre_classes: List[str] = field(default_factory=list)
     # sequence_postprocess.absorb_riders, after the static fill: a pedestrian whose centre is in a bicycle /
     # motorcycle footprint grown by this margin is the rider and goes into the cycle's box (<= -1 = off).
     rider_absorb_margin_m: float = -1.0
@@ -254,6 +278,85 @@ class NuScenesPipelineConfig:
     # fence / railing more than this margin (mean logit) over "concrete / plastic block"; only blocks stay.
     # <= 0 = off. Needs the offline CLIP weights (weights/clip/ViT-B-32.pt).
     barrier_fence_margin: float = 0.0
+    # Opt-in FGR (ICRA 2021) + SLF (ECCV 2024) training-free frustum geometry modules:
+    enable_adaptive_frustum_grow: bool = False
+    adaptive_grow_classes: List[str] = field(default_factory=lambda: list(NUSC_DET_CLASSES))
+    enable_fgr_ray_proposal: bool = False
+    enable_occlusion_mask_dice: bool = False
+    occlusion_dice_classes: List[str] = field(default_factory=lambda: list(NUSC_DET_CLASSES))
+    occlusion_mask_dice_blend: float = 0.5
+    front_ray_weight: float = 0.0
+    # Heavy vehicle classes allowed to override size_bounds up to 14.5 m when dense LiDAR points span further.
+    # Excluding construction_vehicle prevents excavators adjacent to barrier rows from blowing up to 13+ m.
+    dense_large_length_classes: List[str] = field(
+        default_factory=lambda: ["truck", "bus", "trailer", "construction_vehicle"]
+    )
+    # Sparse 1-6 pt LiDAR-anchored prior recovery for high-confidence 2D detections below DBSCAN min_cluster_pts.
+    enable_sparse_lidar_anchor: bool = False
+    sparse_anchor_min_conf: float = 0.25
+    sparse_anchor_max_pts: int = 6
+    sparse_anchor_exclude_classes: List[str] = field(default_factory=lambda: ["trailer", "barrier"])
+    sparse_anchor_veh_gate: float = 0.14
+    sparse_anchor_small_gate: float = 0.08
+    sparse_anchor_score_scale: float = 0.85
+    # Multi-frame lookahead for confirming the first moving step in static-first association (1 = next frame only).
+    tracker_move_lookahead_frames: int = 1
+    # Sequence post-processing options (used cleanly by nuscenes_native_overrides without altering vf_guideline).
+    asymmetric_overlap_resolution: bool = False
+    track_min_mean_conf: Dict[str, float] = field(default_factory=dict)
+    fit_ground_tilt: bool = True
+    barrier_radial_shift_m: float = 0.0
+    enable_track_conf_calibration: bool = False
+    track_conf_mean_blend: float = 0.8
+    track_conf_len_full: int = 6
+    track_conf_len_power: float = 0.50
+    track_conf_interp_scale: float = 0.80
+    track_conf_zero_pts_scale: float = 0.70
+    # Paper B1 (Ding et al., arXiv:2302.01034): "variance" (legacy) or "min_occlusion" (convex hull)
+    lshape_criterion: str = "variance"
+    # Paper B2 (WYSIWYG, CVPR 2020): 3D opaque-core free-space ray-casting penalty (0.0 = off)
+    free_space_ray_weight: float = 0.0
+    free_space_ray_classes: List[str] = field(
+        default_factory=lambda: [
+            "car",
+            "truck",
+            "bus",
+            "trailer",
+            "construction_vehicle",
+            "motorcycle",
+            "bicycle",
+        ]
+    )
+    # Step 3: C1 cubic Hermite curved interpolation for moving tracks across gaps/occlusions.
+    enable_hermite_interp: bool = False
+    # Paper A (Li et al., arXiv:2609.34103): Joint analytical L-BFGS-B sequential track registration.
+    enable_joint_track_refiner: bool = False
+    joint_refiner_optimize_static: bool = False
+    joint_refiner_optimize_moving: bool = True
+    joint_refiner_optimize_size: bool = False
+    joint_refiner_classes: List[str] = field(
+        default_factory=lambda: ["truck", "bus", "trailer"]
+    )
+    joint_refiner_crop_margin_xy_m: float = 0.35
+    joint_refiner_w_init_pos: float = 0.05
+    joint_refiner_w_init_yaw: float = 0.10
+    joint_refiner_max_center_shift_m: float = 0.55
+    joint_refiner_min_pts_per_obs_frame: int = 6
+    joint_refiner_min_total_pts: int = 20
+    joint_refiner_use_free_space_verify: bool = True
+    # Package C: Lightweight Frustum-PointNet 3D head (CPU ONNX / PyTorch, N1-01B 2D->frustum->3D).
+    enable_frustum_pointnet: bool = False
+    frustum_pointnet_weights: str = ""
+    frustum_pointnet_mode: str = "replace"  # "replace" (fallback to geo when abstaining) | "hybrid"
+    frustum_pointnet_classes: List[str] = field(default_factory=lambda: list(NUSC_DET_CLASSES))
+    frustum_pointnet_min_pts: int = 3
+    frustum_pointnet_min_iou: float = 0.20
+    frustum_pointnet_iou_blend: float = 0.45
+    # Optional per-class [fw, fh] expanding tight 2D pixel bboxes to expected 3D cuboid 2D envelopes.
+    frustum_pointnet_box_expand: Dict[str, List[float]] = field(default_factory=dict)
+    frustum_pointnet_use_mask: bool = False
+    frustum_pointnet_ego_heading_classes: List[str] = field(default_factory=list)
+    frustum_pointnet_max_pts: Dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         raw = asdict(self)
@@ -343,10 +446,78 @@ class NuScenesPipelineConfig:
             "barrier_dup_heading_deg",
             "barrier_full_conf_frames",
             "shape_heading_min_diff_m",
+            "camera_heading_backend",
+            "camera_heading_weights",
             "camera_heading_margin",
+            "camera_heading_weighted",
+            "heading_standing_spread_m",
             "rider_absorb_margin_m",
             "barrier_fence_margin",
+            "enable_adaptive_frustum_grow",
+            "enable_fgr_ray_proposal",
+            "enable_occlusion_mask_dice",
+            "occlusion_mask_dice_blend",
+            "front_ray_weight",
+            "enable_sparse_lidar_anchor",
+            "sparse_anchor_min_conf",
+            "sparse_anchor_max_pts",
+            "sparse_anchor_veh_gate",
+            "sparse_anchor_small_gate",
+            "sparse_anchor_score_scale",
+            "tracker_move_lookahead_frames",
+            "asymmetric_overlap_resolution",
+            "fit_ground_tilt",
+            "barrier_radial_shift_m",
+            "enable_track_conf_calibration",
+            "track_conf_mean_blend",
+            "track_conf_len_full",
+            "track_conf_len_power",
+            "track_conf_interp_scale",
+            "track_conf_zero_pts_scale",
+            "lshape_criterion",
+            "free_space_ray_weight",
+            "enable_hermite_interp",
+            "enable_joint_track_refiner",
+            "joint_refiner_optimize_static",
+            "joint_refiner_optimize_moving",
+            "joint_refiner_optimize_size",
+            "joint_refiner_crop_margin_xy_m",
+            "joint_refiner_w_init_pos",
+            "joint_refiner_w_init_yaw",
+            "joint_refiner_max_center_shift_m",
+            "joint_refiner_min_pts_per_obs_frame",
+            "joint_refiner_min_total_pts",
+            "joint_refiner_use_free_space_verify",
+            "enable_frustum_pointnet",
+            "frustum_pointnet_weights",
+            "frustum_pointnet_mode",
+            "frustum_pointnet_min_pts",
+            "frustum_pointnet_min_iou",
+            "frustum_pointnet_iou_blend",
+            "frustum_pointnet_use_mask",
         )
+        if isinstance(data.get("free_space_ray_classes"), list):
+            cfg.free_space_ray_classes = [str(c) for c in data["free_space_ray_classes"]]
+        if isinstance(data.get("joint_refiner_classes"), list):
+            cfg.joint_refiner_classes = [str(c) for c in data["joint_refiner_classes"]]
+        if isinstance(data.get("frustum_pointnet_classes"), list):
+            cfg.frustum_pointnet_classes = [str(c) for c in data["frustum_pointnet_classes"]]
+        if isinstance(data.get("frustum_pointnet_ego_heading_classes"), list):
+            cfg.frustum_pointnet_ego_heading_classes = [str(c) for c in data["frustum_pointnet_ego_heading_classes"]]
+        if isinstance(data.get("frustum_pointnet_box_expand"), dict):
+            cfg.frustum_pointnet_box_expand = {
+                str(k): [float(v[0]), float(v[1])]
+                for k, v in data["frustum_pointnet_box_expand"].items()
+                if isinstance(v, (list, tuple)) and len(v) >= 2
+            }
+        if isinstance(data.get("frustum_pointnet_max_pts"), dict):
+            cfg.frustum_pointnet_max_pts = {str(k): int(v) for k, v in data["frustum_pointnet_max_pts"].items()}
+        if isinstance(data.get("dense_large_length_classes"), list):
+            cfg.dense_large_length_classes = [str(c) for c in data["dense_large_length_classes"]]
+        if isinstance(data.get("sparse_anchor_exclude_classes"), list):
+            cfg.sparse_anchor_exclude_classes = [str(c) for c in data["sparse_anchor_exclude_classes"]]
+        if isinstance(data.get("track_min_mean_conf"), dict):
+            cfg.track_min_mean_conf = {str(k): float(v) for k, v in data["track_min_mean_conf"].items()}
         if isinstance(data.get("camera_size_classes"), list):
             cfg.camera_size_classes = [str(c) for c in data["camera_size_classes"]]
         if isinstance(data.get("overhead_extra_classes"), list):
@@ -361,8 +532,20 @@ class NuScenesPipelineConfig:
             cfg.static_fill_classes = [str(c) for c in data["static_fill_classes"]]
         if isinstance(data.get("shape_heading_classes"), list):
             cfg.shape_heading_classes = [str(c) for c in data["shape_heading_classes"]]
+        if isinstance(data.get("size_floor_factors"), dict):
+            cfg.size_floor_factors = {
+                str(k): [float(x) for x in v[:3]]
+                for k, v in data["size_floor_factors"].items()
+                if isinstance(v, (list, tuple)) and len(v) >= 3
+            }
+        if isinstance(data.get("size_floor_centre_classes"), list):
+            cfg.size_floor_centre_classes = [str(c) for c in data["size_floor_centre_classes"]]
         if isinstance(data.get("camera_heading_classes"), list):
             cfg.camera_heading_classes = [str(c) for c in data["camera_heading_classes"]]
+        if isinstance(data.get("adaptive_grow_classes"), list):
+            cfg.adaptive_grow_classes = [str(c) for c in data["adaptive_grow_classes"]]
+        if isinstance(data.get("occlusion_dice_classes"), list):
+            cfg.occlusion_dice_classes = [str(c) for c in data["occlusion_dice_classes"]]
         if data.get("cross_heading_rule") in ("bumper", "face_sensor"):
             cfg.cross_heading_rule = str(data["cross_heading_rule"])
         if data.get("ground_mode") in ("ransac", "field"):
@@ -380,17 +563,41 @@ class NuScenesPipelineConfig:
                     setattr(cfg, fld, int(data[fld]))
                 elif isinstance(cur, float) or (cur is None and isinstance(data[fld], (int, float))):
                     setattr(cfg, fld, float(data[fld]))
+                elif isinstance(cur, str):
+                    setattr(cfg, fld, str(data[fld]))
         return cfg
 
 
-def load_tuned_config(path: Optional[Path] = None) -> NuScenesPipelineConfig:
-    """Load tuned config from disk if present, otherwise return dataclass defaults."""
+def load_tuned_config(
+    path: Optional[Path] = None,
+    *,
+    guideline_profile: Optional[str] = None,
+) -> NuScenesPipelineConfig:
+    """Load tuned config from disk if present, otherwise return dataclass defaults.
+
+    When ``guideline_profile == "nuscenes_native"`` and the JSON carries a
+    ``nuscenes_native_overrides`` dict, those overrides are merged onto the base config
+    (deep-merging dict fields such as ``conf_thresholds`` and ``track_min_mean_conf``,
+    replacing ``size_floor_factors`` and list/scalar fields). ``vf_guideline`` and
+    unspecified profiles receive the exact base config untouched.
+    """
     cfg_path = path or TUNED_CONFIG_PATH
     if cfg_path.is_file():
         try:
             payload = json.loads(cfg_path.read_text(encoding="utf-8"))
             if isinstance(payload, dict):
-                return NuScenesPipelineConfig.from_dict(payload)
+                merged = dict(payload)
+                profile = (guideline_profile or "").strip().lower()
+                overrides = payload.get("nuscenes_native_overrides")
+                if profile == "nuscenes_native" and isinstance(overrides, dict):
+                    for k, v in overrides.items():
+                        if k in ("conf_thresholds", "class_priors", "size_bounds", "track_min_mean_conf") and isinstance(v, dict) and isinstance(merged.get(k), dict):
+                            sub = dict(merged[k])
+                            sub.update(v)
+                            merged[k] = sub
+                        else:
+                            merged[k] = v
+                return NuScenesPipelineConfig.from_dict(merged)
         except Exception as exc:
             logger.warning("Failed reading tuned nuScenes config %s: %s", cfg_path, exc)
     return NuScenesPipelineConfig()
@@ -611,6 +818,42 @@ class _LocalGroundEstimator:
         local_z = float(np.average(vals, weights=weights))
         return float(np.clip(local_z, base_z - 0.45, base_z + 0.45))
 
+    def ground_z_batch(self, pts_xy: np.ndarray) -> np.ndarray:
+        """Vectorized local ground Z for ``(N, 2)`` XY coordinates."""
+        n = len(pts_xy)
+        if n == 0:
+            return np.empty((0,), dtype=np.float32)
+        xy = np.asarray(pts_xy, dtype=np.float64)
+        a, b, c, d = self.plane_model
+        if abs(c) < 1e-3:
+            base = np.full(n, -1.84, dtype=np.float64)
+        else:
+            base = -(a * xy[:, 0] + b * xy[:, 1] + d) / c
+        if not self.grid:
+            return base.astype(np.float32)
+        gx = np.floor(xy[:, 0] / self.cell_size_m).astype(np.int32)
+        gy = np.floor(xy[:, 1] / self.cell_size_m).astype(np.int32)
+        out = base.copy()
+        cell_keys = gx.astype(np.int64) * 1000003 + gy.astype(np.int64)
+        uniq_keys, first_idx, inv = np.unique(cell_keys, return_index=True, return_inverse=True)
+        local_vals = np.full(len(uniq_keys), np.nan, dtype=np.float64)
+        for u_i, idx0 in enumerate(first_idx):
+            cx, cy = int(gx[idx0]), int(gy[idx0])
+            num, den = 0.0, 0.0
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    zv = self.grid.get((cx + dx, cy + dy))
+                    if zv is not None:
+                        w = 2.0 if (dx == 0 and dy == 0) else 1.0
+                        num += w * zv
+                        den += w
+            if den > 0.0:
+                local_vals[u_i] = num / den
+        mapped = local_vals[inv]
+        has_local = np.isfinite(mapped)
+        out[has_local] = np.clip(mapped[has_local], base[has_local] - 0.45, base[has_local] + 0.45)
+        return out.astype(np.float32)
+
 
 def _wall_over_cluster(
     cluster_xyz: np.ndarray, pts_xyz: np.ndarray, roof_z: float, gap_m: float, radius_m: float = 0.3
@@ -681,7 +924,7 @@ class NuScenesFrustumPipeline:
         from pose_frustum.quality_control.lqs_scorer import LabelQualityScorer
 
         self._RANSACGroundRemover = RANSACGroundRemover
-        self._lshape_fitter = LShapeBoxFitter()
+        self._lshape_fitter = LShapeBoxFitter(criterion=str(self.config.lshape_criterion or "variance"))
         self._pose_fitter = PoseGuided3DBoxFitter(
             priors={
                 "Pedestrian": np.asarray(self.config.class_priors["pedestrian"], dtype=np.float64),
@@ -706,6 +949,180 @@ class NuScenesFrustumPipeline:
         # World (x, y) of long truck clusters already seen to be one rigid truck (free space behind them); a later
         # frame does not split a truck standing there into a tractor and a trailer.
         self._rigid_trucks_world: List[np.ndarray] = []
+        self._fpointnet_runner = None
+        self._fpointnet_checked: bool = False
+
+    def _get_fpointnet_runner(self):
+        """Lazily load FrustumPointNetLite (ONNX/PyTorch) when enabled and weights exist."""
+        if not self.config.enable_frustum_pointnet:
+            return None
+        if not self._fpointnet_checked:
+            self._fpointnet_checked = True
+            from app.modules.lidar_3d.frustum_pointnet import (
+                FrustumPointNetRunner,
+                resolve_frustum_pointnet_weights,
+            )
+
+            wpath = resolve_frustum_pointnet_weights(
+                self.project_root,
+                explicit=self.config.frustum_pointnet_weights or None,
+            )
+            if wpath is None:
+                logger.warning(
+                    "enable_frustum_pointnet=True but weights not found (%s); falling back to geometric fitter.",
+                    self.config.frustum_pointnet_weights or "weights/frustum_pointnet_lite.{onnx,pt}",
+                )
+                return None
+            self._fpointnet_runner = FrustumPointNetRunner(
+                wpath, class_priors=self.config.class_priors
+            )
+        return self._fpointnet_runner
+
+    def _run_frustum_pointnet_branch(
+        self,
+        pts_clean: np.ndarray,
+        calib: NuScenesFrameCalib,
+        ground_est: Any,
+        dets_by_cam: Dict[str, List[Det2D]],
+        global_confidence_floor: float,
+    ) -> Tuple[List[Tuple[str, np.ndarray, float, str, float, int, int, str, bool, bool]], set[Tuple[str, int]]]:
+        """Batched N1-01B Frustum-PointNet branch (1 ONNX forward pass per frame)."""
+        runner = self._get_fpointnet_runner()
+        if runner is None:
+            return [], set()
+
+        from app.modules.lidar_3d.frustum_pointnet import extract_frustum_sample
+
+        enabled_cls = set(self.config.frustum_pointnet_classes)
+        if not enabled_cls:
+            return [], set()
+
+        pts_xyz = pts_clean[:, :3]
+        if hasattr(ground_est, "ground_z_batch"):
+            z_ground_arr = ground_est.ground_z_batch(pts_xyz[:, :2])
+        else:
+            z_ground_arr = np.array(
+                [ground_est.ground_z(float(p[0]), float(p[1])) for p in pts_xyz[:, :2]],
+                dtype=np.float32,
+            )
+
+        samples = []
+        meta: List[Tuple[str, Det2D, NuScenesCameraCalib, Tuple[float, float, float, float]]] = []
+        full_proj_cache: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        min_pts = max(1, int(self.config.frustum_pointnet_min_pts))
+        box_expand = self.config.frustum_pointnet_box_expand or {}
+        use_fpn_mask = bool(self.config.frustum_pointnet_use_mask)
+        max_pts_map = self.config.frustum_pointnet_max_pts or {}
+        ego_heading_cls = set(self.config.frustum_pointnet_ego_heading_classes or ())
+
+        for cam_name, dets in dets_by_cam.items():
+            cam = calib.cameras.get(cam_name)
+            if cam is None or not dets:
+                continue
+            if cam_name not in full_proj_cache:
+                full_proj_cache[cam_name] = project_lidar_points_to_cam(pts_xyz, cam)
+            pcam = full_proj_cache[cam_name]
+            for det in dets:
+                if det.cls_type not in enabled_cls:
+                    continue
+                thr = max(float(global_confidence_floor), float(self.config.conf_thresholds.get(det.cls_type, 0.15)))
+                if float(det.confidence) < thr:
+                    continue
+                bx = tuple(float(v) for v in det.box2d[:4])
+                exp = box_expand.get(det.cls_type)
+                if exp is not None and len(exp) >= 2:
+                    fw, fh = float(exp[0]), float(exp[1])
+                    cx2 = 0.5 * (bx[0] + bx[2])
+                    cy2 = 0.5 * (bx[1] + bx[3])
+                    nw = (bx[2] - bx[0]) * fw
+                    nh = (bx[3] - bx[1]) * fh
+                    fpn_box = (
+                        max(0.0, cx2 - 0.5 * nw),
+                        max(0.0, cy2 - 0.5 * nh),
+                        min(float(cam.width), cx2 + 0.5 * nw),
+                        min(float(cam.height), cy2 + 0.5 * nh),
+                    )
+                else:
+                    fpn_box = bx
+                conf_in = float(np.clip(float(det.confidence), 0.45, 0.96))
+                smp = extract_frustum_sample(
+                    pts_xyz,
+                    z_ground_arr,
+                    cam,
+                    fpn_box,
+                    det.cls_type,
+                    conf_in,
+                    mask_poly=(det.mask_poly if use_fpn_mask else None),
+                    proj_cache_cam=pcam,
+                    min_pts=min_pts,
+                )
+                if smp is None:
+                    continue
+                cls_max = max_pts_map.get(det.cls_type)
+                if cls_max is not None and cls_max > 0 and smp.n_raw_pts > int(cls_max):
+                    continue
+                samples.append(smp)
+                meta.append((cam_name, det, cam, fpn_box))
+
+        if not samples:
+            return [], set()
+
+        preds = runner.predict_batch(samples)
+        out_items: List[Tuple[str, np.ndarray, float, str, float, int, int, str, bool, bool]] = []
+        solved_det_ids: set[Tuple[str, int]] = set()
+        min_iou = float(self.config.frustum_pointnet_min_iou)
+        w_iou = float(np.clip(self.config.frustum_pointnet_iou_blend, 0.0, 1.0))
+
+        for (cam_name, det, cam, fpn_box), pred in zip(meta, preds):
+            box7 = pred.box7_lidar
+            if not np.all(np.isfinite(box7)):
+                continue
+            if math.hypot(float(box7[0]), float(box7[1])) > CLASS_MAX_RANGE_M.get(det.cls_type, 50.0):
+                continue
+            if pred.iou_pred < min_iou:
+                continue
+            riou = compute_box_reprojection_iou(box7, cam, det.box2d)
+            if fpn_box != tuple(float(v) for v in det.box2d[:4]):
+                riou = max(riou, compute_box_reprojection_iou(box7, cam, fpn_box))
+            gate = (
+                self.config.reproj_iou_gate_vehicle
+                if det.cls_type in VEHICLE_CLASSES
+                else self.config.reproj_iou_gate_other
+            )
+            if riou < gate:
+                continue
+            if det.cls_type in ego_heading_cls:
+                fg_pts = pts_xyz[pred.fg_raw_indices] if len(pred.fg_raw_indices) >= 2 else np.zeros((2, 3))
+                box7 = box7.copy()
+                box7[6] = self._disambiguate_heading_ego_frame(float(box7[6]), box7[:2], fg_pts, calib)
+            # Blend 2D detector confidence with learned 3D IoU confidence
+            blended_score = float(
+                np.clip(
+                    (max(float(det.confidence), 1e-4) ** (1.0 - w_iou))
+                    * (max(float(pred.iou_pred), 1e-4) ** w_iou),
+                    0.01,
+                    0.99,
+                )
+            )
+            n_pts = max(1, int(pred.n_fg_pts))
+            if det.cls_type in VEHICLE_CLASSES and int(self.config.min_vehicle_pts) > 0 and n_pts < int(self.config.min_vehicle_pts):
+                continue
+            out_items.append(
+                (
+                    det.cls_type,
+                    box7,
+                    blended_score,
+                    cam_name,
+                    float(riou),
+                    n_pts,
+                    0,
+                    "frustum_pointnet",
+                    False,
+                    True,
+                )
+            )
+            solved_det_ids.add((cam_name, id(det)))
+        return out_items, solved_det_ids
 
     def reset(self) -> None:
         """Reset cross-frame global tracker state between scenes/tasks."""
@@ -773,6 +1190,107 @@ class NuScenesFrustumPipeline:
             return self.config.min_cluster_pts_large
         return self.config.min_cluster_pts_small
 
+    def _adaptive_grow_labels(
+        self,
+        cls_type: str,
+        pts_xyz: np.ndarray,
+        pts_2d: np.ndarray,
+        box2d: Sequence[float],
+    ) -> Optional[np.ndarray]:
+        if not self.config.enable_adaptive_frustum_grow or cls_type not in self.config.adaptive_grow_classes:
+            return None
+        max_spans = {
+            "car": 7.0,
+            "construction_vehicle": 9.5,
+            "truck": 13.0,
+            "bus": 15.5,
+            "trailer": 18.0,
+            "motorcycle": 3.2,
+            "bicycle": 3.2,
+            "pedestrian": 1.8,
+            "traffic_cone": 1.2,
+            "barrier": 4.0,
+        }
+        if cls_type in VEHICLE_CLASSES:
+            base_xy, slope_xy, max_xy = 0.38, 0.018, 1.35
+            base_z, slope_z, max_z = 0.30, 0.028, 1.55
+            min_pts = max(2, int(self.config.min_cluster_pts_large))
+        elif cls_type == "traffic_cone":
+            base_xy, slope_xy, max_xy = 0.24, 0.010, 0.70
+            base_z, slope_z, max_z = 0.22, 0.018, 0.90
+            min_pts = max(2, int(self.config.min_cluster_pts_small))
+        else:
+            base_xy, slope_xy, max_xy = 0.30, 0.014, 0.95
+            base_z, slope_z, max_z = 0.26, 0.024, 1.25
+            min_pts = max(2, int(self.config.min_cluster_pts_small))
+        return adaptive_region_grow(
+            pts_xyz,
+            pts_2d,
+            box2d,
+            base_eps_xy=base_xy,
+            slope_xy=slope_xy,
+            max_eps_xy=max_xy,
+            base_eps_z=base_z,
+            slope_z=slope_z,
+            max_eps_z=max_z,
+            max_span_m=max_spans.get(cls_type),
+            min_cluster_pts=min_pts,
+        )
+
+    def _build_frame_occlusion_maps(
+        self,
+        calib: NuScenesFrameCalib,
+        vru_by_cam: Dict[str, List[Det2D]],
+        veh_by_cam: Dict[str, List[Tuple[int, Det2D, bool]]],
+        proj_cache: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]],
+    ) -> Dict[Tuple[str, int], DetMaskOcclusion]:
+        """Build SLF depth-sorted occlusion maps once per camera per frame."""
+        occ_map: Dict[Tuple[str, int], DetMaskOcclusion] = {}
+        use_masks = set(self.config.use_mask_classes)
+        for cam_name, (pts_2d, depth_z, in_fov) in proj_cache.items():
+            cam = calib.cameras.get(cam_name)
+            if cam is None:
+                continue
+            cam_dets: List[Det2D] = list(vru_by_cam.get(cam_name, ())) + [
+                d for _di, d, _low in veh_by_cam.get(cam_name, ())
+            ]
+            if not cam_dets:
+                continue
+            boxes_2d: List[Sequence[float]] = []
+            full_masks: List[Optional[np.ndarray]] = []
+            depths: List[float] = []
+            for d in cam_dets:
+                boxes_2d.append(d.box2d)
+                seg_m = (
+                    self._rasterize_det_mask(d, cam.width, cam.height)
+                    if d.cls_type in use_masks
+                    else None
+                )
+                full_masks.append(seg_m)
+                x1, y1, x2, y2 = d.box2d
+                in_b = (
+                    in_fov
+                    & (pts_2d[:, 0] >= x1)
+                    & (pts_2d[:, 0] <= x2)
+                    & (pts_2d[:, 1] >= y1)
+                    & (pts_2d[:, 1] <= y2)
+                )
+                idx = np.flatnonzero(in_b)
+                if len(idx) > 0 and seg_m is not None:
+                    ui = np.clip(pts_2d[idx, 0].astype(np.int32), 0, cam.width - 1)
+                    vi = np.clip(pts_2d[idx, 1].astype(np.int32), 0, cam.height - 1)
+                    in_seg = seg_m[vi, ui] > 0
+                    if int(np.count_nonzero(in_seg)) >= 2:
+                        idx = idx[in_seg]
+                depths.append(float(np.median(depth_z[idx])) if len(idx) > 0 else float("inf"))
+
+            built = build_camera_occlusion_maps(
+                boxes_2d, full_masks, depths, cam.width, cam.height, scale=0.25, depth_margin_m=0.8
+            )
+            for d, entry in zip(cam_dets, built):
+                occ_map[(cam_name, id(d))] = entry
+        return occ_map
+
     def _is_det_truncated(self, det: Det2D, cam: NuScenesCameraCalib) -> bool:
         thr = float(self.config.trunc_border_px)
         return (det.box2d[0] <= thr) or (det.box2d[2] >= float(cam.width) - thr)
@@ -789,7 +1307,7 @@ class NuScenesFrustumPipeline:
         if not self.config.enable_global_vehicle_components or n_ng < self.config.global_comp_min_pts:
             return pt_to_comp, comp_to_indices
 
-        if hasattr(ground_est, "ground_z_batch"):
+        if self.config.ground_mode == "field" and hasattr(ground_est, "ground_z_batch"):
             gz = ground_est.ground_z_batch(non_ground_pts[:, :2])
         else:
             a, b, c, d = ground_est.plane_model
@@ -972,11 +1490,15 @@ class NuScenesFrustumPipeline:
                     continue
 
                 if len(idx_all) >= self._min_pts_for_class(cls_type):
-                    if len(idx_all) >= clusterer.min_samples:
+                    if len(idx_all) >= clusterer.min_samples or self.config.enable_adaptive_frustum_grow:
+                        lbl_ov = self._adaptive_grow_labels(
+                            cls_type, non_ground_pts[idx_all], pts_2d[idx_all], det.box2d
+                        )
                         res = clusterer.cluster_and_select_foreground(
                             non_ground_pts[idx_all],
                             pts_2d[idx_all],
                             np.asarray(det.box2d, dtype=np.float64),
+                            labels_override=lbl_ov,
                         )
                         if res.selected_cluster_id != -1 and len(res.cluster_labels) == len(idx_all):
                             chosen_idx = idx_all[res.cluster_labels == res.selected_cluster_id]
@@ -1283,11 +1805,15 @@ class NuScenesFrustumPipeline:
                 idx_all = np.where(f_mask)[0]
                 if len(idx_all) < self._min_pts_for_class(cls_type):
                     continue
-                if len(idx_all) >= clusterer.min_samples:
+                if len(idx_all) >= clusterer.min_samples or self.config.enable_adaptive_frustum_grow:
+                    lbl_ov = self._adaptive_grow_labels(
+                        cls_type, non_ground_pts[idx_all], pts_2d[idx_all], det.box2d
+                    )
                     res = clusterer.cluster_and_select_foreground(
                         non_ground_pts[idx_all],
                         pts_2d[idx_all],
                         np.asarray(det.box2d, dtype=np.float64),
+                        labels_override=lbl_ov,
                     )
                     if res.selected_cluster_id != -1 and len(res.cluster_labels) == len(idx_all):
                         chosen_idx = idx_all[res.cluster_labels == res.selected_cluster_id]
@@ -1538,6 +2064,8 @@ class NuScenesFrustumPipeline:
         primary_cam: str,
         fov_partial: bool = False,
         lidar_first: bool = False,
+        occ_by_det: Optional[Dict[Tuple[str, int], DetMaskOcclusion]] = None,
+        ray_index: Optional[FrameRayIndex] = None,
     ) -> Optional[Tuple[np.ndarray, float, int, str]]:
         """Step 6: Per-class 3D box fitting + multi-camera 2D reprojection optimization."""
         prior_l, prior_w, prior_h = [float(v) for v in self.config.class_priors[cls_type]]
@@ -1726,6 +2254,40 @@ class NuScenesFrustumPipeline:
             area_pen = 0.0
             yaw_source = "l_shape_reproj"
 
+        # Precompute FGR Stage II left/right frustum BEV lines once for the best untruncated, unoccluded camera
+        fgr_lines: Optional[Tuple[Tuple[np.ndarray, float], Tuple[np.ndarray, float]]] = None
+        if self.config.enable_fgr_ray_proposal and cls_type in VEHICLE_CLASSES and valid_cams:
+            best_cam_area = -1.0
+            for (cn, det_o, cam_o), is_tr in zip(valid_cams, cam_trunc):
+                if is_tr:
+                    continue
+                occ_e = occ_by_det.get((cn, id(det_o))) if occ_by_det else None
+                if occ_e is not None and occ_e.edge_occ_ratio >= 0.25:
+                    continue
+                bx = det_o.box2d
+                area_2d = max(0.0, float(bx[2] - bx[0])) * max(0.0, float(bx[3] - bx[1]))
+                if area_2d > best_cam_area:
+                    best_cam_area = area_2d
+                    fgr_lines = frustum_side_lines_bev(cam_o.K, cam_o.T_lidar_to_cam, bx, center_z)
+
+        use_occ_dice = bool(
+            self.config.enable_occlusion_mask_dice
+            and occ_by_det
+            and cls_type in self.config.occlusion_dice_classes
+        )
+        dice_blend = float(np.clip(self.config.occlusion_mask_dice_blend, 0.0, 1.0))
+        front_w = float(max(0.0, self.config.front_ray_weight))
+        free_w = (
+            float(max(0.0, self.config.free_space_ray_weight))
+            if (ray_index is not None and cls_type in self.config.free_space_ray_classes)
+            else 0.0
+        )
+        wedge_xyz = (
+            slice_wedge_rays(ray_index, med, max(prior_l, prior_w) * 0.85 + 2.0)
+            if (free_w > 0.0 and ray_index is not None)
+            else np.empty((0, 3), dtype=np.float64)
+        )
+
         for yaw_cand in cand_yaws_set:
             c, s = math.cos(-yaw_cand), math.sin(-yaw_cand)
             R = np.array([[c, -s], [s, c]], dtype=np.float64)
@@ -1739,14 +2301,17 @@ class NuScenesFrustumPipeline:
             obs_l = mx_x - mn_x
             obs_w = mx_y - mn_y
 
+            l_upper_bound = prior_l * hi_s
+            w_upper_bound = prior_w * hi_s
             if sparse:
                 cand_l = float(np.clip(0.35 * obs_l + 0.65 * prior_l, prior_l * lo_s, prior_l * hi_s))
                 cand_w = float(np.clip(0.35 * obs_w + 0.65 * prior_w, prior_w * lo_s, prior_w * hi_s))
             elif dense_large:
-                l_upper = max(prior_l * hi_s, min(14.5, obs_l * 1.05))
-                w_upper = min(3.35, max(prior_w * hi_s, obs_w * 1.02))
-                cand_l = float(np.clip(max(obs_l, prior_l * 0.90), prior_l * lo_s, l_upper))
-                cand_w = float(np.clip(max(obs_w, prior_w * 0.88), prior_w * lo_s, w_upper))
+                if cls_type in self.config.dense_large_length_classes:
+                    l_upper_bound = max(prior_l * hi_s, min(14.5, obs_l * 1.05))
+                w_upper_bound = min(3.35, max(prior_w * hi_s, obs_w * 1.02))
+                cand_l = float(np.clip(max(obs_l, prior_l * 0.90), prior_l * lo_s, l_upper_bound))
+                cand_w = float(np.clip(max(obs_w, prior_w * 0.88), prior_w * lo_s, w_upper_bound))
             else:
                 cand_l = float(np.clip(max(obs_l, prior_l * 0.90), prior_l * lo_s, prior_l * hi_s))
                 cand_w = float(np.clip(max(obs_w, prior_w * 0.90), prior_w * lo_s, prior_w * hi_s))
@@ -1771,40 +2336,91 @@ class NuScenesFrustumPipeline:
 
             x_cands = (near_x, mid_x) if sparse else (near_x, 0.5 * (near_x + mid_x), mid_x)
             y_cands = (near_y, mid_y) if sparse else (near_y, 0.5 * (near_y + mid_y), mid_y)
+            box_cands: List[Tuple[float, float, float, float]] = [
+                (cx_r, cy_r, cand_l, cand_w) for cx_r in x_cands for cy_r in y_cands
+            ]
+            if fgr_lines is not None:
+                fgr_prop = propose_fgr_frustum_box_rot(
+                    pts_eval,
+                    R,
+                    mn_x,
+                    mx_x,
+                    mn_y,
+                    mx_y,
+                    fgr_lines[0],
+                    fgr_lines[1],
+                    l_range=(prior_l * lo_s, l_upper_bound),
+                    w_range=(prior_w * lo_s, w_upper_bound),
+                )
+                if fgr_prop is not None:
+                    box_cands.append(fgr_prop)
 
-            for cx_r in x_cands:
-                for cy_r in y_cands:
-                    c_xy = np.array([cx_r, cy_r], dtype=np.float64) @ R
-                    trial = np.array([c_xy[0], c_xy[1], center_z, cand_l, cand_w, final_h, yaw_cand], dtype=np.float64)
-                    if valid_cams:
+            for cx_r, cy_r, box_l, box_w in box_cands:
+                c_xy = np.array([cx_r, cy_r], dtype=np.float64) @ R
+                trial = np.array([c_xy[0], c_xy[1], center_z, box_l, box_w, final_h, yaw_cand], dtype=np.float64)
+                if valid_cams:
+                    if use_occ_dice:
+                        corners = _box_corners_3d(trial)
+                        cam_scores: List[float] = []
+                        gate_scores: List[float] = []
+                        for cn, det_obj, cam_obj in valid_cams:
+                            biou = compute_box_reprojection_iou(trial, cam_obj, det_obj.box2d)
+                            occ_e = occ_by_det.get((cn, id(det_obj))) if occ_by_det else None
+                            if occ_e is not None:
+                                mdice = compute_occluded_mask_dice(
+                                    corners, cam_obj.K, cam_obj.T_lidar_to_cam, occ_e
+                                )
+                                if occ_e.edge_occ_ratio >= 0.15:
+                                    cam_scores.append(mdice)
+                                else:
+                                    cam_scores.append((1.0 - dice_blend) * biou + dice_blend * mdice)
+                                gate_scores.append(max(biou, mdice))
+                            else:
+                                cam_scores.append(biou)
+                                gate_scores.append(biou)
+                        weighted_iou = float(np.average(cam_scores, weights=cam_weights))
+                        max_iou = float(np.max(gate_scores))
+                    else:
                         ious = [
                             compute_box_reprojection_iou(trial, cam_obj, det_obj.box2d)
                             for _cn, det_obj, cam_obj in valid_cams
                         ]
                         weighted_iou = float(np.average(ious, weights=cam_weights))
                         max_iou = float(np.max(ious))
-                    else:
-                        weighted_iou = 0.0
-                        max_iou = 0.0
+                else:
+                    weighted_iou = 0.0
+                    max_iou = 0.0
 
-                    in_x = np.abs(pts_eval[:, 0] - cx_r) <= (cand_l * 0.53)
-                    in_y = np.abs(pts_eval[:, 1] - cy_r) <= (cand_w * 0.53)
-                    inlier_ratio = float(np.mean(in_x & in_y))
-                    closeness = _lshape_closeness_score(pts_eval, cx_r, cy_r, cand_l, cand_w)
-                    ang_lshape = abs(math.sin(2.0 * (yaw_cand - base_yaw)))
-                    area_ratio = (cand_l * cand_w) / max(1.0, prior_l * prior_w)
+                in_x = np.abs(pts_eval[:, 0] - cx_r) <= (box_l * 0.53)
+                in_y = np.abs(pts_eval[:, 1] - cy_r) <= (box_w * 0.53)
+                inlier_ratio = float(np.mean(in_x & in_y))
+                closeness = _lshape_closeness_score(pts_eval, cx_r, cy_r, box_l, box_w)
+                front_ray = (
+                    front_surface_ray_score(pts_eval, cx_r, cy_r, box_l, box_w)
+                    if front_w > 0.0
+                    else 0.0
+                )
+                free_pen = (
+                    free_space_ray_penalty(trial, wedge_xyz)
+                    if (free_w > 0.0 and len(wedge_xyz) > 0)
+                    else 0.0
+                )
+                ang_lshape = abs(math.sin(2.0 * (yaw_cand - base_yaw)))
+                area_ratio = (box_l * box_w) / max(1.0, prior_l * prior_w)
 
-                    score = (
-                        reproj_w * weighted_iou
-                        + inlier_w * inlier_ratio
-                        + close_w * closeness
-                        - lshape_w * ang_lshape
-                        - area_pen * area_ratio
-                    )
-                    if score > best_score:
-                        best_score = score
-                        best_box = trial
-                        best_iou = max_iou
+                score = (
+                    reproj_w * weighted_iou
+                    + inlier_w * inlier_ratio
+                    + close_w * closeness
+                    + front_w * front_ray
+                    - free_w * free_pen
+                    - lshape_w * ang_lshape
+                    - area_pen * area_ratio
+                )
+                if score > best_score:
+                    best_score = score
+                    best_box = trial
+                    best_iou = max_iou
 
         if best_box is None:
             return None
@@ -2071,6 +2687,180 @@ class NuScenesFrustumPipeline:
         tr.age += 1
         return best_tid, box7
 
+    def _sparse_lidar_anchor_fallback(
+        self,
+        non_ground_pts: np.ndarray,
+        dets_by_cam: Dict[str, List[Det2D]],
+        calib: NuScenesFrameCalib,
+        ground_est: _LocalGroundEstimator,
+        proj_cache: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]],
+        covered_items: List[Tuple[str, np.ndarray]],
+        global_conf_floor: float,
+    ) -> List[Tuple[str, np.ndarray, float, str, float, int, int, str]]:
+        """Step 6b: Anchor sparse 1-6 pt 2D detections directly to real LiDAR depth before monocular fallback.
+
+        Distant cars, pedestrians, and traffic cones frequently receive only 1-2 non-ground LiDAR returns
+        (below DBSCAN min_cluster_pts) yet have strong 2D detections + segmentation masks. Anchoring a
+        prior-sized cuboid directly to those LiDAR returns with directional surface-to-centre ray projection
+        preserves centimetre-level depth accuracy instead of dropping the object or falling back to
+        error-prone monocular ground-ray estimation.
+        """
+        if not self.config.enable_sparse_lidar_anchor or len(non_ground_pts) == 0:
+            return []
+        max_pts = max(1, int(self.config.sparse_anchor_max_pts))
+        min_conf = float(self.config.sparse_anchor_min_conf)
+        exclude = {str(c).strip().lower() for c in self.config.sparse_anchor_exclude_classes}
+        veh_gate = float(self.config.sparse_anchor_veh_gate)
+        small_gate = float(self.config.sparse_anchor_small_gate)
+        score_scale = float(self.config.sparse_anchor_score_scale)
+        use_masks = set(self.config.use_mask_classes)
+
+        local_covered = list(covered_items)
+        results: List[Tuple[str, np.ndarray, float, str, float, int, int, str]] = []
+
+        for cam_name, dets in dets_by_cam.items():
+            cam = calib.cameras.get(cam_name)
+            if cam is None or not dets or cam_name not in proj_cache:
+                continue
+            pts_2d, _depth_z, in_fov = proj_cache[cam_name]
+            for det in dets:
+                cls_type = det.cls_type
+                if cls_type in exclude or cls_type not in self.config.class_priors:
+                    continue
+                cls_thr = max(
+                    float(global_conf_floor),
+                    float(self.config.conf_thresholds.get(cls_type, 0.20)),
+                    min_conf,
+                )
+                if float(det.confidence) < cls_thr:
+                    continue
+                is_trunc = self._is_det_truncated(det, cam)
+                cov_thr = 0.10 if is_trunc else 0.25
+                if any(
+                    compute_box_reprojection_iou(cbox, cam, det.box2d) >= cov_thr
+                    for _ccls, cbox in local_covered
+                ):
+                    continue
+
+                x1, y1, x2, y2 = [float(v) for v in det.box2d]
+                seg_m = self._rasterize_det_mask(det, cam.width, cam.height) if cls_type in use_masks else None
+                if seg_m is not None:
+                    sub = np.where(
+                        in_fov
+                        & (pts_2d[:, 0] >= x1)
+                        & (pts_2d[:, 0] <= x2)
+                        & (pts_2d[:, 1] >= y1)
+                        & (pts_2d[:, 1] <= y2)
+                    )[0]
+                    if len(sub) > 0:
+                        ui = np.clip(np.round(pts_2d[sub, 0]).astype(np.int32), 0, cam.width - 1)
+                        vi = np.clip(np.round(pts_2d[sub, 1]).astype(np.int32), 0, cam.height - 1)
+                        idx = sub[seg_m[vi, ui]]
+                    else:
+                        idx = sub
+                else:
+                    mx, my = 0.12 * (x2 - x1), 0.10 * (y2 - y1)
+                    idx = np.where(
+                        in_fov
+                        & (pts_2d[:, 0] >= x1 + mx)
+                        & (pts_2d[:, 0] <= x2 - mx)
+                        & (pts_2d[:, 1] >= y1 + my)
+                        & (pts_2d[:, 1] <= y2 - my)
+                    )[0]
+                if len(idx) == 0 or len(idx) > max_pts:
+                    continue
+
+                pts_c = non_ground_pts[idx, :3]
+                pl, pw, ph = [float(v) for v in self.config.class_priors[cls_type]]
+                max_r = CLASS_MAX_RANGE_M.get(cls_type, 45.0)
+                valid_pts: List[Tuple[float, np.ndarray]] = []
+                for p in pts_c:
+                    r = math.hypot(float(p[0]), float(p[1]))
+                    if 2.0 <= r <= max_r:
+                        h_rel = float(p[2]) - ground_est.ground_z(float(p[0]), float(p[1]))
+                        if 0.05 <= h_rel <= ph + 0.70:
+                            valid_pts.append((r, p))
+                if not valid_pts:
+                    continue
+
+                valid_pts.sort(key=lambda t: t[0])
+                use_p = np.median([t[1] for t in valid_pts[:2]], axis=0)
+                gz = ground_est.ground_z(float(use_p[0]), float(use_p[1]))
+                r_xy_p = math.hypot(float(use_p[0]), float(use_p[1]))
+                if r_xy_p < 1.0:
+                    continue
+                u_ray = np.array([float(use_p[0]) / r_xy_p, float(use_p[1]) / r_xy_p], dtype=np.float64)
+                ego_yaw = math.atan2(calib.ego_forward_xy[1], calib.ego_forward_xy[0])
+
+                if cls_type in VEHICLE_CLASSES:
+                    best_b: Optional[np.ndarray] = None
+                    best_iou = -1.0
+                    for cand_y in (ego_yaw, wrap_angle(ego_yaw + math.pi / 2.0)):
+                        u_y = np.array([math.cos(cand_y), math.sin(cand_y)], dtype=np.float64)
+                        v_y = np.array([-u_y[1], u_y[0]], dtype=np.float64)
+                        push = 0.45 * (pl * float(u_ray @ u_y) ** 2 + pw * float(u_ray @ v_y) ** 2)
+                        b = np.array(
+                            [
+                                float(use_p[0]) + push * float(u_ray[0]),
+                                float(use_p[1]) + push * float(u_ray[1]),
+                                gz + 0.5 * ph,
+                                pl,
+                                pw,
+                                ph,
+                                cand_y,
+                            ],
+                            dtype=np.float64,
+                        )
+                        iou = compute_box_reprojection_iou(b, cam, det.box2d)
+                        if iou > best_iou:
+                            best_iou = iou
+                            best_b = b
+                    if best_b is None or best_iou < veh_gate:
+                        continue
+                    best_b[6] = self._disambiguate_heading_ego_frame(float(best_b[6]), best_b[:2], pts_c, calib)
+                    box7, iou = best_b, best_iou
+                else:
+                    if cls_type == "pedestrian":
+                        push, yaw = 0.15 * pw, wrap_angle(math.atan2(float(u_ray[1]), float(u_ray[0])))
+                    elif cls_type == "traffic_cone":
+                        push, yaw = 0.15 * pl, 0.0
+                    elif cls_type == "barrier":
+                        push, yaw = 0.35 * pl, wrap_angle(math.atan2(float(u_ray[1]), float(u_ray[0])))
+                    else:
+                        push, yaw = 0.30 * pw, ego_yaw
+                    box7 = np.array(
+                        [
+                            float(use_p[0]) + push * float(u_ray[0]),
+                            float(use_p[1]) + push * float(u_ray[1]),
+                            gz + 0.5 * ph,
+                            pl,
+                            pw,
+                            ph,
+                            yaw,
+                        ],
+                        dtype=np.float64,
+                    )
+                    iou = compute_box_reprojection_iou(box7, cam, det.box2d)
+                    if iou < small_gate:
+                        continue
+
+                if math.hypot(float(box7[0]), float(box7[1])) > max_r:
+                    continue
+                local_covered.append((cls_type, box7))
+                results.append(
+                    (
+                        cls_type,
+                        box7,
+                        float(det.confidence) * score_scale,
+                        cam_name,
+                        float(iou),
+                        len(valid_pts),
+                        0,
+                        "lidar_sparse_prior",
+                    )
+                )
+        return results
+
     def _monocular_fallback(
         self,
         dets_by_cam: Dict[str, List[Det2D]],
@@ -2215,13 +3005,25 @@ class NuScenesFrustumPipeline:
             non_ground_pts, ground_est
         )
 
+        # Step 2c (Package C, optional): Batched Frustum-PointNet 3D head
+        fpn_items, fpn_solved_det_ids = self._run_frustum_pointnet_branch(
+            pts_clean, calib, ground_est, dets_by_cam, global_confidence_floor
+        )
+        if fpn_solved_det_ids and str(self.config.frustum_pointnet_mode).strip().lower() == "replace":
+            geo_dets_by_cam = {
+                cn: [d for d in dlist if (cn, id(d)) not in fpn_solved_det_ids]
+                for cn, dlist in dets_by_cam.items()
+            }
+        else:
+            geo_dets_by_cam = dets_by_cam
+
         # Step 3a: Precompute 6-camera projections & partition 2D detections
         proj_cache: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
-        for cam_name, dets in dets_by_cam.items():
+        for cam_name, dets in geo_dets_by_cam.items():
             cam = calib.cameras.get(cam_name)
             if cam is not None and dets:
                 proj_cache[cam_name] = project_lidar_points_to_cam(non_ground_pts[:, :3], cam)
-        vru_by_cam, veh_by_cam = self._collect_valid_dets(dets_by_cam, global_confidence_floor)
+        vru_by_cam, veh_by_cam = self._collect_valid_dets(geo_dets_by_cam, global_confidence_floor)
 
         # Step 3b (Branch B): Camera-first VRU & barrier extraction (marks pedestrian points first). People and
         # bikes move, so older sweeps would smear them: this branch sees the keyframe scan only.
@@ -2273,8 +3075,18 @@ class NuScenesFrustumPipeline:
         coupled_clusters = self._couple_riders_to_bikes(merged_clusters, non_ground_pts, calib)
 
         # Step 6: Per-class 3D fitting + 2D-3D consistency gate
-        fitted_items: List[Tuple[str, np.ndarray, float, str, float, int, int, str, bool, bool]] = []
-        covered_for_mono: List[Tuple[str, np.ndarray]] = []
+        occ_by_det: Optional[Dict[Tuple[str, int], DetMaskOcclusion]] = (
+            self._build_frame_occlusion_maps(calib, vru_by_cam, veh_by_cam, proj_cache)
+            if (self.config.enable_occlusion_mask_dice or self.config.enable_fgr_ray_proposal)
+            else None
+        )
+        ray_index: Optional[FrameRayIndex] = (
+            build_frame_ray_index(frame_key_xyz)
+            if float(self.config.free_space_ray_weight) > 0.0
+            else None
+        )
+        fitted_items: List[Tuple[str, np.ndarray, float, str, float, int, int, str, bool, bool]] = list(fpn_items)
+        covered_for_mono: List[Tuple[str, np.ndarray]] = [(it[0], it[1]) for it in fpn_items]
         for cl in coupled_clusters:
             pts_c = non_ground_pts[cl.point_indices]
             self._fit_size_checked = False
@@ -2288,6 +3100,8 @@ class NuScenesFrustumPipeline:
                 cl.primary_cam,
                 fov_partial=cl.fov_partial,
                 lidar_first=cl.lidar_first,
+                occ_by_det=occ_by_det,
+                ray_index=ray_index,
             )
             if fit_out is None:
                 continue
@@ -2410,14 +3224,34 @@ class NuScenesFrustumPipeline:
                 )
             )
 
+        # Step 6b: Sparse 1-6 pt LiDAR-anchored prior recovery (before monocular fallback)
+        if self.config.enable_sparse_lidar_anchor:
+            sparse_items = self._sparse_lidar_anchor_fallback(
+                non_ground_pts,
+                dets_by_cam,
+                calib,
+                ground_est,
+                proj_cache,
+                covered_for_mono,
+                global_confidence_floor,
+            )
+            for cls_type, box7, score2d, cam_name, iou, n_pts, valid_kpts, y_src in sparse_items:
+                if cls_type in VEHICLE_CLASSES and int(self.config.min_vehicle_pts) > 0 and n_pts < int(self.config.min_vehicle_pts):
+                    continue
+                covered_for_mono.append((cls_type, box7))
+                fitted_items.append(
+                    (cls_type, box7, score2d, cam_name, iou, n_pts, valid_kpts, y_src, False, False)
+                )
+
         # Step 7: Monocular fallback for unmatched high-conf 2D detections
+        skip_for_mono = set(covered_det_ids) | fpn_solved_det_ids
         mono_items = self._monocular_fallback(
             dets_by_cam,
             calib,
             ground_est,
             covered_for_mono,
             global_confidence_floor,
-            skip_det_ids=covered_det_ids,
+            skip_det_ids=skip_for_mono,
         )
         for cls_type, box7, score2d, cam_name, iou, valid_kpts, y_src in mono_items:
             if cls_type in VEHICLE_CLASSES and int(self.config.min_vehicle_pts) > 0:

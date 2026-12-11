@@ -1,5 +1,5 @@
 diff --git a/cvat-ui/src/components/cvat-app.tsx b/cvat-ui/src/components/cvat-app.tsx
-index ca19dd6..e901952 100644
+index e7ef485d705a0defe329040f8641e96349c07c7b..c978b14eedcab343ab22d175263fb425e0198847 100644
 --- a/cvat-ui/src/components/cvat-app.tsx
 +++ b/cvat-ui/src/components/cvat-app.tsx
 @@ -72,6 +72,7 @@ import showPlatformNotification, {
@@ -9,29 +9,52 @@ index ca19dd6..e901952 100644
 +import 'liquid-glass';
  import appConfig from 'config';
  import EventRecorder from 'utils/event-recorder';
- import { authQuery } from 'utils/auth-query';
+ import automaticPopupController from 'utils/automatic-popup-controller';
 diff --git a/cvat-ui/src/components/header/header.tsx b/cvat-ui/src/components/header/header.tsx
-index 69cf18c..08ba3f2 100644
+index d11707a3f3e408af8cd227426152e57031509ac0..bbe3aee5cb90c46418861ddb4da146b30c529da0 100644
 --- a/cvat-ui/src/components/header/header.tsx
 +++ b/cvat-ui/src/components/header/header.tsx
-@@ -44,6 +44,7 @@ import GlobalHotKeys, { KeyMap } from 'utils/mousetrap-react';
- import { ShortcutScope } from 'utils/enums';
+@@ -45,6 +45,7 @@ import { ShortcutScope } from 'utils/enums';
  import { subKeyMap } from 'utils/component-subkeymap';
  import SettingsModal from './settings-modal/settings-modal';
+ import WhatsNew from '../whats-new/whats-new';
 +import ThemeToggle from 'liquid-glass/theme-toggle';
  
  interface StateToProps {
      user: any;
-@@ -491,6 +492,7 @@ function HeaderComponent(props: Props): JSX.Element {
+@@ -494,6 +495,7 @@ function HeaderComponent(props: Props): JSX.Element {
                  ) : null}
              </div>
              <div className='cvat-right-header'>
 +                <ThemeToggle />
-                 <CVATTooltip overlay='Click to open repository'>
-                     <Button
-                         icon={<GithubOutlined />}
+                 {props.whatsNewEnabled && (
+                     <WhatsNew
+                         userId={user.id}
+diff --git a/cvat-ui/src/components/signing-common/signing-layout.tsx b/cvat-ui/src/components/signing-common/signing-layout.tsx
+index 225bca1ff7313dcf8ea3e6c1883bda6062f81c4b..72b354b3bd669e04047d7dacf568e5a554bb5713 100644
+--- a/cvat-ui/src/components/signing-common/signing-layout.tsx
++++ b/cvat-ui/src/components/signing-common/signing-layout.tsx
+@@ -12,6 +12,7 @@ import { Col, Row } from 'antd/lib/grid';
+ import Title from 'antd/lib/typography/Title';
+ import CVATLogo from 'components/common/cvat-logo';
+ import SVGSigningBackground from '../../assets/signing-background.svg';
++import ThemeToggle from 'liquid-glass/theme-toggle';
+ 
+ interface SignInLayoutComponentProps {
+     children: JSX.Element | JSX.Element[];
+@@ -98,8 +99,9 @@ function SignInLayout(props: SignInLayoutComponentProps): JSX.Element {
+             <SVGSigningBackground className='cvat-signing-background' />
+             <Header className='cvat-signing-header'>
+                 <Row className='cvat-signing-header-logo-wrapper' justify='center' align='middle'>
+-                    <Col {...logoSizes}>
++                    <Col {...logoSizes} className='cvat-signing-header-inner'>
+                         <CVATLogo />
++                        <ThemeToggle />
+                     </Col>
+                 </Row>
+             </Header>
 diff --git a/cvat-ui/src/index.tsx b/cvat-ui/src/index.tsx
-index 2e2f8ad..7d42dce 100644
+index ebb3049a7908e0ba37abceaa649cf9bdbe310524..81fc155f51a146a5e03c5c604677e50c6ab107e2 100644
 --- a/cvat-ui/src/index.tsx
 +++ b/cvat-ui/src/index.tsx
 @@ -24,6 +24,7 @@ import { getModelsAsync } from 'actions/models-actions';
@@ -42,7 +65,7 @@ index 2e2f8ad..7d42dce 100644
  import PluginsEntrypoint from 'components/plugins-entrypoint';
  import LayoutGrid from 'components/layout-grid/layout-grid';
  import { logError } from 'cvat-logger';
-@@ -163,13 +164,15 @@ const ReduxAppWrapper = connect(mapStateToProps, mapDispatchToProps)(CVATApplica
+@@ -165,13 +166,15 @@ const ReduxAppWrapper = connect(mapStateToProps, mapDispatchToProps)(CVATApplica
  
  const root = createRoot(document.getElementById('root') as HTMLDivElement);
  root.render((
@@ -65,25 +88,3 @@ index 2e2f8ad..7d42dce 100644
  ));
  
  window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
-diff --git a/cvat-ui/src/components/signing-common/signing-layout.tsx b/cvat-ui/src/components/signing-common/signing-layout.tsx
---- a/cvat-ui/src/components/signing-common/signing-layout.tsx
-+++ b/cvat-ui/src/components/signing-common/signing-layout.tsx
-@@ -10,6 +10,7 @@ import { Col, Row } from 'antd/lib/grid';
- import Title from 'antd/lib/typography/Title';
- import CVATLogo from 'components/common/cvat-logo';
- import SVGSigningBackground from '../../assets/signing-background.svg';
-+import ThemeToggle from 'liquid-glass/theme-toggle';
- 
- interface SignInLayoutComponentProps {
-     children: JSX.Element | JSX.Element[];
-@@ -75,8 +76,9 @@ function SignInLayout(props: SignInLayoutComponentProps): JSX.Element {
-             <SVGSigningBackground className='cvat-signing-background' />
-             <Header className='cvat-signing-header'>
-                 <Row className='cvat-signing-header-logo-wrapper' justify='center' align='middle'>
--                    <Col {...logoSizes}>
-+                    <Col {...logoSizes} className='cvat-signing-header-inner'>
-                         <CVATLogo />
-+                        <ThemeToggle />
-                     </Col>
-                 </Row>
-             </Header>

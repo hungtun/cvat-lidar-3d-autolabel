@@ -1,6 +1,6 @@
 diff --git a/cvat-ui/src/components/annotation-page/canvas/views/context-image/camera-arrangement.ts b/cvat-ui/src/components/annotation-page/canvas/views/context-image/camera-arrangement.ts
 new file mode 100644
-index 0000000..b8676e2
+index 0000000000000000000000000000000000000000..b8676e25e66a8da02361b9e3bc785699ef866f1a
 --- /dev/null
 +++ b/cvat-ui/src/components/annotation-page/canvas/views/context-image/camera-arrangement.ts
 @@ -0,0 +1,112 @@
@@ -117,10 +117,10 @@ index 0000000..b8676e2
 +    }, SETTLE_MS);
 +}
 diff --git a/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx b/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
-index cb0580b..d11c05f 100644
+index e03211cefbd90b3acc6b1c3cd7c7bd24569034da..4b598d3151786416a2dd2031c67c64e33d4770e9 100644
 --- a/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
 +++ b/cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx
-@@ -19,12 +19,14 @@ import { ColorBy, CombinedState } from 'reducers';
+@@ -21,6 +21,7 @@ import { ColorBy, CombinedState } from 'reducers';
  import { ObjectState, ShapeType } from 'cvat-core-wrapper';
  import { Canvas3d } from 'cvat-canvas3d-wrapper';
  import {
@@ -128,25 +128,26 @@ index cb0580b..d11c05f 100644
      drawProjectedCuboids,
      matchCameraCalib,
      parsePcdCalibration,
-     ProjectedCuboidInput,
- } from 'utils/pcd-calibration';
- import ContextImageSelector from './context-image-selector';
+@@ -34,6 +35,7 @@ export interface ContextImageOverlayProps {
+     contextImageName: string;
+     scale: number;
+ }
 +import { registerContextPanel, requestCameraArrangement } from './camera-arrangement';
  
  interface Props {
      offset: number[];
-@@ -42,6 +44,7 @@ function ContextImage(props: Props): JSX.Element {
-     const defaultContextImageOffset = (offset[1] || 0);
+@@ -54,6 +56,7 @@ function ContextImage(props: Props): JSX.Element {
  
+     const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(null);
      const canvasRef = useRef<HTMLCanvasElement>(null);
 +    const wrapperRef = useRef<HTMLDivElement>(null);
      const {
          job,
          frame,
-@@ -201,8 +204,67 @@ function ContextImage(props: Props): JSX.Element {
-     ]);
+@@ -235,8 +238,67 @@ function ContextImage(props: Props): JSX.Element {
+         `scale(${imageViewport.scale})` :
+         undefined;
  
-     const contextImageName = Object.keys(contextImageData).sort()[contextImageOffset];
 +
 +    // Cameras that see the selected cuboid, best first (projected area inside the image).
 +    const rankedCameraKeys = useMemo((): string[] => {
@@ -212,7 +213,7 @@ index cb0580b..d11c05f 100644
              <div className='cvat-context-image-header'>
                  { relatedFiles > 1 && (
                      <SettingOutlined
-@@ -216,6 +278,18 @@ function ContextImage(props: Props): JSX.Element {
+@@ -250,6 +312,18 @@ function ContextImage(props: Props): JSX.Element {
                      <CVATTooltop title={contextImageName}>
                          <Text>{contextImageName}</Text>
                      </CVATTooltop>
@@ -232,10 +233,10 @@ index cb0580b..d11c05f 100644
              </div>
              { (hasError ||
 diff --git a/cvat-ui/src/components/annotation-page/canvas/views/context-image/styles.scss b/cvat-ui/src/components/annotation-page/canvas/views/context-image/styles.scss
-index 1129491..846e1b0 100644
+index 8e4dbf6a90e9567fd98e70de4317ff3440dc78bc..ab91465c7c33a840a41ea205fa16399de8eebe21 100644
 --- a/cvat-ui/src/components/annotation-page/canvas/views/context-image/styles.scss
 +++ b/cvat-ui/src/components/annotation-page/canvas/views/context-image/styles.scss
-@@ -146,3 +146,38 @@
+@@ -178,3 +178,38 @@
          }
      }
  }
@@ -275,10 +276,10 @@ index 1129491..846e1b0 100644
 +    100% { box-shadow: inset 0 0 0 2px $border-color-hover; }
 +}
 diff --git a/cvat-ui/src/index.tsx b/cvat-ui/src/index.tsx
-index 2e2f8ad..05781e8 100644
+index 81fc155f51a146a5e03c5c604677e50c6ab107e2..63a185b0f9ea6bee514535122fb9fe3bf5f47bb6 100644
 --- a/cvat-ui/src/index.tsx
 +++ b/cvat-ui/src/index.tsx
-@@ -29,6 +29,7 @@ import LayoutGrid from 'components/layout-grid/layout-grid';
+@@ -30,6 +30,7 @@ import LayoutGrid from 'components/layout-grid/layout-grid';
  import { logError } from 'cvat-logger';
  import createCVATStore, { getCVATStore } from 'cvat-store';
  import createRootReducer from 'reducers/root-reducer';
@@ -286,7 +287,7 @@ index 2e2f8ad..05781e8 100644
  import { activateOrganizationAsync } from 'actions/organization-actions';
  import { resetErrors, resetMessages } from 'actions/notification-actions';
  import { getInvitationsAsync } from 'actions/invitations-actions';
-@@ -43,6 +44,7 @@ import {
+@@ -44,6 +45,7 @@ import {
  import './utils/dayjs-wrapper';
  
  createCVATStore(createRootReducer);
@@ -295,7 +296,7 @@ index 2e2f8ad..05781e8 100644
  const cvatStore = getCVATStore();
  
 diff --git a/cvat-ui/src/utils/pcd-calibration.ts b/cvat-ui/src/utils/pcd-calibration.ts
-index 605156c..a9e3554 100644
+index 605156c373397fd4fff06b812385692e2a0b4ec2..a9e355427ad7535112374ead72a74350c5662bf9 100644
 --- a/cvat-ui/src/utils/pcd-calibration.ts
 +++ b/cvat-ui/src/utils/pcd-calibration.ts
 @@ -301,6 +301,34 @@ function clipAndProjectSegment(

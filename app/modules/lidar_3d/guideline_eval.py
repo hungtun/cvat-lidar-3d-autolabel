@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from app.modules.lidar_3d import guideline as gl
-from app.modules.lidar_3d.nuscenes_eval import evaluate_nuscenes
+from app.modules.lidar_3d.nuscenes_eval import evaluate_nuscenes, rotated_iou_3d
 from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D
 
 MATCH_M = 2.0
@@ -61,6 +61,8 @@ class GuidelineScore:
         self.size_ok: Counter = Counter()
         self.centre_err: List[float] = []
         self.bottom_err: List[float] = []
+        self.iou_3d: List[float] = []
+        self.iou_3d_by_cls: Dict[str, List[float]] = defaultdict(list)
         self.flips = 0
         self.heading_n = 0
         self.yaw_err: List[float] = []
@@ -124,6 +126,9 @@ class GuidelineScore:
                 gb = g["box"]
                 self.tp[c] += 1
                 self.centre_err.append(d)
+                iou3d = rotated_iou_3d(b, gb)
+                self.iou_3d.append(iou3d)
+                self.iou_3d_by_cls[c].append(iou3d)
                 tol = gl.size_tolerance(c)
                 self.size_ok[c] += all(abs(b[3 + k] - gb[3 + k]) <= tol * gb[3 + k] for k in range(3))
                 self.bottom_err.append(abs((b[2] - 0.5 * b[5]) - (gb[2] - 0.5 * gb[5])))
@@ -166,11 +171,13 @@ class GuidelineScore:
         for c in gl.CLASSES:
             tp, fp, fn = self.tp[c], self.fp[c], self.fn[c]
             row = ap.get("per_class", {}).get(EVAL_NAME[c], {})
+            cls_ious = self.iou_3d_by_cls.get(c, [])
             per_class[c] = {
                 "AP": round(float(row["ap"]), 4) if row.get("gt_count") else None,
                 "gt": tp + fn,
                 "recall": round(tp / (tp + fn), 4) if tp + fn else None,
                 "precision": round(tp / (tp + fp), 4) if tp + fp else None,
+                "iou_3d_mean": round(float(np.mean(cls_ious)), 4) if cls_ious else None,
                 "size_within_tolerance": round(self.size_ok[c] / tp, 4) if tp else None,
             }
         tp_all = sum(self.tp.values())
@@ -188,6 +195,10 @@ class GuidelineScore:
                 "per_class": per_class,
             },
             gl.CUBOID: {
+                "iou_3d_mean": round(float(np.mean(self.iou_3d)), 4) if self.iou_3d else None,
+                "iou_3d_median": round(float(np.median(self.iou_3d)), 4) if self.iou_3d else None,
+                "recall_iou3d_025": round(sum(1 for v in self.iou_3d if v >= 0.25) / max(1, self.gt_boxes), 4),
+                "recall_iou3d_050": round(sum(1 for v in self.iou_3d if v >= 0.50) / max(1, self.gt_boxes), 4),
                 "size_within_tolerance": round(sum(self.size_ok.values()) / max(1, tp_all), 4),
                 "centre_error_median_m": round(float(np.median(self.centre_err)), 3) if self.centre_err else None,
                 "bottom_error_median_m": round(float(np.median(self.bottom_err)), 3) if self.bottom_err else None,
@@ -197,6 +208,11 @@ class GuidelineScore:
             gl.HEADING: {
                 "flipped_share": round(self.flips / max(1, self.heading_n), 4),
                 "heading_error_mean_deg": round(math.degrees(float(np.mean(self.yaw_err))), 2) if self.yaw_err else None,
+                # Error folded mod 180 deg: how far the body axis is off, whatever the front / back.
+                "axial_yaw_err_median_deg": (
+                    round(math.degrees(float(np.median([min(e, math.pi - e) for e in self.yaw_err]))), 2)
+                    if self.yaw_err else None
+                ),
             },
             gl.SIZE: {
                 "pred_tracks": self.pred_tracks,
@@ -223,13 +239,16 @@ def report_markdown(rep: Dict[str, Any], title: str) -> str:
     lines += ["## Taxonomy & Completeness", "",
               f"mAP {t['mAP']:.3f} · recall {t['recall']:.3f} · precision {t['precision']:.3f} · "
               f"boxes outside the 8 classes {t['pred_not_a_guideline_class']} · beyond range {t['pred_beyond_range']}",
-              "", "| Class | GT | AP | Recall | Precision | Size within tolerance |", "|---|---|---|---|---|---|"]
+              "", "| Class | GT | AP | Recall | Precision | IoU 3D | Size within tolerance |",
+              "|---|---|---|---|---|---|---|"]
     fmt = lambda v: "—" if v is None else f"{v:.3f}"  # noqa: E731
     for cls, row in t["per_class"].items():
         lines.append(f"| {cls} | {row['gt']} | {fmt(row['AP'])} | {fmt(row['recall'])} | {fmt(row['precision'])} | "
-                     f"{fmt(row['size_within_tolerance'])} |")
+                     f"{fmt(row.get('iou_3d_mean'))} | {fmt(row['size_within_tolerance'])} |")
     lines += ["", "## Cuboid Accuracy", "",
-              f"Size within tolerance {fmt(c['size_within_tolerance'])} · centre error median "
+              f"IoU 3D mean {fmt(c.get('iou_3d_mean'))} (median {fmt(c.get('iou_3d_median'))}, "
+              f"R@0.25 {fmt(c.get('recall_iou3d_025'))}, R@0.50 {fmt(c.get('recall_iou3d_050'))}) · "
+              f"size within tolerance {fmt(c['size_within_tolerance'])} · centre error median "
               f"{fmt(c['centre_error_median_m'])} m · bottom error median {fmt(c['bottom_error_median_m'])} m · "
               f"bottom within 10 cm {fmt(c['bottom_within_10cm'])}",
               "", "## Heading & Yaw", "",

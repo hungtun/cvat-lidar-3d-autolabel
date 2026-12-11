@@ -44,6 +44,8 @@ class BatchItem(BaseModel):
     task_name: str = ""
     state: str = QUEUED
     merge_mode: MergeMode = MergeMode.REPLACE_AUTO_ONLY
+    # Where the 2D detection runs (run_modes.py: cpu / gpu / cloud); None keeps the .env default.
+    run_on: Optional[str] = None
     run_id: Optional[str] = None
     added_at: str
     started_at: Optional[str] = None
@@ -145,7 +147,12 @@ class BatchQueue:
 
     # ------------------------------------------------------------------ public API
 
-    def add(self, task_ids: Sequence[int], merge_mode: MergeMode = MergeMode.REPLACE_AUTO_ONLY) -> Dict[str, Any]:
+    def add(
+        self,
+        task_ids: Sequence[int],
+        merge_mode: MergeMode = MergeMode.REPLACE_AUTO_ONLY,
+        run_on: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Queue tasks in the given order. A task already waiting or running is not queued twice."""
         added: List[BatchItem] = []
         skipped: List[int] = []
@@ -155,7 +162,10 @@ class BatchQueue:
                 if tid in busy:
                     skipped.append(tid)
                     continue
-                item = BatchItem(item_id=f"q_{uuid.uuid4().hex[:10]}", task_id=tid, merge_mode=merge_mode, added_at=_now())
+                item = BatchItem(
+                    item_id=f"q_{uuid.uuid4().hex[:10]}", task_id=tid, merge_mode=merge_mode, run_on=run_on,
+                    added_at=_now(),
+                )
                 self._items.append(item)
                 added.append(item)
                 busy.add(tid)
@@ -257,6 +267,8 @@ class BatchQueue:
 
     def _run(self, item: BatchItem) -> None:
         meta, module_id, backend, params = self.prepare_task(item.task_id)
+        if item.run_on:
+            params = {**params, "run_on": item.run_on}
         self._update(item, task_name=getattr(meta, "task_name", "") or "")
         if self._cancelled(item):
             self._update(item, state=CANCELLED, finished_at=_now())

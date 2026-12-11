@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Develop the CVAT UI patches with a hot-reloading dev server instead of rebuilding the cvat_ui image.
 #
-#   ./dev-ui.sh stage     Stage CVAT v2.74.1 with every patch into $DEV_DIR, install packages
+#   ./dev-ui.sh stage     Stage CVAT v2.85.0 with every patch into $DEV_DIR, install packages
 #   ./dev-ui.sh serve     Run the webpack dev server on http://localhost:3000 against the local CVAT
 #   ./dev-ui.sh export    Copy your work back: src/vf-tools/ and vf-tools.patch in this folder
 #   ./dev-ui.sh check     Stage into a temporary folder to prove every patch still applies

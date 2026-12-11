@@ -1,0 +1,252 @@
+"""Run modes (cpu / gpu / cloud): param mapping, what the bridge's /health offers, and the bridge's own routing."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from app.modules.lidar_3d import run_modes as rm
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_bridge():
+    spec = importlib.util.spec_from_file_location("colab_gpu_bridge", ROOT / "scripts" / "colab_gpu_bridge.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["colab_gpu_bridge"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class ResolveRunOnTest(unittest.TestCase):
+    def test_modes_map_to_backend_and_target(self) -> None:
+        self.assertEqual(rm.resolve_run_on({"run_on": "cpu"}), ("local", None))
+        self.assertEqual(rm.resolve_run_on({"run_on": "gpu"}), ("remote_http", "local"))
+        self.assertEqual(rm.resolve_run_on({"run_on": "cloud"}), ("remote_http", "colab"))
+        self.assertEqual(rm.resolve_run_on({"run_on": "auto"}), (None, None))
+        self.assertEqual(rm.resolve_run_on({}), (None, None))
+
+    def test_older_det2d_backend_param_still_works(self) -> None:
+        self.assertEqual(rm.resolve_run_on({"det2d_backend": "local"}), ("local", None))
+        self.assertEqual(rm.resolve_run_on({"det2d_backend": "remote_http"}), ("remote_http", None))
+        self.assertEqual(rm.resolve_run_on({"run_on": "gpu", "det2d_backend": "local"}), ("remote_http", "local"))
+
+
+class DescribeRunModesTest(unittest.TestCase):
+    def _describe(self, env, health):
+        client = mock.MagicMock()
+        if isinstance(health, Exception):
+            client.return_value.health.side_effect = health
+        else:
+            client.return_value.health.return_value = health
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch(
+            "app.modules.lidar_3d.det2d_remote_client.RemoteDet2DClient", client
+        ):
+            out = rm.describe_run_modes()
+        return out["default"], {m["id"]: m for m in out["modes"]}
+
+    def test_no_bridge_url_offers_cpu_only(self) -> None:
+        env = {"AUTOLABEL_DET2D_REMOTE_URL": "", "AUTOLABEL_DET2D_BACKEND": "local"}
+        default, modes = self._describe(env, {})
+        self.assertEqual(default, "cpu")
+        self.assertTrue(modes["cpu"]["available"])
+        self.assertEqual(modes["gpu"]["reason"], rm.NO_BRIDGE_URL)
+        self.assertEqual(modes["cloud"]["reason"], rm.NO_BRIDGE_URL)
+
+    def test_bridge_down(self) -> None:
+        from app.modules.lidar_3d.det2d_remote_client import RemoteDet2DError
+
+        env = {"AUTOLABEL_DET2D_REMOTE_URL": "http://h:8777", "AUTOLABEL_DET2D_BACKEND": "local"}
+        default, modes = self._describe(env, RemoteDet2DError("refused"))
+        self.assertEqual(default, "cpu")
+        self.assertEqual(modes["gpu"]["reason"], rm.BRIDGE_DOWN)
+        self.assertEqual(modes["cloud"]["reason"], rm.BRIDGE_DOWN)
+
+    def test_single_mode_bridges(self) -> None:
+        env = {"AUTOLABEL_DET2D_REMOTE_URL": "http://h:8777", "AUTOLABEL_DET2D_BACKEND": "remote_http"}
+        default, modes = self._describe(env, {"ok": True, "mode": "local-gpu", "device": "mps"})
+        self.assertEqual(default, "gpu")
+        self.assertTrue(modes["gpu"]["available"])
+        self.assertEqual(modes["cloud"]["reason"], rm.NOT_SERVED)
+        default, modes = self._describe(env, {"ok": True, "mode": "colab", "gpu": "T4", "warm": False})
+        self.assertEqual(default, "cpu")  # cloud needs a T4 found first
+        self.assertEqual(modes["cloud"]["state"], "off")
+        self.assertEqual(modes["gpu"]["reason"], rm.NOT_SERVED)
+        self.assertEqual(modes["cloud"]["gpu"], "T4")
+        self.assertFalse(modes["cloud"]["warm"])
+
+    def test_both_bridge_on_a_computer_without_gpu(self) -> None:
+        env = {"AUTOLABEL_DET2D_REMOTE_URL": "http://h:8777", "AUTOLABEL_DET2D_BACKEND": "local"}
+        health = {
+            "ok": True,
+            "mode": "both",
+            "targets": {
+                "local": {"available": False, "reason": "no_gpu"},
+                "colab": {"available": True, "gpu": "T4", "warm": True},
+            },
+        }
+        default, modes = self._describe(env, health)
+        self.assertEqual(default, "cpu")  # .env keeps the CPU as the default
+        self.assertEqual(modes["gpu"]["reason"], rm.NO_GPU)
+        self.assertTrue(modes["cloud"]["available"])
+
+
+class BridgeMultiTargetTest(unittest.TestCase):
+    def test_routes_by_target_and_loads_the_local_gpu_on_first_use(self) -> None:
+        bridge = _load_bridge()
+        local = mock.MagicMock()
+        local.infer_tar_bytes.return_value = b"local"
+        factory = mock.MagicMock(return_value=local)
+        colab = mock.MagicMock()
+        colab.infer_tar_bytes.return_value = b"colab"
+        colab.status.return_value = {"ok": True, "mode": "colab", "gpu": "T4", "warm": False}
+        with mock.patch.object(bridge, "local_gpu_name", return_value="Apple M2"):
+            runner = bridge.MultiTargetRunner(local_factory=factory, local_device="mps", colab=colab)
+        status = runner.status()
+        self.assertEqual(status["mode"], "both")
+        self.assertFalse(status["targets"]["local"]["loaded"])
+        self.assertEqual(status["targets"]["local"]["device_name"], "Apple M2")
+        self.assertEqual(status["targets"]["colab"]["gpu"], "T4")
+        factory.assert_not_called()
+        self.assertEqual(runner.infer_tar_bytes(b"x", target="local", imgsz=1280), b"local")
+        self.assertEqual(runner.infer_tar_bytes(b"x", target="local"), b"local")
+        factory.assert_called_once()
+        self.assertEqual(runner.infer_tar_bytes(b"x", target="colab"), b"colab")
+        with self.assertRaises(ValueError):
+            runner.infer_tar_bytes(b"x", target="nope")
+
+    def test_missing_targets_refuse_with_a_reason(self) -> None:
+        bridge = _load_bridge()
+        runner = bridge.MultiTargetRunner(local_factory=None, local_device=None, colab=None, colab_reason="no cli")
+        status = runner.status()
+        self.assertFalse(status["targets"]["local"]["available"])
+        self.assertEqual(status["targets"]["local"]["reason"], "no_gpu")
+        self.assertFalse(status["targets"]["colab"]["available"])
+        with self.assertRaises(RuntimeError):
+            runner.infer_tar_bytes(b"x", target="local")
+        with self.assertRaises(RuntimeError):
+            runner.infer_tar_bytes(b"x", target="colab")
+
+
+
+class CloudStateTest(unittest.TestCase):
+    ENV = {"AUTOLABEL_DET2D_REMOTE_URL": "http://h:8777", "AUTOLABEL_DET2D_BACKEND": "remote_http"}
+
+    def _client(self, health):
+        client = mock.MagicMock()
+        client.return_value.health.return_value = health
+        return client
+
+    def _run(self, fn, health):
+        client = self._client(health)
+        with mock.patch.dict(os.environ, self.ENV, clear=False), mock.patch(
+            "app.modules.lidar_3d.det2d_remote_client.RemoteDet2DClient", client
+        ):
+            return fn(), client
+
+    def test_cloud_state_and_error_reach_the_dashboard(self) -> None:
+        health = {"ok": True, "mode": "colab", "gpu": "T4", "warm": False, "state": "failed", "error": "no_gpu_free"}
+        out, _ = self._run(rm.describe_run_modes, health)
+        cloud = {m["id"]: m for m in out["modes"]}["cloud"]
+        self.assertEqual((cloud["state"], cloud["error"]), ("failed", "no_gpu_free"))
+        self.assertEqual(out["default"], "cpu")  # a cloud GPU that is not ready is never the default
+        health = {"ok": True, "mode": "colab", "gpu": "T4", "warm": True, "state": "ready"}
+        out, _ = self._run(rm.describe_run_modes, health)
+        self.assertEqual(out["default"], "cloud")
+
+    def test_older_bridge_without_state(self) -> None:
+        out, _ = self._run(rm.describe_run_modes, {"ok": True, "mode": "colab", "gpu": "T4", "warm": True})
+        self.assertEqual({m["id"]: m for m in out["modes"]}["cloud"]["state"], "ready")
+
+    def test_start_cloud_gpu_asks_the_right_target(self) -> None:
+        both = {"ok": True, "mode": "both", "targets": {"local": {"available": True}, "colab": {"available": True}}}
+        _, client = self._run(rm.start_cloud_gpu, both)
+        client.return_value.warm.assert_called_once_with("colab")
+        _, client = self._run(rm.start_cloud_gpu, {"ok": True, "mode": "colab", "warm": False})
+        client.return_value.warm.assert_called_once_with(None)
+
+    def test_start_cloud_gpu_refusals(self) -> None:
+        from app.modules.lidar_3d.det2d_remote_client import RemoteDet2DError
+
+        with self.assertRaises(rm.CloudStartError) as ctx:
+            self._run(rm.start_cloud_gpu, {"ok": True, "mode": "local-gpu", "device": "mps"})
+        self.assertEqual(ctx.exception.reason, rm.NOT_SERVED)
+        client = mock.MagicMock()
+        client.return_value.health.side_effect = RemoteDet2DError("refused")
+        with mock.patch.dict(os.environ, self.ENV, clear=False), mock.patch(
+            "app.modules.lidar_3d.det2d_remote_client.RemoteDet2DClient", client
+        ), self.assertRaises(rm.CloudStartError) as ctx:
+            rm.start_cloud_gpu()
+        self.assertEqual(ctx.exception.reason, rm.BRIDGE_DOWN)
+        with mock.patch.dict(os.environ, {"AUTOLABEL_DET2D_REMOTE_URL": ""}, clear=False), self.assertRaises(
+            rm.CloudStartError
+        ) as ctx:
+            rm.start_cloud_gpu()
+        self.assertEqual(ctx.exception.reason, rm.NO_BRIDGE_URL)
+
+
+class BridgeFindGpuTest(unittest.TestCase):
+    def _runner(self, bridge):
+        # idle_minutes=0: no watchdog thread; remote_model: no local file needed.
+        runner = bridge.ColabSessionRunner(colab_bin="colab", session="t", gpu="T4", local_model=None,
+                                           remote_model="m.pt", idle_minutes=0)
+        runner._run_cli = mock.MagicMock()
+        return runner
+
+    def test_found_gpu_becomes_ready(self) -> None:
+        bridge = _load_bridge()
+        runner = self._runner(bridge)
+
+        def start():
+            runner._warm = True
+
+        runner._start_session_locked = mock.MagicMock(side_effect=start)
+        self.assertEqual(runner.status()["state"], "off")
+        runner.start_warm()
+        runner._warm_thread.join(5)
+        self.assertEqual(runner.status()["state"], "ready")
+        runner.start_warm()  # already ready: nothing new starts
+        runner._start_session_locked.assert_called_once()
+
+    def test_no_free_gpu_is_reported_and_the_half_session_stopped(self) -> None:
+        bridge = _load_bridge()
+        runner = self._runner(bridge)
+        runner._start_session_locked = mock.MagicMock(side_effect=RuntimeError(
+            "Command failed (1): colab new\n[colab] Allocation refused (precondition failed)."))
+        runner.start_warm()
+        runner._warm_thread.join(5)
+        status = runner.status()
+        self.assertEqual((status["state"], status["error"]), ("failed", "no_gpu_free"))
+        runner._run_cli.assert_any_call(["stop", "-s", "t"], timeout=60.0, check=False)
+
+    def test_error_codes(self) -> None:
+        bridge = _load_bridge()
+        self.assertEqual(bridge.warm_error_code(PermissionError("auth")), "sign_in_expired")
+        self.assertEqual(bridge.warm_error_code(RuntimeError("[colab] Backend rejected accelerator 'T4'")),
+                         "no_gpu_free")
+        self.assertEqual(bridge.warm_error_code(RuntimeError("Failed preloading")), "start_failed")
+
+    def test_warm_route(self) -> None:
+        from fastapi.testclient import TestClient
+
+        bridge = _load_bridge()
+        colab = mock.MagicMock()
+        colab.status.return_value = {"ok": True, "mode": "colab", "gpu": "T4", "state": "starting"}
+        runner = bridge.MultiTargetRunner(local_factory=None, local_device=None, colab=colab)
+        client = TestClient(bridge.build_app(runner, token=None))
+        resp = client.post("/warm", params={"target": "colab"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["targets"]["colab"]["state"], "starting")
+        colab.start_warm.assert_called_once()
+        self.assertEqual(client.post("/warm", params={"target": "local"}).status_code, 409)
+        no_colab = bridge.MultiTargetRunner(local_factory=None, local_device=None, colab=None)
+        self.assertEqual(TestClient(bridge.build_app(no_colab, token=None)).post("/warm").status_code, 409)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

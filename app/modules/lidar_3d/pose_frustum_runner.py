@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def find_pose_frustum_root(project_root: Path) -> Optional[Path]:
-    """Locate the ``pose_frustum`` package root (vendored in-repo first, then optional overrides)."""
+    """Locate the root holding the vendored ``pose_frustum`` package (``AUTOLABEL_POSE_FRUSTUM_DIR`` first)."""
     candidates: List[Path] = []
     env_dir = os.environ.get("AUTOLABEL_POSE_FRUSTUM_DIR", "").strip()
     if env_dir:
@@ -28,8 +28,6 @@ def find_pose_frustum_root(project_root: Path) -> Optional[Path]:
     candidates.extend([
         project_root,
         Path(__file__).resolve().parents[3],
-        project_root / "pose-frustum-3d",
-        project_root.parent / "pose-frustum-3d",
     ])
     for candidate in candidates:
         try:
@@ -44,7 +42,7 @@ def ensure_pose_frustum_on_path(project_root: Path) -> Path:
     root = find_pose_frustum_root(project_root)
     if root is None:
         raise FileNotFoundError(
-            f"pose-frustum-3d package not found under {project_root / 'pose-frustum-3d'}."
+            f"pose_frustum package not found under {project_root}."
         )
     root_str = str(root.resolve())
     if root_str not in sys.path:

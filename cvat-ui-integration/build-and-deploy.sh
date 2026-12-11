@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AUTOLABEL_ROOT="${AUTOLABEL_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
-CVAT_VERSION="${CVAT_VERSION:-v2.74.1}"
+CVAT_VERSION="${CVAT_VERSION:-v2.85.0}"
 CVAT_REPO_URL="${CVAT_REPO_URL:-https://github.com/cvat-ai/cvat.git}"
 DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME:-}"
 GHCR_OWNER="${GHCR_OWNER:-hungtun}"
@@ -19,7 +19,6 @@ if [ -z "${CVAT_DIR:-}" ]; then
   fi
 fi
 
-VF_PATCH="${VF_PATCH:-}"
 USER_SET_UI_IMAGE="${CVAT_AUTOLABEL_UI_IMAGE:-}"
 USER_SET_BACKEND_IMAGE="${CVAT_AUTOLABEL_BACKEND_IMAGE:-}"
 UI_IMAGE_TAG="${USER_SET_UI_IMAGE:-sual/cvat-ui:${CVAT_VERSION}-autolabel}"
@@ -34,7 +33,6 @@ BUILD_UI=1
 BUILD_BACKEND=1
 DEPLOY_UI=1
 DEPLOY_BACKEND=1
-APPLY_VF=0
 APPLY_GLASS=1
 APPLY_REVIEW_TOOLS=1
 APPLY_VF_TOOLS=1
@@ -86,12 +84,6 @@ while [ "$#" -gt 0 ]; do
     --no-vf-tools)
       APPLY_VF_TOOLS=0
       ;;
-    --no-vf)
-      APPLY_VF=0
-      ;;
-    --with-vf)
-      APPLY_VF=1
-      ;;
     --dev)
       # The sidecar runs this checkout's app/ and pose_frustum/ (mounted), so its image is not rebuilt.
       USE_DEV=1
@@ -108,24 +100,24 @@ Options:
   --ui-only           Build/pull & deploy only cvat_ui
   --backend-only      Build/pull & deploy only cvat_autolabel backend
   --gpu               Use CUDA cu124 backend image (:gpu when --pull) and NVIDIA GPU passthrough
-  --with-vf           Also apply optional VF_PATCH onto cvat-ui/cvat-canvas3d (disabled by default)
-  --no-vf             Skip applying VF_PATCH (default)
   --no-glass          Build without the Liquid Glass theme (users can also open ?glass=off)
   --no-review-tools   Build without the review tools (best-view camera pop-up, review timing log)
   --no-vf-tools       Build without the VinFast-style annotation tools (src/vf-tools + vf-tools.patch)
   --dev               Run the cvat_autolabel sidecar from this checkout: mounts app/ and pose_frustum/
                       (docker-compose.autolabel.dev.yml) and skips the backend image build.
-                      After editing Python: docker restart cvat_autolabel
+                      After editing Python only: docker restart cvat_autolabel
+                      After editing .env: re-run ./build-and-deploy.sh --backend-only --dev
+                      (docker restart does NOT reload .env; the container must be recreated)
+                      After editing requirements.txt: rebuild the image (run without --dev)
                       Typical use: ./build-and-deploy.sh --backend-only --dev
 
 Environment overrides:
-  CVAT_DIR                       Path to CVAT v2.74.1 source & docker-compose.yml
+  CVAT_DIR                       Path to CVAT v2.85.0 source & docker-compose.yml
                                  (default: ../cvat, ~/cvat-day2, or auto-cloned to .cvat-upstream)
-  CVAT_VERSION                   CVAT upstream git tag to clone (default: v2.74.1)
+  CVAT_VERSION                   CVAT upstream git tag to clone (default: v2.85.0)
   CVAT_REPO_URL                  CVAT upstream git URL (default: https://github.com/cvat-ai/cvat.git)
   DOCKERHUB_USERNAME             Docker Hub namespace for --pull (takes precedence over GHCR_OWNER)
   GHCR_OWNER                     GitHub owner/org for --pull GHCR images (default: hungtun)
-  VF_PATCH                       Optional path to vf-ego-vehicle.patch
   CVAT_AUTOLABEL_UI_IMAGE        UI image tag override
   CVAT_AUTOLABEL_BACKEND_IMAGE   Backend image tag override
   AUTOLABEL_DASHBOARD_URL        Dashboard URL baked into cvat-ui (default: /autolabel)
@@ -211,17 +203,7 @@ if [ "$BUILD_UI" -eq 1 ]; then
   git -C "$STAGE_DIR" add -A
   git -C "$STAGE_DIR" commit -q -m "base"
 
-  if [ "$APPLY_VF" -eq 1 ] && [ -n "$VF_PATCH" ] && [ -f "$VF_PATCH" ]; then
-    echo "[UI 2/5] Applying VF LiDAR 3D overlay patch: $VF_PATCH"
-    git -C "$STAGE_DIR" apply --check "$VF_PATCH"
-    git -C "$STAGE_DIR" apply "$VF_PATCH"
-  elif [ "$APPLY_VF" -eq 1 ]; then
-    echo "WARNING: --with-vf set, but VF_PATCH not found (${VF_PATCH:-unset}); skipping." >&2
-  else
-    echo "[UI 2/5] Skipping VF LiDAR 3D overlay patch (disabled or not found)."
-  fi
-
-  echo "[UI 3/5] Applying native Auto Label Drawer UI integration..."
+  echo "[UI 2/5] Applying native Auto Label Drawer UI integration..."
   mkdir -p "$STAGE_DIR/cvat-ui/src/components/common"
   cp "$SCRIPT_DIR/src/components/common/auto-label-button.tsx" \
      "$STAGE_DIR/cvat-ui/src/components/common/auto-label-button.tsx"
@@ -235,12 +217,9 @@ if [ "$BUILD_UI" -eq 1 ]; then
   git -C "$STAGE_DIR" apply "$SCRIPT_DIR/autolabel-ui.patch"
 
   if [ -f "$SCRIPT_DIR/point-cloud-appearance.patch" ]; then
-    echo "[UI 4/5] Applying 3D Point Cloud Appearance controls patch..."
+    echo "[UI 3/5] Applying 3D Point Cloud Appearance controls patch..."
     if git -C "$STAGE_DIR" apply --check "$SCRIPT_DIR/point-cloud-appearance.patch"; then
       git -C "$STAGE_DIR" apply "$SCRIPT_DIR/point-cloud-appearance.patch"
-    elif [ "$APPLY_VF" -eq 1 ]; then
-      echo "WARNING: point-cloud-appearance.patch conflicts with --with-vf; attempting 3-way apply..." >&2
-      git -C "$STAGE_DIR" apply --3way "$SCRIPT_DIR/point-cloud-appearance.patch"
     else
       echo "ERROR: point-cloud-appearance.patch failed to apply." >&2
       exit 1
@@ -248,7 +227,7 @@ if [ "$BUILD_UI" -eq 1 ]; then
   fi
 
   if [ "$APPLY_GLASS" -eq 1 ]; then
-    echo "[UI 4b/5] Applying Mi - CVAT Paper/Lab theme & browser favicon..."
+    echo "[UI 3b/5] Applying Mi - CVAT Paper/Lab theme & browser favicon..."
     cp -R "$SCRIPT_DIR/src/liquid-glass" "$STAGE_DIR/cvat-ui/src/liquid-glass"
     git -C "$STAGE_DIR" apply --check "$SCRIPT_DIR/liquid-glass.patch"
     git -C "$STAGE_DIR" apply "$SCRIPT_DIR/liquid-glass.patch"
@@ -273,32 +252,32 @@ p.write_text(html, encoding='utf-8')
 PYEOF
     fi
   else
-    echo "[UI 4b/5] Skipping Liquid Glass theme (--no-glass)."
+    echo "[UI 3b/5] Skipping Liquid Glass theme (--no-glass)."
   fi
 
   if [ "$APPLY_REVIEW_TOOLS" -eq 1 ]; then
-    echo "[UI 4c/5] Applying review tools (best-view camera, review timing log)..."
+    echo "[UI 3c/5] Applying review tools (best-view camera, review timing log)..."
     cp -R "$SCRIPT_DIR/src/review-log" "$STAGE_DIR/cvat-ui/src/review-log"
     git -C "$STAGE_DIR" apply --check "$SCRIPT_DIR/review-tools.patch"
     git -C "$STAGE_DIR" apply "$SCRIPT_DIR/review-tools.patch"
   else
-    echo "[UI 4c/5] Skipping review tools (--no-review-tools)."
+    echo "[UI 3c/5] Skipping review tools (--no-review-tools)."
   fi
 
   # UI rebuild (docs/UI_REBUILD_PLAN.md): states and tooltips that CSS cannot do.
   # Its styles live in liquid-glass.scss and its diff sits on top of review-tools.
   if [ "$APPLY_GLASS" -eq 1 ] && [ "$APPLY_REVIEW_TOOLS" -eq 1 ] && [ -f "$SCRIPT_DIR/ui-rebuild.patch" ]; then
-    echo "[UI 4d/5] Applying UI rebuild (save state, empty object list, tooltips, error messages)..."
+    echo "[UI 3d/5] Applying UI rebuild (save state, empty object list, tooltips, error messages)..."
     git -C "$STAGE_DIR" apply --check "$SCRIPT_DIR/ui-rebuild.patch"
     git -C "$STAGE_DIR" apply "$SCRIPT_DIR/ui-rebuild.patch"
   else
-    echo "[UI 4d/5] Skipping UI rebuild (needs the theme and review tools)."
+    echo "[UI 3d/5] Skipping UI rebuild (needs the theme and review tools)."
   fi
 
   # Global map: all frames of a 3D job stacked in one world frame, with playback and box IDs.
   # Its button sits in the top bar next to Auto Label, so it applies after the autolabel patch.
   if [ -f "$SCRIPT_DIR/global-map.patch" ]; then
-    echo "[UI 4e/5] Applying Global map (stacked point clouds, playback, box IDs)..."
+    echo "[UI 3e/5] Applying Global map (stacked point clouds, playback, box IDs)..."
     git -C "$STAGE_DIR" apply --check "$SCRIPT_DIR/global-map.patch"
     git -C "$STAGE_DIR" apply "$SCRIPT_DIR/global-map.patch"
   fi
@@ -306,7 +285,7 @@ PYEOF
   # VinFast-style annotation tools (docs/VINFAST_TOOLS_PLAN.md): new code lives in src/vf-tools,
   # vf-tools.patch only wires it into CVAT (menus, top bar, shortcuts, cvat-core). Applied last.
   if [ "$APPLY_VF_TOOLS" -eq 1 ] && [ -d "$SCRIPT_DIR/src/vf-tools" ]; then
-    echo "[UI 4f/5] Applying VinFast-style annotation tools..."
+    echo "[UI 3f/5] Applying VinFast-style annotation tools..."
     cp -R "$SCRIPT_DIR/src/vf-tools" "$STAGE_DIR/cvat-ui/src/vf-tools"
     if [ -f "$SCRIPT_DIR/vf-tools.patch" ]; then
       git -C "$STAGE_DIR" apply --check "$SCRIPT_DIR/vf-tools.patch"
@@ -359,19 +338,6 @@ fi
 
 if [ "$USE_DEV" -eq 1 ]; then
   COMPOSE_FILES+=(-f "$SCRIPT_DIR/docker-compose.autolabel.dev.yml")
-fi
-
-POSE_FRUSTUM_HOST_DIR="${AUTOLABEL_POSE_FRUSTUM_HOST_DIR:-}"
-if [ -z "$POSE_FRUSTUM_HOST_DIR" ] && [ ! -f "$AUTOLABEL_ROOT/pose_frustum/box_fitting/l_shape_fitter.py" ]; then
-  if [ -d "$AUTOLABEL_ROOT/pose-frustum-3d/pose_frustum" ]; then
-    POSE_FRUSTUM_HOST_DIR="$AUTOLABEL_ROOT/pose-frustum-3d"
-  elif [ -d "$AUTOLABEL_ROOT/../pose-frustum-3d/pose_frustum" ]; then
-    POSE_FRUSTUM_HOST_DIR="$(cd "$AUTOLABEL_ROOT/../pose-frustum-3d" && pwd)"
-  fi
-fi
-if [ -n "$POSE_FRUSTUM_HOST_DIR" ] && [ -d "$POSE_FRUSTUM_HOST_DIR" ]; then
-  COMPOSE_FILES+=(-f "$SCRIPT_DIR/docker-compose.autolabel.pose-frustum.yml")
-  export AUTOLABEL_POSE_FRUSTUM_HOST_DIR="$POSE_FRUSTUM_HOST_DIR"
 fi
 
 export AUTOLABEL_ROOT

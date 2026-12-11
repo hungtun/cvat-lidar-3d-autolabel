@@ -10,10 +10,12 @@ from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D, box7_to
 from app.modules.lidar_3d.sequence_postprocess import (
     absorb_riders,
     boxes_conflict,
+    calibrate_track_confidence,
     clean_barrier_tracks,
     filter_weak_tracks,
     postprocess_sequence,
     resolve_overlaps,
+    shift_boxes_radially,
 )
 
 CAR = (4.6, 1.9, 1.6)
@@ -185,6 +187,66 @@ class TestAbsorbRiders(unittest.TestCase):
         self.assertAlmostEqual(out[0][0].cuboid_points[8], 2.2, places=6)
         same = {0: [bike, tall]}
         self.assertIs(absorb_riders(same, margin_m=-1.0), same)
+
+
+class TestNuScenesNativePostprocess(unittest.TestCase):
+    def test_asymmetric_overlaps_protects_vehicle_and_bike_from_barrier(self) -> None:
+        # High-conf barrier adjacent to lower-conf construction_vehicle and bicycle
+        frames = {
+            0: [
+                _pred("barrier", 10.0, 0.0, (0.62, 2.07, 1.05), conf=0.92, tid=1, pts=40),
+                _pred("construction_vehicle", 10.2, 0.0, (4.55, 2.52, 2.35), conf=0.55, tid=2, pts=120),
+                _pred("barrier", 20.0, 0.0, (0.62, 2.07, 1.05), conf=0.92, tid=3, pts=40),
+                _pred("bicycle", 20.0, 0.0, BIKE, conf=0.50, tid=4, pts=15, yaw=np.pi / 2.0),
+            ]
+        }
+        sym = resolve_overlaps(frames, asymmetric=False)
+        self.assertEqual(sorted(p.track_id for p in sym[0]), [1, 3])
+        asym = resolve_overlaps(frames, asymmetric=True)
+        self.assertEqual(sorted(p.track_id for p in asym[0]), [1, 2, 3, 4])
+
+    def test_shift_boxes_radially_moves_only_targeted_class_away_from_origin(self) -> None:
+        frames = {
+            0: [
+                _pred("barrier", 10.0, 0.0, BARRIER, tid=1),
+                _pred("car", 0.0, 10.0, CAR, tid=2),
+            ]
+        }
+        out = shift_boxes_radially(frames, {"barrier": 0.12})
+        self.assertAlmostEqual(out[0][0].cuboid_points[0], 10.12, places=4)
+        self.assertAlmostEqual(out[0][0].cuboid_points[1], 0.0, places=4)
+        self.assertAlmostEqual(out[0][1].cuboid_points[1], 10.0, places=4)
+
+    def test_calibrate_track_confidence_ranks_long_lidar_track_above_short_ghost(self) -> None:
+        frames = {
+            f: [_pred("car", 10.0 + f, 0.0, CAR, conf=0.65, tid=1, pts=50)]
+            for f in range(6)
+        }
+        frames[0].append(_pred("car", 30.0, 5.0, CAR, conf=0.72, tid=2, pts=20))
+        frames[0].append(_pred("car", 25.0, -5.0, CAR, conf=0.65, tid=3, pts=0))
+        out = calibrate_track_confidence(frames, mean_blend=0.8, len_full=6, len_power=0.5, zero_pts_scale=0.7)
+        confs = {p.track_id: p.confidence for p in out[0]}
+        self.assertGreater(confs[1], confs[2])
+        self.assertGreater(confs[2], confs[3])
+
+    def test_load_tuned_config_profile_isolation(self) -> None:
+        from app.modules.lidar_3d.nuscenes_pipeline import load_tuned_config
+
+        cfg_vf = load_tuned_config(guideline_profile="vf_guideline")
+        cfg_nusc = load_tuned_config(guideline_profile="nuscenes_native")
+        self.assertFalse(cfg_vf.enable_sparse_lidar_anchor)
+        self.assertFalse(cfg_vf.enable_track_conf_calibration)
+        self.assertFalse(cfg_vf.asymmetric_overlap_resolution)
+        self.assertEqual(cfg_vf.tracker_move_lookahead_frames, 1)
+        self.assertNotIn("traffic_cone", cfg_vf.use_mask_classes)
+
+        self.assertTrue(cfg_nusc.enable_sparse_lidar_anchor)
+        self.assertTrue(cfg_nusc.enable_track_conf_calibration)
+        self.assertTrue(cfg_nusc.asymmetric_overlap_resolution)
+        self.assertEqual(cfg_nusc.tracker_move_lookahead_frames, 3)
+        self.assertIn("traffic_cone", cfg_nusc.use_mask_classes)
+        self.assertFalse(cfg_nusc.fit_ground_tilt)
+        self.assertNotIn("construction_vehicle", cfg_nusc.dense_large_length_classes)
 
 
 if __name__ == "__main__":
