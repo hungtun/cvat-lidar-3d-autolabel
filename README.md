@@ -53,10 +53,10 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
 
 ## Fast Server Deploy with GHCR Pre-built Images
 
-GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-images.yml)) automatically builds and pushes `ghcr.io/<owner>/cvat-ui:v2.74.1-autolabel` and `ghcr.io/<owner>/cvat-lidar-3d-backend:latest` on every push to `main` (and `:gpu` via manual `workflow_dispatch` with `build_gpu=true`).
+GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-images.yml)) automatically builds and pushes `ghcr.io/<owner>/cvat-ui:v2.85.0-autolabel` and `ghcr.io/<owner>/cvat-lidar-3d-backend:latest` on every push to `main` (and `:gpu` via manual `workflow_dispatch` with `build_gpu=true`).
 
 1. On the deploy server (first-time setup):
-   - Ensure core CVAT `v2.74.1` containers (`cvat_server`, `cvat_db`, `traefik`, ...) are running.
+   - Ensure core CVAT `v2.85.0` containers (`cvat_server`, `cvat_db`, `traefik`, ...) are running.
    - If the GHCR packages are private, authenticate once: `docker login ghcr.io`.
 
 2. Weights: the images hold no weights; `weights/` on the server is mounted into `cvat_autolabel`. The Azure deploy

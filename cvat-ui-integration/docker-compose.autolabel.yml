@@ -11,6 +11,8 @@ services:
     env_file:
       - path: "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/.env"
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       CVAT_HOST: "${AUTOLABEL_INTERNAL_CVAT_HOST:-http://cvat-server:8080}"
       AUTOLABEL_HOST: "0.0.0.0"

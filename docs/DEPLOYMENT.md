@@ -163,3 +163,15 @@ Azure. Bước tải trọng số trên VM hiện chỉ lấy bộ của **luồ
 `yolov8s-pose`, `clip`, Orient Anything, và `nuimages_det_yolov8s.pt` qua secret `NUIMAGES_DET_WEIGHTS_URL`). Muốn VM
 chạy YOLO26 thì cần đưa `nuimages_10cls_yolo26m_seg.onnx` lên VM qua link riêng và đặt preset A trong
 `.env` của VM.
+
+**Bật luồng Colab GPU Bridge trên VM Azure:**
+- `docker-compose.autolabel.yml` đã khai báo `extra_hosts: ["host.docker.internal:host-gateway"]` để container
+  `cvat_autolabel` trên Linux gọi được bridge trên host VM, và workflow đã tự đồng bộ `scripts/colab_gpu_bridge.py` +
+  `app/modules/lidar_3d/det2d_remote_worker.py` lên VM.
+- Trên host VM Azure: cài `colab` CLI (đăng nhập OAuth 1 lần), `fastapi`, `uvicorn`; copy
+  `weights/nuimages_10cls_yolo26x_seg.pt` vào `weights/`; chạy bridge lắng nghe `--host 0.0.0.0 --port 8777` kèm
+  `--token <secret>` (nhớ **không** mở cổng 8777 ra internet trong Azure NSG).
+- Trong `.env` trên VM Azure: đặt `AUTOLABEL_DET2D_REMOTE_URL=http://host.docker.internal:8777`,
+  `AUTOLABEL_DET2D_REMOTE_TOKEN=<secret>`, `AUTOLABEL_DET2D_REMOTE_TIMEOUT=900` (giữ `AUTOLABEL_DET2D_BACKEND=local`
+  nếu muốn mặc định CPU và để người label chọn **Cloud GPU** trên dashboard). Sau khi sửa `.env`, chạy lại
+  `./cvat-ui-integration/build-and-deploy.sh --pull --backend-only` để recreate container.

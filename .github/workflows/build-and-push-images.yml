@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CVAT_VERSION: v2.74.1
+  CVAT_VERSION: v2.85.0
 
 jobs:
   build-cvat-ui:
@@ -242,7 +242,7 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "${AZURE_USER}@${AZURE_HOST}" \
-            "mkdir -p '${REMOTE_DEPLOY_DIR}/cvat-ui-integration' '${REMOTE_DEPLOY_DIR}/weights/clip' '${REMOTE_DEPLOY_DIR}/workspaces'"
+            "mkdir -p '${REMOTE_DEPLOY_DIR}/cvat-ui-integration' '${REMOTE_DEPLOY_DIR}/scripts' '${REMOTE_DEPLOY_DIR}/app/modules/lidar_3d' '${REMOTE_DEPLOY_DIR}/weights/clip' '${REMOTE_DEPLOY_DIR}/workspaces'"
           scp \
             -i ~/.ssh/azure_deploy_key \
             -P "${AZURE_SSH_PORT}" \
@@ -251,6 +251,20 @@ jobs:
             cvat-ui-integration/build-and-deploy.sh \
             cvat-ui-integration/docker-compose.autolabel.yml \
             "${AZURE_USER}@${AZURE_HOST}:${REMOTE_DEPLOY_DIR}/cvat-ui-integration/"
+          scp \
+            -i ~/.ssh/azure_deploy_key \
+            -P "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            scripts/colab_gpu_bridge.py \
+            "${AZURE_USER}@${AZURE_HOST}:${REMOTE_DEPLOY_DIR}/scripts/"
+          scp \
+            -i ~/.ssh/azure_deploy_key \
+            -P "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            app/modules/lidar_3d/det2d_remote_worker.py \
+            "${AZURE_USER}@${AZURE_HOST}:${REMOTE_DEPLOY_DIR}/app/modules/lidar_3d/"
 
       - name: Authenticate Docker Hub on Azure VM
         env:
@@ -340,13 +354,20 @@ jobs:
           chmod +x cvat-ui-integration/build-and-deploy.sh
 
           echo "=== [1/4] Ensuring CVAT Core (${CVAT_VERSION}) compose files exist in ${CVAT_DIR} ==="
-          if [ ! -f "${CVAT_DIR}/docker-compose.yml" ]; then
+          INSTALLED_CVAT_VERSION=""
+          if [ -f "${CVAT_DIR}/.cvat-version" ]; then
+            INSTALLED_CVAT_VERSION="$(tr -d '[:space:]' < "${CVAT_DIR}/.cvat-version")"
+          fi
+          NEED_CORE_UPGRADE=0
+          if [ ! -f "${CVAT_DIR}/docker-compose.yml" ] || [ "${INSTALLED_CVAT_VERSION}" != "${CVAT_VERSION}" ]; then
+            echo "  Downloading CVAT Core ${CVAT_VERSION} into ${CVAT_DIR} (was: ${INSTALLED_CVAT_VERSION:-unknown})..."
             mkdir -p "${CVAT_DIR}"
             curl -fSL --retry 3 --retry-delay 2 \
               "https://github.com/cvat-ai/cvat/archive/refs/tags/${CVAT_VERSION}.tar.gz" \
               | tar -xz --strip-components=1 -C "${CVAT_DIR}"
+            NEED_CORE_UPGRADE=1
           else
-            echo "  [skip] ${CVAT_DIR}/docker-compose.yml already exists"
+            echo "  [skip] ${CVAT_DIR}/docker-compose.yml is already at ${CVAT_VERSION}"
           fi
 
           echo "=== [2/4] Ensuring model weights exist ==="
@@ -391,18 +412,19 @@ jobs:
           export CVAT_AUTOLABEL_UI_IMAGE="${DOCKERHUB_USERNAME}/cvat-ui:${CVAT_VERSION}-autolabel"
           export CVAT_AUTOLABEL_BACKEND_IMAGE="${DOCKERHUB_USERNAME}/cvat-lidar-3d-backend:latest"
 
-          if ! docker ps --format '{{.Names}}' | grep -qx 'cvat_server'; then
-            echo "  Core CVAT is not running; bootstrapping full CVAT (${CVAT_VERSION}) + AutoLabel stack..."
+          if ! docker ps --format '{{.Names}}' | grep -qx 'cvat_server' || [ "${NEED_CORE_UPGRADE}" -eq 1 ]; then
+            echo "  Bootstrapping / upgrading full CVAT (${CVAT_VERSION}) + AutoLabel stack..."
             docker compose \
               -f "${CVAT_DIR}/docker-compose.yml" \
               -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml" \
-              pull cvat_ui cvat_autolabel
+              pull
             docker compose \
               -f "${CVAT_DIR}/docker-compose.yml" \
               -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml" \
               up -d
+            printf '%s\n' "${CVAT_VERSION}" > "${CVAT_DIR}/.cvat-version"
           else
-            echo "  Core CVAT is already running; updating cvat_ui + cvat_autolabel..."
+            echo "  Core CVAT (${CVAT_VERSION}) is already running; updating cvat_ui + cvat_autolabel..."
             ./cvat-ui-integration/build-and-deploy.sh --pull
           fi
 
