@@ -934,6 +934,7 @@ input[type="checkbox"] {
 .sub-title { margin: 16px 0 0; font-size: 0.8125rem; font-weight: 600; color: var(--ink-2); }
 .qc-where { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-3); overflow-wrap: anywhere; }
 .qc-what { font-size: 0.8125rem; color: var(--ink); overflow-wrap: anywhere; }
+.qc-rule + .qc-rule { margin-top: 2px; }
 
 /* ------------------------------------------------------------------ review timing */
 .tbl-wrap {

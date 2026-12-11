@@ -2,9 +2,11 @@
 
 One read-only report that puts together what is otherwise spread over three places:
 
-* **Errors by the guideline's reviewer criteria** (taxonomy, cuboid, heading, size, track): the Auto QC issues on
-  the job's current annotations, plus the track pairs CheckID suspects of being one object under two IDs; and how
-  many cases there are of each issue type to raise with the mentor (guideline section 5).
+* **Errors by the guideline's reviewer criteria** (taxonomy, cuboid, heading, size, track): the objects with Auto QC
+  issues on the job's current annotations (an object with an issue on six frames counts once), plus the track pairs
+  CheckID suspects of being one object under two IDs; and how many cases there are of each issue type to raise with
+  the mentor (guideline section 5). ``to_check`` is what a reviewer has to look at: those objects, each once, and the
+  pairs.
 * **How much auto label needed fixing**: CVAT turns an object's source from ``auto`` into ``semi-auto`` as soon
   as anyone edits it (cvat-core ``computeNewSource``), our tools included, so the share of ``semi-auto`` among
   the objects auto label made is the share that needed a fix.
@@ -14,7 +16,6 @@ One read-only report that puts together what is otherwise spread over three plac
 from __future__ import annotations
 
 import logging
-import math
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -22,6 +23,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from app.cvat.client import CVATClient
+from app.cvat.track_interpolation import CUBOID, track_frame_shapes
 from app.modules.lidar_3d import guideline as gl
 from app.modules.lidar_3d.tools.base import ToolBox, by_frame, by_object
 from app.modules.lidar_3d.tools.check_id import CheckIdStore, check_id
@@ -31,7 +33,8 @@ from app.pipeline.review_log import ReviewLogStore, summarize
 
 logger = logging.getLogger(__name__)
 
-# Rows of the dashboard: the guideline's reviewer criteria (section 7), each counting the Auto QC issues under it.
+# Rows of the dashboard: the guideline's reviewer criteria (section 7), each counting the objects with Auto QC issues
+# under it.
 CRITERION_ROWS = (
     ("taxonomy", gl.TAXONOMY),
     ("cuboid", gl.CUBOID),
@@ -42,49 +45,23 @@ CRITERION_ROWS = (
 TOP_PAIRS = 5
 
 
-def _angle_lerp(a: float, b: float, t: float) -> float:
-    d = (b - a + math.pi) % (2.0 * math.pi) - math.pi
-    return a + d * t
-
-
-def _interpolate(left: List[float], right: List[float], t: float) -> List[float]:
-    """CVAT's 3D cuboid interpolation: linear for every value, the shortest turn for the three angles."""
-    out = [lv + (rv - lv) * t for lv, rv in zip(left, right)]
-    for i in (3, 4, 5):
-        out[i] = _angle_lerp(left[i], right[i], t)
-    return out
-
-
 def track_boxes(annotations: Dict[str, Any], label_names: Dict[int, str], stop_frame: int) -> List[ToolBox]:
-    """One box per frame for every cuboid track, as the CVAT UI shows it.
+    """One box per frame for every cuboid track, as the CVAT UI shows it (``app/cvat/track_interpolation.py``).
 
-    A track is visible from a keyframe until an ``outside`` keyframe (or the end of the job); between two
-    visible keyframes it is interpolated, otherwise it holds its last keyframe.
+    A track is visible from a keyframe until an ``outside`` keyframe (or the end of the job), interpolated between
+    keyframes, moving towards an ``outside`` one too, as cvat-core does.
     """
     out: List[ToolBox] = []
     for track in annotations.get("tracks") or []:
-        shapes = sorted(
-            (s for s in track.get("shapes") or [] if s.get("type") == "cuboid" and len(s.get("points") or []) >= 9),
-            key=lambda s: int(s["frame"]),
-        )
+        shapes = [s for s in track.get("shapes") or [] if int(s.get("frame", -1)) >= 0]
         if not shapes:
             continue
         tid = int(track["id"])
         label = label_names.get(int(track.get("label_id", -1)), str(track.get("label_id")))
-        for i, shape in enumerate(shapes):
-            if shape.get("outside"):
+        for shown in track_frame_shapes(shapes, int(stop_frame)):
+            if shown.kind != CUBOID or shown.points is None or len(shown.points) < 9:
                 continue
-            start = int(shape["frame"])
-            nxt = shapes[i + 1] if i + 1 < len(shapes) else None
-            end = int(nxt["frame"]) - 1 if nxt is not None else int(stop_frame)
-            left = [float(v) for v in shape["points"]]
-            for f in range(start, end + 1):
-                if f == start or nxt is None or nxt.get("outside"):
-                    pts = left
-                else:
-                    t = (f - start) / float(int(nxt["frame"]) - start)
-                    pts = _interpolate(left, [float(v) for v in nxt["points"]], t)
-                out.append(ToolBox(tid, label, f, pts[:16], server_id=tid))
+            out.append(ToolBox(tid, label, shown.frame, list(shown.points[:16]), server_id=tid))
     return out
 
 
@@ -109,6 +86,10 @@ def object_sources(annotations: Dict[str, Any]) -> Dict[str, int]:
 
 def _frames_of(issues: List[Dict[str, Any]], criterion: str) -> List[int]:
     return sorted({int(i["frame"]) for i in issues if i.get("criterion") == criterion})
+
+
+def _objects_under(objects: List[Dict[str, Any]], criterion: str) -> int:
+    return sum(1 for o in objects if criterion in o.get("criteria", ()))
 
 
 def job_dashboard(
@@ -146,13 +127,15 @@ def job_dashboard(
     qc = run_job_qc(
         client, job_id, check_ground=check_ground and bool(loaded), max_ground_frames=max_ground_frames,
         annotations=annotations, labels=labels, points_for_frame=points_for_frame if loaded else None,
-        workspaces_dir=workspaces_dir, task_id=job.get("task_id"),
+        workspaces_dir=workspaces_dir, task_id=job.get("task_id"), stop_frame=stop_frame,
     )
     issues = qc.get("issues", [])
+    objects = qc.get("objects", [])
     by_rule = qc.get("by_rule", {})
     by_criterion = qc.get("by_criterion", {})
     rows = [
-        {"key": key, "title": title, "count": by_criterion.get(title, 0), "frames": _frames_of(issues, title)}
+        {"key": key, "title": title, "count": _objects_under(objects, title), "issue_count": by_criterion.get(title, 0),
+         "frames": _frames_of(issues, title)}
         for key, title in CRITERION_ROWS
     ]
 
@@ -164,7 +147,7 @@ def job_dashboard(
         pairs, chains = result["pairs"], result["chains"]
     rows.append({
         "key": "id_switch", "title": f"Possible ID switch (CheckID, {gl.UNCERTAIN_TRACK})", "count": len(pairs),
-        "frames": sorted({int(p["to_frame"]) for p in pairs}),
+        "issue_count": len(pairs), "frames": sorted({int(p["to_frame"]) for p in pairs}),
     })
     by_issue_type = dict(qc.get("by_issue_type", {}))
     by_issue_type[gl.UNCERTAIN_TRACK] = by_issue_type.get(gl.UNCERTAIN_TRACK, 0) + len(pairs)
@@ -178,8 +161,12 @@ def job_dashboard(
         "job_id": job_id,
         "frames": [int(job.get("start_frame", 0)), stop_frame],
         "issues": rows,
+        "to_check": len(objects) + len(pairs),
         "qc": {
+            "issue_count": len(issues),
+            "object_count": len(objects),
             "box_count": qc.get("box_count", 0),
+            "interpolated_count": qc.get("interpolated_count", 0),
             "flags": qc.get("flags", {}),
             "by_rule": by_rule,
             "by_criterion": by_criterion,

@@ -49,17 +49,20 @@ def inject_errors(
     seed: int = 0,
     kinds: Sequence[str] = ERROR_KINDS,
 ) -> Tuple[List[QCCuboid], List[InjectedError]]:
-    """Copy ``boxes`` and inject about ``rate`` of each error kind (each box gets at most one)."""
+    """Copy ``boxes`` and inject about ``rate`` of each error kind (each box gets at most one).
+
+    Errors go on keyframes only, where an annotator makes them: an interpolated box follows its keyframes.
+    """
     rng = random.Random(seed)
     out = list(boxes)
-    free = list(range(len(out)))
+    free = [i for i, b in enumerate(out) if b.keyframe]
     rng.shuffle(free)
     errors: List[InjectedError] = []
-    n_each = max(1, int(round(rate * len(boxes))))
+    n_each = max(1, int(round(rate * len(free))))
     next_id = -1
     track_len: Dict[int, int] = {}
     for b in boxes:
-        if b.track_id is not None:
+        if b.track_id is not None and b.keyframe:
             track_len[b.track_id] = track_len.get(b.track_id, 0) + 1
 
     def take(pred: Callable[[QCCuboid], bool]) -> Optional[int]:

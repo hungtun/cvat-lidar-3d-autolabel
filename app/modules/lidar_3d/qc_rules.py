@@ -9,7 +9,8 @@ Geometry the annotator can see:
   points).
 * ``duplicate``      – two boxes in the same frame overlapping heavily in bird's-eye view.
 * ``track_flip``     – heading of a track jumps by more than 150 degrees between frames.
-* ``track_size``     – a box of a track off the track's usual size by more than the guideline's 5 % lock.
+* ``track_size``     – a box of a track off the track's usual size by more than the guideline's 5 % lock (a
+  pedestrian's length and width: 10 % and 8 cm, as they change with the stride).
 
 The guideline's own rules:
 
@@ -17,6 +18,8 @@ The guideline's own rules:
 * ``out_of_range`` / ``near_range`` – an object beyond its class's range (it should be outside), or close to it.
 * ``track_gap``      – a track hidden (outside) for a while that comes back with the same id: at most 6 frames
   it should have kept interpolated occluded boxes, longer it should have ended (id reused).
+* ``open_track``     – a track whose last keyframe is visible: CVAT keeps showing that box, unchanged, until the
+  end of the job.
 * ``occluded_check`` – ``occluded`` against the LiDAR: on where the object is plainly seen, off where its points are
   gone in the middle of its track (needs points).
 * ``sparse``         – an object with almost no LiDAR points on any frame (needs points).
@@ -26,6 +29,12 @@ Each issue carries a severity (``REVIEW`` or ``POOR``), the reviewer criterion i
 and, for a case to raise with the mentor, its issue type (section 5). A box's flag is its worst issue, ``OK`` when it
 has none. Also exposes :func:`size_clamp_status`, which tells whether a size sits on a class bound the pipeline
 clamps to (so the size came from the prior, not from the points).
+
+Tracks are read as CVAT shows them (``app/cvat/track_interpolation.py``): the keyframes, and the boxes CVAT
+interpolates between them, which are what an annotator sees and what the export holds. The ground, visibility and
+duplicate rules check the interpolated boxes too, reporting one issue per stretch between two keyframes; a track's
+usual size counts them. The other rules look at keyframes only, since an interpolated box would repeat the issue of a
+keyframe. What CVAT shows after a track's last keyframe is ``open_track``'s.
 """
 
 from __future__ import annotations
@@ -36,6 +45,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 import numpy as np
 
+from app.cvat.track_interpolation import CUBOID, track_frame_shapes
 from app.modules.lidar_3d import guideline as gl
 from app.modules.lidar_3d.nuscenes_tracker import bev_oriented_overlap
 
@@ -191,6 +201,12 @@ class QCCuboid:
     source: Optional[str] = None     # CVAT source: "auto" until a person edits it
     attributes: Dict[str, str] = field(default_factory=dict)
     occluded: bool = False
+    # The two keyframes CVAT interpolates this box between; None on a keyframe (and on a plain shape).
+    between: Optional[Tuple[int, int]] = None
+
+    @property
+    def keyframe(self) -> bool:
+        return self.between is None
 
 
 @dataclass
@@ -206,6 +222,7 @@ class QCIssue:
     value: Optional[float] = None
     criterion: str = ""                 # guideline section 7 (filled in by run_qc from the rule)
     issue_type: Optional[str] = None    # guideline section 5, for a case to raise with the mentor
+    dimension: Optional[str] = None     # size rules: the size that is off, "length", "width" or "height"
 
     def to_dict(self) -> Dict[str, Any]:
         return {k: v for k, v in asdict(self).items() if v is not None}
@@ -227,6 +244,10 @@ class QCConfig:
     track_size_review: float = gl.TRACK_SIZE_LOCK   # relative deviation from the track's median l / w / h
     track_size_poor: float = 0.20
     track_size_min_frames: int = 3
+    # A pedestrian's length and width change with the stride and the arms: track_size reports them only past the
+    # larger of these (relative, and in m). Height keeps track_size_review.
+    ped_track_lw_review: float = 0.10
+    ped_track_lw_floor_m: float = 0.08
     prelabel_hints: bool = True
     hint_match_m: float = 0.5          # a stored hint belongs to the untouched box within this of its centre
     near_range_m: float = 1.5          # this close to the class's range: UNCERTAIN_SCOPE
@@ -251,10 +272,13 @@ RULE_GUIDELINE: Dict[str, Tuple[str, Optional[str]]] = {
     "out_of_range": (gl.TAXONOMY, None),
     "near_range": (gl.TAXONOMY, gl.UNCERTAIN_SCOPE),
     "track_gap": (gl.TRACK, None),
+    "open_track": (gl.TRACK, None),
     "occluded_check": (gl.TRACK, gl.ATTRIBUTE_CHECK),
     "sparse": (gl.TAXONOMY, gl.UNCERTAIN_SCOPE),
     "prelabel_hint": (gl.TRACK, None),
 }
+# Rules that choose their issue type per issue (or none): run_qc does not fill one in from RULE_GUIDELINE.
+_RULES_WITH_OWN_TYPE = ("track_gap", "open_track")
 ISSUE_TYPE_CRITERION: Dict[str, str] = {
     gl.UNCERTAIN_CLASS: gl.TAXONOMY,
     gl.UNCERTAIN_SCOPE: gl.TAXONOMY,
@@ -265,6 +289,8 @@ ISSUE_TYPE_CRITERION: Dict[str, str] = {
 
 
 _SEVERITY_ORDER = {"OK": 0, "REVIEW": 1, "POOR": 2}
+# (name in the Vietnamese messages, name in the report) of l, w, h.
+_DIMS = (("dài", "length"), ("rộng", "width"), ("cao", "height"))
 
 
 def cvat_cuboid_to_box7(points: Sequence[float]) -> Box7:
@@ -443,7 +469,8 @@ def check_ground(
         if len(seen) >= need:
             med = float(np.median([g for _b, g in seen]))
             if abs(med) >= cfg.float_gap_review_m:
-                worst_b, worst_g = max(seen, key=lambda bg: abs(bg[1]))
+                # On a keyframe when one saw the road: an interpolated stretch's own issues are merged into one.
+                worst_b, worst_g = max([bg for bg in seen if bg[0].keyframe] or seen, key=lambda bg: abs(bg[1]))
                 what = f"Cả track {kind(med)}" if len(obj) > 1 else f"Hộp {kind(med)}"
                 issues.append(_issue(
                     "floating_or_sunk", severity(med), worst_b,
@@ -482,6 +509,9 @@ def check_duplicates(boxes: Sequence[QCCuboid], cfg: QCConfig) -> List[QCIssue]:
                 iou, ios = bev_oriented_overlap(a.box, c.box)
                 if iou < cfg.duplicate_iou_review and ios < cfg.duplicate_ios_review:
                     continue
+                if a.keyframe and not c.keyframe:
+                    # Report on the interpolated box: its stretch gets one issue, and adding keyframes there is the fix.
+                    a, c = c, a
                 issues.append(QCIssue(
                     rule="duplicate",
                     severity="POOR" if iou >= cfg.duplicate_iou_poor else "REVIEW",
@@ -517,6 +547,15 @@ def check_track_flips(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]
 
 
 def check_track_sizes(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]:
+    """Keyframes much bigger or smaller than their track's usual size.
+
+    The usual size is the median over every box CVAT shows, interpolated ones included, so a track counts its frames,
+    not its keyframes; issues are reported on keyframes only, where the size is set.
+
+    A size is off past the guideline's lock (``track_size_review``, 5 %), except a pedestrian's length and width, which
+    change with the stride and the arms: those are off only past ``ped_track_lw_review`` of the usual size and
+    ``ped_track_lw_floor_m``, whichever is larger. POOR is ``track_size_poor`` off (and past the REVIEW limit).
+    """
     issues: List[QCIssue] = []
     tracks: Dict[int, List[QCCuboid]] = {}
     for b in boxes:
@@ -526,24 +565,38 @@ def check_track_sizes(boxes: Iterable[QCCuboid], cfg: QCConfig) -> List[QCIssue]
         if len(items) < cfg.track_size_min_frames:
             continue
         med = [float(np.median([b.box[3 + d] for b in items])) for d in range(3)]
-        for b in sorted(items, key=lambda x: x.frame):
-            worst, worst_txt = 0.0, ""
-            for d, name in enumerate(("dài", "rộng", "cao")):
+        limits = _track_size_limits(items[0].label, med, cfg)
+        for b in sorted((b for b in items if b.keyframe), key=lambda x: x.frame):
+            off: List[Tuple[float, int]] = []
+            for d in range(3):
                 if med[d] <= 1e-3:
                     continue
                 dev = abs(b.box[3 + d] - med[d]) / med[d]
-                if dev > worst:
-                    worst, worst_txt = dev, f"{name} {b.box[3 + d]:.2f} m, thường {med[d]:.2f} m"
-            if worst < cfg.track_size_review:
+                if dev >= limits[d][0]:
+                    off.append((dev, d))
+            if not off:
                 continue
+            worst, d = max(off)
             issues.append(QCIssue(
                 rule="track_size",
-                severity="POOR" if worst >= cfg.track_size_poor else "REVIEW",
+                severity="POOR" if any(dev >= limits[i][1] for dev, i in off) else "REVIEW",
                 frame=b.frame, label=b.label, shape_id=b.shape_id, track_id=tid,
-                message=f"Kích thước lệch {100 * worst:.0f}% so với các frame khác của track ({worst_txt})",
+                message=(f"Kích thước lệch {100 * worst:.0f}% so với các frame khác của track "
+                         f"({_DIMS[d][0]} {b.box[3 + d]:.2f} m, thường {med[d]:.2f} m)"),
                 value=round(worst, 3),
+                dimension=_DIMS[d][1],
             ))
     return issues
+
+
+def _track_size_limits(label: str, med: Sequence[float], cfg: QCConfig) -> List[Tuple[float, float]]:
+    """(REVIEW, POOR) relative deviation of l, w, h from the track's usual size ``med``, for ``check_track_sizes``."""
+    out = [(cfg.track_size_review, cfg.track_size_poor)] * 3
+    if gl.guideline_class(label) == "Pedestrian":
+        for d in (0, 1):
+            review = max(cfg.ped_track_lw_review, cfg.ped_track_lw_floor_m / med[d]) if med[d] > 1e-3 else 0.0
+            out[d] = (review, max(cfg.track_size_poor, review))
+    return out
 
 
 def _objects(boxes: Iterable[QCCuboid]) -> Dict[Tuple[Any, ...], List[QCCuboid]]:
@@ -667,6 +720,71 @@ def check_track_gaps(
     return issues
 
 
+def open_track_tails(annotations: Dict[str, Any], stop_frame: int) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """Tracks CVAT keeps showing after their last keyframe: ``(track, last keyframe)`` for every cuboid track whose
+    last keyframe is visible and comes before ``stop_frame``, the job's last frame. CVAT shows that keyframe's box,
+    unchanged, on each frame after it up to ``stop_frame``."""
+    out: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+    for track in annotations.get("tracks") or []:
+        shapes = [s for s in track.get("shapes") or [] if int(s.get("frame", -1)) >= 0]
+        if not shapes:
+            continue
+        last = max(shapes, key=lambda s: int(s["frame"]))
+        if (last.get("outside") or int(last["frame"]) >= int(stop_frame)
+                or last.get("type", CUBOID) != CUBOID or len(last.get("points") or []) < 9):
+            continue
+        out.append((track, last))
+    return out
+
+
+def check_open_tracks(
+    annotations: Dict[str, Any],
+    label_names: Dict[int, str],
+    stop_frame: int,
+    points_for_frame: Optional[Callable[[int], Optional[np.ndarray]]] = None,
+    cfg: Optional[QCConfig] = None,
+) -> List[QCIssue]:
+    """A track that never ends: its last keyframe is visible, so CVAT shows that box, unchanged, until the job's last
+    frame. Reported once per track, on the first frame after the keyframe, where the annotator turns ``outside`` on.
+
+    With points, the held box is compared with its last keyframe: when it has lost the object on at least half of
+    the frames checked, the object has gone and the issue is POOR. Otherwise it is REVIEW (ATTRIBUTE_CHECK): the
+    object may still stand there, which holding the box gets right only while the ego vehicle stands still too.
+    """
+    cfg = cfg or QCConfig()
+    issues: List[QCIssue] = []
+    for track, last in open_track_tails(annotations, stop_frame):
+        k = int(last["frame"])
+        start, held = k + 1, int(stop_frame) - k
+        box = cvat_cuboid_to_box7(last["points"])
+        label = label_names.get(int(track.get("label_id", -1)), str(track.get("label_id")))
+        span = f"frame {start}" if held == 1 else f"frame {start}–{stop_frame}"
+        message = f"Track hết keyframe ở frame {k} mà không có outside: CVAT giữ nguyên box đó ở {span} ({held} frame)"
+        severity, issue_type = "REVIEW", gl.ATTRIBUTE_CHECK
+        if points_for_frame is not None:
+            ref_pts = points_for_frame(k)
+            ref = _points_in_box(ref_pts, box) if ref_pts is not None else 0
+            counts = []
+            for f in range(start, int(stop_frame) + 1):
+                pts = points_for_frame(f)
+                if pts is not None:
+                    counts.append(_points_in_box(pts, box))
+            if counts and ref >= cfg.unseen_ref_min_pts:
+                lost = sum(1 for n in counts if n <= cfg.unseen_share * ref)
+                if 2 * lost >= len(counts):
+                    severity, issue_type = "POOR", None
+                    message += f"; LiDAR không còn thấy vật trong box ở {lost}/{len(counts)} frame đã kiểm tra"
+                else:
+                    message += f"; LiDAR vẫn thấy vật trong box ở {len(counts) - lost}/{len(counts)} frame đã kiểm tra"
+        message += f". Bật outside ở frame {start} nếu vật đã đi khỏi, hoặc thêm keyframe theo vật"
+        issues.append(QCIssue(
+            rule="open_track", severity=severity, frame=start, label=label,
+            shape_id=track.get("id"), track_id=track.get("id"),
+            message=message, value=float(held), issue_type=issue_type,
+        ))
+    return issues
+
+
 def _points_in_box(points: np.ndarray, box: Box7) -> int:
     cx, cy, cz, l, w, h, yaw = box
     pts = points[(points[:, 2] > cz - 0.5 * h + 0.2) & (points[:, 2] < cz + 0.5 * h)]
@@ -711,8 +829,11 @@ def check_visibility(
                                      float(n), gl.ATTRIBUTE_CHECK))
             elif (not b.occluded and first < b.frame < last and ref >= cfg.unseen_ref_min_pts
                   and n <= cfg.unseen_share * ref):
+                # An interpolated box can also have drifted off its object (the object turned between keyframes).
+                why = ("box nội suy có thể đã lệch khỏi vật (thêm keyframe) hoặc vật bị che (bật occluded)"
+                       if not b.keyframe else "có thể bị che, nên bật occluded")
                 issues.append(_issue("occluded_check", "REVIEW", b,
-                                     f"Gần như mất điểm LiDAR ({n} điểm, thường {ref:.0f}): có thể bị che, nên bật occluded",
+                                     f"Gần như mất điểm LiDAR ({n} điểm, thường {ref:.0f}): {why}",
                                      float(n), gl.ATTRIBUTE_CHECK))
     return issues
 
@@ -764,6 +885,7 @@ class QCReport:
     box_count: int = 0
     flags: Dict[str, int] = field(default_factory=lambda: {"OK": 0, "REVIEW": 0, "POOR": 0})
     ground_checked: bool = False
+    interpolated_count: int = 0   # boxes of box_count that CVAT interpolates between track keyframes
 
     def to_dict(self) -> Dict[str, Any]:
         by_rule: Dict[str, int] = {}
@@ -777,17 +899,110 @@ class QCReport:
                 by_issue_type[issue.issue_type] = by_issue_type.get(issue.issue_type, 0) + 1
         return {
             "box_count": self.box_count,
+            "interpolated_count": self.interpolated_count,
             "flags": dict(self.flags),
             "by_rule": by_rule,
             "by_criterion": by_criterion,
             "by_issue_type": by_issue_type,
             "ground_checked": self.ground_checked,
             "issues": [i.to_dict() for i in self.issues],
+            # What a reviewer has to look at: one entry per object with issues (see group_by_object).
+            "objects": group_by_object(self.issues),
         }
+
+
+def _object_key(issue: QCIssue, index: int) -> Tuple[Any, ...]:
+    if issue.track_id is not None:
+        return ("track", issue.track_id)
+    if issue.shape_id is not None:
+        return ("shape", issue.shape_id)
+    return ("issue", index)   # a box CVAT has no id for: its own object
+
+
+def group_by_object(issues: Sequence[QCIssue]) -> List[Dict[str, Any]]:
+    """The issues per object (a track, or a single shape), and within an object per rule: one line for a reviewer
+    where the issue list has one per frame (``track_size`` on every keyframe of a pedestrian, say).
+
+    Each object carries its worst severity, the frame to open (the earliest of its worst issues), every frame with an
+    issue, and per rule: worst severity, frames, the dimensions that are off (size rules), and the worst issue's
+    frame and message. Objects come worst first, then by frame; so do the rules of an object.
+    """
+    objects: Dict[Tuple[Any, ...], List[QCIssue]] = {}
+    for index, issue in enumerate(issues):
+        objects.setdefault(_object_key(issue, index), []).append(issue)
+
+    def worst_first(items: Sequence[QCIssue]) -> QCIssue:
+        return min(items, key=lambda i: (-_SEVERITY_ORDER[i.severity], i.frame))
+
+    out: List[Dict[str, Any]] = []
+    for items in objects.values():
+        by_rule: Dict[str, List[QCIssue]] = {}
+        for issue in items:
+            by_rule.setdefault(issue.rule, []).append(issue)
+        rules = []
+        for rule, of_rule in by_rule.items():
+            top = worst_first(of_rule)
+            entry: Dict[str, Any] = {
+                "rule": rule,
+                "severity": top.severity,
+                "criterion": top.criterion,
+                "frames": sorted({i.frame for i in of_rule}),
+                "count": len(of_rule),
+                "frame": top.frame,
+                "message": top.message,
+            }
+            dims = [name for _vi, name in _DIMS if any(i.dimension == name for i in of_rule)]
+            if dims:
+                entry["dimensions"] = dims
+            types = sorted({i.issue_type for i in of_rule if i.issue_type})
+            if types:
+                entry["issue_types"] = types
+            rules.append(entry)
+        rules.sort(key=lambda r: (-_SEVERITY_ORDER[r["severity"]], r["frames"][0], r["rule"]))
+        top = worst_first(items)
+        obj: Dict[str, Any] = {
+            "label": top.label,
+            "severity": top.severity,
+            "frame": top.frame,
+            "frames": sorted({i.frame for i in items}),
+            "issue_count": len(items),
+            "criteria": sorted({i.criterion for i in items if i.criterion}),
+            "issue_types": sorted({i.issue_type for i in items if i.issue_type}),
+            "rules": rules,
+        }
+        if top.track_id is not None:
+            obj["track_id"] = top.track_id
+        if top.shape_id is not None:
+            obj["shape_id"] = top.shape_id
+        out.append(obj)
+    out.sort(key=lambda o: (-_SEVERITY_ORDER[o["severity"]], o["frame"], o.get("track_id") or 0))
+    return out
 
 
 def _box_key(b: QCCuboid) -> Tuple[int, Optional[int], Optional[int]]:
     return (b.frame, b.shape_id, b.track_id)
+
+
+def _one_per_stretch(issues: Sequence[QCIssue], boxes: Sequence[QCCuboid]) -> List[QCIssue]:
+    """One issue of a rule per stretch CVAT interpolates between two keyframes, instead of one per frame: the worst,
+    earliest one, saying how many frames of the stretch had it. Issues on keyframes are kept as they are."""
+    stretch = {_box_key(b): b.between for b in boxes if b.between is not None}
+    out: List[QCIssue] = []
+    groups: Dict[Tuple[Any, ...], List[QCIssue]] = {}
+    for issue in issues:
+        between = stretch.get((issue.frame, issue.shape_id, issue.track_id))
+        if between is None:
+            out.append(issue)
+        else:
+            groups.setdefault((issue.rule, issue.shape_id, issue.track_id, issue.other_shape_id, between), []).append(issue)
+    for key, items in groups.items():
+        left, right = key[-1]
+        frames = sorted(i.frame for i in items)
+        worst = min(items, key=lambda i: (-_SEVERITY_ORDER[i.severity], i.frame))
+        where = f"; {len(frames)} frame từ {frames[0]} tới {frames[-1]}" if len(frames) > 1 else ""
+        worst.message += f" (box CVAT nội suy giữa keyframe {left} và {right}{where})"
+        out.append(worst)
+    return out
 
 
 def run_qc(
@@ -801,27 +1016,32 @@ def run_qc(
     """Run all rules; issues come back sorted by severity (POOR first), then frame.
 
     ``hints`` are auto label's stored hints (``app/pipeline/qc_hints.py``); ``extra_issues`` come from rules that
-    need more than the boxes (``check_track_gaps`` reads the tracks' outside keyframes).
+    need more than the boxes (``check_track_gaps`` and ``check_open_tracks`` read the tracks' keyframes).
+
+    Boxes CVAT interpolates between track keyframes (``between`` set) are checked by the ground, visibility and
+    duplicate rules, one issue per stretch, and count towards a track's usual size; the other rules look at keyframes
+    only, since an interpolated box would repeat the issue of a keyframe.
     """
     cfg = cfg or QCConfig()
+    keyframes = [b for b in boxes if b.keyframe]
     issues: List[QCIssue] = list(extra_issues)
-    sized = check_size(boxes)
+    sized = check_size(keyframes)
     issues += sized
-    issues += check_size_table(boxes, {(i.frame, i.shape_id, i.track_id) for i in sized})
-    issues += check_taxonomy(boxes)
-    issues += check_range(boxes, cfg)
+    issues += check_size_table(keyframes, {(i.frame, i.shape_id, i.track_id) for i in sized})
+    issues += check_taxonomy(keyframes)
+    issues += check_range(keyframes, cfg)
     if points_for_frame is not None:
-        issues += check_ground(boxes, points_for_frame, cfg)
-        issues += check_visibility(boxes, points_for_frame, cfg)
-    issues += check_duplicates(boxes, cfg)
-    issues += check_track_flips(boxes, cfg)
+        issues += _one_per_stretch(check_ground(boxes, points_for_frame, cfg), boxes)
+        issues += _one_per_stretch(check_visibility(boxes, points_for_frame, cfg), boxes)
+    issues += _one_per_stretch(check_duplicates(boxes, cfg), boxes)
+    issues += check_track_flips(keyframes, cfg)
     issues += check_track_sizes(boxes, cfg)
     if cfg.prelabel_hints and hints:
-        issues += check_prelabel_hints(boxes, hints, cfg)
+        issues += check_prelabel_hints(keyframes, hints, cfg)
     for issue in issues:
         criterion, issue_type = RULE_GUIDELINE.get(issue.rule, ("", None))
         issue.criterion = issue.criterion or criterion
-        if issue.issue_type is None and issue.rule != "track_gap":
+        if issue.issue_type is None and issue.rule not in _RULES_WITH_OWN_TYPE:
             issue.issue_type = issue_type
     issues.sort(key=lambda i: (-_SEVERITY_ORDER[i.severity], i.frame, i.rule))
 
@@ -838,6 +1058,7 @@ def run_qc(
         box_count=len(boxes),
         flags=flags,
         ground_checked=points_for_frame is not None,
+        interpolated_count=len(boxes) - len(keyframes),
     )
 
 
@@ -855,10 +1076,12 @@ def boxes_from_cvat_annotations(
     label_names: Dict[int, str],
     attribute_names: Optional[Dict[int, str]] = None,
 ) -> List[QCCuboid]:
-    """Cuboids from a CVAT ``/annotations`` payload: plain shapes plus visible track keyframes.
+    """Cuboids from a CVAT ``/annotations`` payload: plain shapes, plus every box CVAT shows for a track up to its last
+    keyframe (the visible keyframes and, with ``between`` set, the boxes it interpolates between them).
 
-    ``attribute_names`` maps attribute spec ids to names (from the job's labels); without it
-    attributes are left empty.
+    After a track's last keyframe CVAT keeps showing a visible box until the end of the job: that tail is left out
+    here and reported by :func:`check_open_tracks`. ``attribute_names`` maps attribute spec ids to names (from the
+    job's labels); without it attributes are left empty.
     """
     attr_names = attribute_names or {}
     out: List[QCCuboid] = []
@@ -892,21 +1115,40 @@ def boxes_from_cvat_annotations(
         ))
     for track in annotations.get("tracks") or []:
         label = label_names.get(int(track.get("label_id", -1)), str(track.get("label_id")))
-        track_attrs = _attrs(track.get("attributes"), attr_names)
-        last_attrs: Dict[str, str] = {}
-        for shape in track.get("shapes") or []:
-            # Mutable attributes are stored on keyframes and carry over to later ones.
-            last_attrs = {**last_attrs, **_attrs(shape.get("attributes"), attr_names)}
-            if shape.get("outside") or shape.get("type") != "cuboid" or len(shape.get("points") or []) < 9:
-                continue
-            out.append(QCCuboid(
-                frame=int(shape["frame"]),
-                label=label,
-                box=cvat_cuboid_to_box7(shape["points"]),
-                shape_id=track.get("id"),
-                track_id=track.get("id"),
-                source=track.get("source"),
-                attributes={**track_attrs, **last_attrs},
-                occluded=bool(shape.get("occluded")),
-            ))
+        out.extend(_track_boxes(track, label, attr_names))
+    return out
+
+
+def _track_boxes(track: Dict[str, Any], label: str, attr_names: Dict[int, str]) -> List[QCCuboid]:
+    """Every cuboid CVAT shows for a track up to its last keyframe. An interpolated box takes ``occluded`` and the
+    attributes of the keyframe on its left, as CVAT does (cvat-core ``CuboidTrack.interpolatePosition``)."""
+    shapes = sorted((s for s in track.get("shapes") or [] if int(s.get("frame", -1)) >= 0),
+                    key=lambda s: int(s["frame"]))
+    if not shapes:
+        return []
+    track_attrs = _attrs(track.get("attributes"), attr_names)
+    # Mutable attributes are stored on keyframes and carry over to later ones.
+    carried: Dict[int, Dict[str, str]] = {}
+    last_attrs: Dict[str, str] = {}
+    for shape in shapes:
+        last_attrs = {**last_attrs, **_attrs(shape.get("attributes"), attr_names)}
+        carried[int(shape["frame"])] = {**track_attrs, **last_attrs}
+    next_keyframe = {int(a["frame"]): int(b["frame"]) for a, b in zip(shapes, shapes[1:])}
+
+    out: List[QCCuboid] = []
+    for shown in track_frame_shapes(shapes, int(shapes[-1]["frame"])):
+        if shown.kind != CUBOID or shown.points is None or len(shown.points) < 9:
+            continue
+        left = int(shown.keyframe["frame"])
+        out.append(QCCuboid(
+            frame=shown.frame,
+            label=label,
+            box=cvat_cuboid_to_box7(shown.points),
+            shape_id=track.get("id"),
+            track_id=track.get("id"),
+            source=track.get("source"),
+            attributes=dict(carried[left]),
+            occluded=bool(shown.keyframe.get("occluded")),
+            between=None if shown.is_keyframe else (left, next_keyframe[left]),
+        ))
     return out

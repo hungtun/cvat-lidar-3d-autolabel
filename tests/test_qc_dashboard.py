@@ -43,7 +43,9 @@ class TrackBoxesTests(unittest.TestCase):
         self.assertEqual(sorted(boxes), [0, 1, 2, 3, 4, 5])
         self.assertAlmostEqual(boxes[2].points[0], 2.0)
         self.assertAlmostEqual(abs(boxes[2].points[5]), math.pi, places=6)
-        self.assertAlmostEqual(boxes[5].points[0], 4.0)               # held: the next keyframe is outside
+        # Moves towards the outside keyframe (x 0.0 at frame 6), as cvat-core's CuboidTrack.interpolatePosition and
+        # the server's simple_3d_interpolation do: the box is not held at frame 4's place.
+        self.assertAlmostEqual(boxes[5].points[0], 2.0)
         self.assertEqual((boxes[3].client_id, boxes[3].server_id, boxes[3].label), (7, 7, "car"))
 
     def test_a_track_without_outside_lasts_to_the_end_of_the_job(self) -> None:
@@ -113,6 +115,10 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertEqual(body["qc"]["by_issue_type"]["UNCERTAIN_TRACK"], 1)  # the CheckID pair
         self.assertGreaterEqual(issues["size"]["count"], 1)
         self.assertIn(0, issues["size"]["frames"])
+        # Rows and the total count objects, each once, not issues: the 12 m car is one object to check.
+        self.assertLessEqual(issues["size"]["count"], issues["size"]["issue_count"])
+        self.assertEqual(body["to_check"], body["qc"]["object_count"] + issues["id_switch"]["count"])
+        self.assertLess(body["qc"]["object_count"], body["qc"]["issue_count"])   # some object has several issues
         self.assertEqual(issues["id_switch"]["count"], 1)
         self.assertEqual(issues["id_switch"]["frames"], [11])
         self.assertEqual(body["check_id"]["top"][0]["id"], "1->2")

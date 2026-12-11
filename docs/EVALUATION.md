@@ -173,6 +173,21 @@ Fit ground lệch đáy GT trên 0,3 m ở 4% box gần (dưới 20 m, nguồn L
 - Một track giữ một kích thước nên chỉ báo một lần cho mỗi kích thước khác nhau, không báo lại ở mọi frame.
 - `size_table` không báo lại vật mà `size_abnormal` đã báo.
 
+**Đọc track như CVAT hiển thị (2026-12-10, chưa đo lại).** Trước đây QC chỉ xét keyframe của track. Nay QC đọc cả các box
+CVAT nội suy giữa hai keyframe (`app/cvat/track_interpolation.py`, giống cvat-core): luật nổi/chìm, `occluded_check` /
+`sparse` và luật trùng xét cả các box này, mỗi đoạn giữa hai keyframe báo nhiều nhất một lỗi cho mỗi luật; các luật khác
+vẫn chỉ xét keyframe. Luật mới `open_track`: keyframe cuối của track không bật outside thì CVAT giữ nguyên box đó tới
+frame cuối của job. Luật báo một lần ở frame ngay sau keyframe cuối, mức POOR khi LiDAR không còn thấy vật trong box ở
+ít nhất nửa số frame đó. Các bảng trên đo trước thay đổi này. Với job mà track có keyframe ở mọi frame thì không có box
+nội suy, nên chỉ `open_track` có thể làm số thay đổi (nếu có track kết thúc mà không bật outside).
+
+**Đếm theo vật, và ngưỡng kích thước của người đi bộ (2026-12-11, chưa đo lại).** Danh sách Auto QC và số "N to check"
+giờ đếm theo vật (track hoặc shape): một track lệch kích thước ở 6 frame là một dòng, các lỗi của một vật thuộc nhiều luật
+cũng gộp vào một dòng; `by_rule` vẫn đếm từng lỗi. `track_size` của người đi bộ: chiều dài và rộng chỉ báo khi lệch quá
+10% và quá 8 cm (lấy mức lớn hơn), vì hai chiều này đổi theo bước chân và tay; chiều cao vẫn khóa 5%. Số false alarm của
+`track_size` ở các bảng trên đo trước thay đổi này. Lỗi kích thước mà `qc_tune.py` chèn vào (dài ×0.45–0.65 hoặc
+×1.6–2.1) vượt xa ngưỡng mới, nên recall không đổi.
+
 ## 5. Lịch sử, trên GT nuScenes gốc
 
 Các mốc chính của auto label trên mini_val, đo trên GT nuScenes gốc (10 class, có cone), để thấy hướng đi. Chi tiết

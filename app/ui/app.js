@@ -688,12 +688,13 @@
     floating_or_sunk: "Floating / sunk",
     duplicate: "Duplicate box",
     track_flip: "180° flip in track",
-    track_size: "Size off the track's size (>5%)",
+    track_size: "Size off the track's size",
     size_table: "Not in the size table (4.3)",
     taxonomy: "Class name",
     out_of_range: "Out of range",
     near_range: "Near the range limit",
     track_gap: "Hidden, then same track ID",
+    open_track: "Track never ends (no outside)",
     occluded_check: "Occluded vs LiDAR",
     sparse: "Too few points",
     prelabel_hint: "Check first",
@@ -724,6 +725,30 @@
     } catch (_) {}
   }
 
+  // Frames as ranges: [1, 2, 3, 4, 7] -> "F1–F4, F7".
+  function frameRanges(frames, max = 6) {
+    const ranges = [];
+    for (const f of frames) {
+      const last = ranges[ranges.length - 1];
+      if (last && f === last[1] + 1) last[1] = f;
+      else ranges.push([f, f]);
+    }
+    const text = ranges.slice(0, max).map(([a, b]) => (a === b ? `F${a}` : `F${a}–F${b}`));
+    if (ranges.length > max) text.push(`and ${ranges.length - max} more`);
+    return text.join(", ");
+  }
+
+  // One line of a rule on an object: "Size off the track's size: length off in F1–F6 — worst F3: <message>".
+  function qcRuleLine(r) {
+    const name = QC_RULE_NAMES[r.rule] || r.rule;
+    const where = r.dimensions ? `${r.dimensions.join(", ")} off in ${frameRanges(r.frames)}` : frameRanges(r.frames);
+    const worst = r.count > 1 ? `worst F${r.frame}: ` : "";
+    const div = document.createElement("div");
+    div.className = "qc-rule";
+    div.textContent = `${name}: ${where} — ${worst}${r.message}`;
+    return div;
+  }
+
   function renderQcReport(report) {
     el("qcStats").classList.remove("hidden");
     el("qcBoxes").textContent = report.box_count;
@@ -731,9 +756,12 @@
     el("qcReview").textContent = report.flags.REVIEW;
     el("qcPoor").textContent = report.flags.POOR;
 
+    // One line per object, not per issue: a track off its size on six frames is one thing to check.
+    const objects = report.objects || [];
     const n = report.issues.length;
     const badge = el("qcSummaryBadge");
-    badge.textContent = n ? `${n} issue${n > 1 ? "s" : ""}` : "No issues";
+    badge.textContent = objects.length ? `${objects.length} to check` : "No issues";
+    badge.title = n ? `${n} issue${n > 1 ? "s" : ""} on ${objects.length} object${objects.length > 1 ? "s" : ""}` : "";
     badge.className = `badge ${report.flags.POOR ? "badge-err" : n ? "badge-warn" : "badge-ok"}`;
 
     const list = el("qcIssueList");
@@ -744,27 +772,30 @@
       show(emptyEl);
     } else {
       show(emptyEl, false);
-      for (const issue of report.issues) {
+      for (const obj of objects) {
         const li = document.createElement("li");
-        li.className = `qc-issue qc-${issue.severity.toLowerCase()}`;
+        li.className = `qc-issue qc-${obj.severity.toLowerCase()}`;
         li.tabIndex = 0;
         li.setAttribute("role", "button");
         const sev = document.createElement("span");
         sev.className = "qc-sev";
-        sev.textContent = issue.severity.charAt(0) + issue.severity.slice(1).toLowerCase();
+        sev.textContent = obj.severity.charAt(0) + obj.severity.slice(1).toLowerCase();
         const where = document.createElement("span");
         where.className = "qc-where";
-        where.textContent = `Frame ${issue.frame} · ${issue.label}${issue.track_id != null ? ` · track #${issue.track_id}` : issue.shape_id != null ? ` · #${issue.shape_id}` : ""}${issue.issue_type ? ` · ${issue.issue_type}` : ""}`;
-        if (issue.criterion) where.title = `Guideline: ${issue.criterion}`;
+        const id = obj.track_id != null ? ` · track #${obj.track_id}` : obj.shape_id != null ? ` · #${obj.shape_id}` : "";
+        const count = obj.issue_count > 1 ? ` · ${obj.issue_count} issues` : "";
+        const types = obj.issue_types.length ? ` · ${obj.issue_types.join(", ")}` : "";
+        where.textContent = `${obj.label}${id}${count}${types}`;
+        if (obj.criteria.length) where.title = `Guideline: ${obj.criteria.join(", ")}`;
         const what = document.createElement("span");
         what.className = "qc-what";
-        what.textContent = `${QC_RULE_NAMES[issue.rule] || issue.rule}: ${issue.message}`;
+        for (const r of obj.rules) what.appendChild(qcRuleLine(r));
         li.append(sev, where, what);
-        li.addEventListener("click", () => jumpToIssue(issue));
+        li.addEventListener("click", () => jumpToIssue(obj));
         li.addEventListener("keydown", (e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            jumpToIssue(issue);
+            jumpToIssue(obj);
           }
         });
         list.appendChild(li);
@@ -774,7 +805,12 @@
     const ground = report.ground_checked
       ? `Ground checked on ${report.ground_frames_checked}/${report.ground_frames_total} annotated frames.`
       : "Ground rule skipped.";
-    showAlert(el("qcFeedback"), `${report.box_count} boxes checked. ${ground}`, n ? "warn" : "ok");
+    const interpolated = report.interpolated_count
+      ? ` (${report.interpolated_count} interpolated by CVAT between keyframes)`
+      : "";
+    const ends = report.track_ends_checked === false ? " Track ends not checked: the job's last frame is unknown." : "";
+    const found = n ? ` ${n} issue${n > 1 ? "s" : ""} on ${objects.length} object${objects.length > 1 ? "s" : ""}.` : "";
+    showAlert(el("qcFeedback"), `${report.box_count} boxes checked${interpolated}.${found} ${ground}${ends}`, n ? "warn" : "ok");
   }
 
   async function runQc() {
@@ -946,8 +982,12 @@
       const open = row.frames.length
         ? () => jumpToIssue({ frame: row.frames[0] }, "overviewFeedback")
         : null;
-      list.appendChild(overviewItem(row.count, row.count ? framesText(row.frames) : "None", row.title, open));
+      // The count is objects (a track off on six frames counts once); say so when it hides more issues.
+      const more = row.issue_count > row.count ? ` · ${row.issue_count} issues` : "";
+      list.appendChild(overviewItem(row.count, row.count ? framesText(row.frames) : "None", `${row.title}${more}`, open));
     }
+    // An object with issues under two criteria is one thing to check.
+    if (o.to_check != null) errors = o.to_check;
 
     const obj = o.objects;
     el("overviewStats").classList.remove("hidden");
