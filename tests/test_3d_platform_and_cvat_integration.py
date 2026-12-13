@@ -18,6 +18,7 @@ from app.cvat.merger import AnnotationMerger
 from app.cvat.task_service import TaskService
 from app.server import PlatformContainer, create_app
 from tests.mock_cvat_server import MockCVATServer, MockCVATState
+from tests.placeholder_weights import placeholder_weight_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,7 +30,7 @@ def _cuboid16(cx: float, cy: float, cz: float, l: float = 4.2, w: float = 1.9, h
 class Test3DPlatformAndCVATIntegration(unittest.TestCase):
     def test_3d_only_adapters_model_catalog_and_embed_headers(self) -> None:
         settings = load_settings(root_dir=PROJECT_ROOT)
-        mgr = LocalModelManager(settings)
+        mgr = LocalModelManager(self.enterContext(placeholder_weight_settings()))
         catalog_ids = {m["id"] for m in mgr.list_models()}
         self.assertEqual(catalog_ids, {"pose_frustum_dual_branch", "yolov8s_worldv2"})
 
@@ -60,7 +61,8 @@ class Test3DPlatformAndCVATIntegration(unittest.TestCase):
             self.assertEqual(health["adapters_registered"], ["det_lidar_3d"])
             self.assertEqual(health["backend_mode"], "local")
             self.assertEqual(set(health["optional_weights"]),
-                             {"nuimages_det_yolov8s.pt", "orient_anything_small_crop.pt"})
+                             {"nuimages_det_yolov8s.pt", "clean_1212/frustum_pointnet_lite.onnx",
+                              "clean_1212/heading_2d_letterbox.onnx"})
             self.assertEqual(tc.get("/api/gemini/models").status_code, 404)
             self.assertEqual(tc.get("/tampermonkey/cvat_app.user.js").status_code, 404)
 

@@ -237,6 +237,11 @@ class QCConfig:
     unseen_share: float = 0.1
     unseen_ref_min_pts: int = 20
     sparse_max_pts: int = 4
+    # points_outside: the object's points just outside its box. Picked on the mini_train GT (docs/EVALUATION.md).
+    fit_ring_m: float = 0.30           # how far beyond each side to look
+    fit_lift: float = 0.35             # share of the box height skipped at the bottom (road, kerb, shadow points)
+    fit_min_pts: int = 20              # fewer points in the box and the ring together: not judged
+    fit_outside_share: float = 0.30
 
 
 # Rule -> (reviewer criterion, issue type); prelabel_hint takes the type its hint carries.
@@ -253,6 +258,7 @@ RULE_GUIDELINE: Dict[str, Tuple[str, Optional[str]]] = {
     "track_gap": (gl.TRACK, None),
     "occluded_check": (gl.TRACK, gl.ATTRIBUTE_CHECK),
     "sparse": (gl.TAXONOMY, gl.UNCERTAIN_SCOPE),
+    "points_outside": (gl.CUBOID, None),
     "prelabel_hint": (gl.TRACK, None),
 }
 ISSUE_TYPE_CRITERION: Dict[str, str] = {
@@ -717,6 +723,67 @@ def check_visibility(
     return issues
 
 
+def check_points_outside(
+    boxes: Iterable[QCCuboid],
+    points_for_frame: Callable[[int], Optional[np.ndarray]],
+    cfg: QCConfig,
+) -> List[QCIssue]:
+    """Boxes too small for their object, or off to one side: many points just outside the box, level with its upper
+    part and in no other box. A track wrong on most of its judged frames is reported once.
+
+    It sees a box that is too small well and a sideways shift poorly (the LiDAR only sees the near sides). Barriers
+    stand in rows, so points next to one say nothing.
+    """
+    items = list(boxes)
+    by_frame: Dict[int, List[QCCuboid]] = {}
+    for b in items:
+        by_frame.setdefault(b.frame, []).append(b)
+
+    def beyond(pts: np.ndarray, box: Box7) -> Tuple[np.ndarray, np.ndarray]:
+        dx, dy = pts[:, 0] - box[0], pts[:, 1] - box[1]
+        c, s = math.cos(box[6]), math.sin(box[6])
+        return np.abs(dx * c + dy * s) - 0.5 * box[3], np.abs(-dx * s + dy * c) - 0.5 * box[4]
+
+    issues: List[QCIssue] = []
+    for obj in _objects(items).values():
+        if canonical_class(obj[0].label) == "barrier":
+            continue
+        judged: List[Tuple[QCCuboid, int, float]] = []
+        for b in obj:
+            cloud = points_for_frame(b.frame)
+            if cloud is None or len(cloud) == 0:
+                continue
+            bottom = b.box[2] - 0.5 * b.box[5]
+            reach = math.hypot(0.5 * b.box[3], 0.5 * b.box[4]) + 1.5 * cfg.fit_ring_m
+            pts = cloud[(np.abs(cloud[:, 0] - b.box[0]) < reach) & (np.abs(cloud[:, 1] - b.box[1]) < reach)
+                        & (cloud[:, 2] > bottom + cfg.fit_lift * b.box[5]) & (cloud[:, 2] < bottom + b.box[5])]
+            for o in by_frame[b.frame]:
+                if o is b or len(pts) == 0:
+                    continue
+                if math.hypot(o.box[0] - b.box[0], o.box[1] - b.box[1]) > reach + math.hypot(o.box[3], o.box[4]):
+                    continue
+                u, v = beyond(pts, o.box)
+                pts = pts[(u > 0.15) | (v > 0.15)]
+            if len(pts) == 0:
+                continue
+            u, v = beyond(pts, b.box)
+            inside = int(np.count_nonzero((u <= 0) & (v <= 0)))
+            ring = int(np.count_nonzero(((u > 0.05) | (v > 0.05)) & (u <= cfg.fit_ring_m) & (v <= cfg.fit_ring_m)))
+            if inside + ring >= cfg.fit_min_pts:
+                judged.append((b, ring, ring / (inside + ring)))
+        bad = [j for j in judged if j[2] >= cfg.fit_outside_share]
+        if not bad:
+            continue
+        whole = len(judged) >= 2 and 2 * len(bad) > len(judged)
+        for b, ring, share in ([max(bad, key=lambda j: j[2])] if whole else bad):
+            where = f"; {len(bad)}/{len(judged)} frame của track bị vậy" if whole else ""
+            issues.append(_issue(
+                "points_outside", "REVIEW", b,
+                f"{100 * share:.0f}% điểm của vật ({ring} điểm) nằm ngay ngoài hộp: hộp nhỏ quá hoặc lệch{where}",
+                round(share, 3)))
+    return issues
+
+
 def check_prelabel_hints(
     boxes: Iterable[QCCuboid], hints: Sequence[Dict[str, Any]], cfg: QCConfig
 ) -> List[QCIssue]:
@@ -813,6 +880,7 @@ def run_qc(
     if points_for_frame is not None:
         issues += check_ground(boxes, points_for_frame, cfg)
         issues += check_visibility(boxes, points_for_frame, cfg)
+        issues += check_points_outside(boxes, points_for_frame, cfg)
     issues += check_duplicates(boxes, cfg)
     issues += check_track_flips(boxes, cfg)
     issues += check_track_sizes(boxes, cfg)

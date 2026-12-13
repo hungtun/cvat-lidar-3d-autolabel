@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure the annotation tools on nuScenes-mini GT (docs/VINFAST_TOOLS_PLAN.md, sections 3 and 6).
+"""Measure the annotation tools on nuScenes-mini GT (results in docs/EVALUATION.md, section 3).
 
 Every measurement starts from ground-truth boxes, damages them the way an annotator or the auto label
 pipeline would, runs the tool, and compares the result with the ground truth:

@@ -9,7 +9,7 @@ from app.modules.lidar_3d import guideline as gl
 from app.modules.lidar_3d.guideline_eval import GuidelineScore, report_markdown
 from app.modules.lidar_3d.nuscenes_eval import evaluate_nuscenes, format_eval_table, rotated_iou_3d
 from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D, box7_to_cvat_cuboid16
-from scripts.eval_n1_01b_report import render_report_markdown
+from scripts.eval_n1_01b_report import render_report_markdown, scene_condition
 
 
 class TestRotatedIoU3D(unittest.TestCase):
@@ -109,6 +109,24 @@ class TestEvaluatorsAndDualReport(unittest.TestCase):
         self.assertIn("Chuẩn `nuScenes` thuần", md)
         self.assertIn("không phải dữ liệu VF thật", md)
         self.assertIn("giảm 80.0%", md)
+        self.assertIn("Hộp dùng được ngay", md)
+        self.assertNotIn("Bộ nhãn đưa lên CVAT", md)
+
+        rep.update(
+            det2d_source="YOLO test",
+            overlap_note="đã dùng để train",
+            label_set={"nuscenes_native": m_nusc, "guideline_simulated": m_sim, "nuscenes_full_per_class": m_nusc["per_class"]},
+        )
+        md = render_report_markdown(rep)
+        self.assertIn("**Box 2D đầu vào:** YOLO test", md)
+        self.assertIn("Bảng 1 là 1 class (car)", md)
+        self.assertIn("đã dùng để train", md)
+        self.assertIn("Bộ nhãn đưa lên CVAT", md)
+
+    def test_scene_condition(self) -> None:
+        self.assertEqual(scene_condition("Parking lot, bicycle rack"), "ngày")
+        self.assertEqual(scene_condition("Night, big street"), "đêm")
+        self.assertEqual(scene_condition("Night, after rain, many peds"), "đêm + mưa")
 
 
 if __name__ == "__main__":

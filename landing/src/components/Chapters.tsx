@@ -1155,7 +1155,7 @@ export const MetricsDeployChapter: React.FC = () => {
         <div className="flex flex-wrap items-center gap-5">
           <span>Overlay ~260 KB</span>
           <span>Sidecar ~1.9 MB</span>
-          <span>CVAT v2.74.1</span>
+          <span>CVAT v2.85.0</span>
           <a
             href="https://github.com/hungtun/cvat-lidar-3d-autolabel"
             target="_blank"

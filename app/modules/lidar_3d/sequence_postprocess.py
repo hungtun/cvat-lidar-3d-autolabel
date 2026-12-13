@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -275,6 +275,45 @@ def calibrate_track_confidence(
             row.append(replace(p, confidence=round(float(np.clip(c, 0.001, 0.999)), 4)))
         out[fidx] = row
     return out
+
+
+def drop_low_score_tracks(
+    preds_by_frame: Dict[int, List[CuboidPrediction3D]],
+    min_score: Mapping[str, float],
+    *,
+    calibrated: bool = False,
+) -> Tuple[Dict[int, List[CuboidPrediction3D]], int, int]:
+    """Leave out whole tracks that are more likely wrong than worth reviewing; return the rest, tracks and boxes dropped.
+
+    mAP wants every candidate, however unsure, because extra low-confidence boxes cost it nothing; an annotator has
+    to delete each of them. So this runs only on the boxes written to CVAT, not on those mAP is computed from.
+
+    A track's score is the mean of its boxes' :func:`calibrate_track_confidence` (short tracks, interpolated boxes
+    and boxes without points count less). ``min_score`` is per class; 0 or a missing class keeps everything. Pass
+    ``calibrated=True`` when the confidences already are. Boxes without a track id are scored one by one.
+    """
+    if not any(float(v) > 0.0 for v in min_score.values()):
+        return preds_by_frame, 0, 0
+    scores: Dict[Any, List[float]] = {}
+    scored = preds_by_frame if calibrated else calibrate_track_confidence(preds_by_frame)
+    for fidx, preds in scored.items():
+        for i, p in enumerate(preds):
+            scores.setdefault(int(p.track_id) if p.track_id > 0 else (fidx, i), []).append(float(p.confidence))
+    out: Dict[int, List[CuboidPrediction3D]] = {}
+    dropped: set = set()
+    n_boxes = 0
+    for fidx, preds in preds_by_frame.items():
+        row: List[CuboidPrediction3D] = []
+        for i, p in enumerate(preds):
+            key = int(p.track_id) if p.track_id > 0 else (fidx, i)
+            vals = scores[key]
+            if sum(vals) / len(vals) < float(min_score.get(p.cls_type, 0.0)):
+                dropped.add(key)
+                n_boxes += 1
+            else:
+                row.append(p)
+        out[fidx] = row
+    return out, len(dropped), n_boxes
 
 
 def _heading_gap_deg(yaw_a: float, yaw_b: float) -> float:

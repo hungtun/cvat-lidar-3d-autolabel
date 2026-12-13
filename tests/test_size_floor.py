@@ -44,6 +44,25 @@ class FloorBoxSizesTest(unittest.TestCase):
         out, _n = floor_box_sizes(preds, PRIORS, {"car": (1.0, 0.95, 1.0)}, centre_classes=["car"])
         self.assertAlmostEqual(_box(out)[2], 0.7, places=6)
 
+    def test_length_only_floor_keeps_a_predicted_width_and_height(self) -> None:
+        preds = {0: [_pred([10.0, 2.0, 0.7, 4.16, 1.78, 1.4, 0.3])]}
+        out, _n = floor_box_sizes(preds, PRIORS, {"car": (1.0, 0.0, 0.0)})
+        np.testing.assert_allclose(_box(out)[3:6], [4.6, 1.78, 1.4], atol=1e-6)
+
+    def test_fixed_classes_take_the_prior_larger_or_smaller(self) -> None:
+        preds = {0: [_pred([10.0, 2.0, 0.7, 5.0, 1.78, 1.4, 0.3])]}
+        out, n = floor_box_sizes(preds, PRIORS, {}, fixed_classes=["car"])
+        b = _box(out)
+        self.assertEqual(n, 1)
+        np.testing.assert_allclose(b[3:6], PRIORS["car"], atol=1e-6)
+        self.assertAlmostEqual(b[2] - b[5] / 2, 0.0, places=6)
+
+    def test_keeps_the_road_tilt(self) -> None:
+        p = _pred([10.0, 2.0, 0.7, 4.16, 1.78, 1.4, 0.3])
+        p.cuboid_points[3:5] = [0.03, -0.02]
+        out, _n = floor_box_sizes({0: [p]}, PRIORS, {"car": (1.0, 0.0, 0.0)})
+        np.testing.assert_allclose(out[0][0].cuboid_points[3:5], [0.03, -0.02])
+
     def test_leaves_large_boxes_zero_factors_and_other_classes(self) -> None:
         car = _pred([5.0, 0.0, 0.9, 4.9, 2.1, 1.8, 0.0])
         ped = _pred([3.0, 1.0, 0.8, 0.5, 0.5, 1.6, 0.0], cls="pedestrian")
@@ -53,6 +72,7 @@ class FloorBoxSizesTest(unittest.TestCase):
         self.assertIs(out[0][0], car)
         self.assertIs(out[0][2], cone)
         np.testing.assert_allclose(_box(out, 0, 1)[3:6], [0.5, 0.5, 1.75], atol=1e-6)
+
 
 
 if __name__ == "__main__":

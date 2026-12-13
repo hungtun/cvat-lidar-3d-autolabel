@@ -1,0 +1,27 @@
+# GPU bridge (scripts/colab_gpu_bridge.py) for servers and computers without a GPU: runs the camera 2D detection
+# of a run on a Google Colab GPU. It needs no torch here, only the colab command line tool; the models run on Colab.
+#
+# The Google sign-in of the colab tool is kept in the volume mounted at /colab-auth (plain file keyring, readable by
+# whoever can read the Docker volumes of this machine). Sign in once per machine:
+#   docker exec -it cvat_det2d_bridge colab whoami
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HOME=/colab-auth \
+    PYTHON_KEYRING_BACKEND=keyrings.alt.file.PlaintextKeyring
+
+RUN pip install "fastapi>=0.110" "uvicorn>=0.29" "google-colab-cli==0.8.1" "keyrings.alt>=5"
+
+WORKDIR /app
+COPY scripts/colab_gpu_bridge.py /app/scripts/colab_gpu_bridge.py
+COPY app/modules/lidar_3d/det2d_remote_worker.py /app/app/modules/lidar_3d/det2d_remote_worker.py
+
+VOLUME ["/colab-auth"]
+EXPOSE 8777
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+    CMD python -c "import urllib.request,os;r=urllib.request.Request('http://127.0.0.1:8777/health',headers={'Authorization':'Bearer '+os.environ.get('AUTOLABEL_DET2D_REMOTE_TOKEN','')});urllib.request.urlopen(r,timeout=4)" || exit 1
+
+# The weights and the Colab GPU type come from the compose file (docker-compose.autolabel.yml).
+ENTRYPOINT ["python", "/app/scripts/colab_gpu_bridge.py", "--mode", "colab", "--host", "0.0.0.0", "--port", "8777"]

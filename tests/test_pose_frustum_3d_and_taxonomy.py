@@ -7,19 +7,18 @@ from pathlib import Path
 
 
 from app.backends.local_models import LocalModelManager
-from app.config.settings import load_settings
 from app.core.enums import DataType
 from app.cvat.task_service import CVATLabelInfo, TaskMetadata
 from app.modules.registry import CapabilityRegistry
 from app.server import default_adapters
+from tests.placeholder_weights import placeholder_weight_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestPoseFrustum3DAndTaxonomy(unittest.TestCase):
     def test_3d_only_taxonomy_and_gating(self) -> None:
-        settings = load_settings(root_dir=PROJECT_ROOT)
-        mgr = LocalModelManager(settings)
+        mgr = LocalModelManager(self.enterContext(placeholder_weight_settings()))
         adapters = default_adapters()
         self.assertEqual([a.module_id for a in adapters], ["det_lidar_3d"])
         reg = CapabilityRegistry(adapters)

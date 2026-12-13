@@ -17,3 +17,6 @@ datasets/nuscenes/
 datasets/nuscenes_cvat/
 runs/
 datasets/nuimages*/
+
+# Claude Code skills and settings of each developer (not part of the product)
+.claude/

@@ -71,9 +71,9 @@ def fence_instances(ds: NuScenesMini, tokens: List[str], gts: List[List[Dict[str
     return {inst for inst, tid in ids.items() if tid not in left}
 
 
-def stage_convert(ds: NuScenesMini, scenes: List[str]) -> None:
+def stage_convert(ds: NuScenesMini, scenes: List[str], gt_dir: Path = GT_DIR) -> None:
     cfg = load_tuned_config()
-    GT_DIR.mkdir(parents=True, exist_ok=True)
+    gt_dir.mkdir(parents=True, exist_ok=True)
     summary: Dict[str, Any] = {}
     for name in scenes:
         t0 = time.time()
@@ -86,17 +86,17 @@ def stage_convert(ds: NuScenesMini, scenes: List[str]) -> None:
             "guideline": "3D_Cuboid_Annotation_Guideline_V1",
             "frames": [{"index": f, "token": tokens[f], "boxes": scene.frames[f]} for f in range(len(tokens))],
         }
-        (GT_DIR / f"{name}.json").write_text(json.dumps(out), encoding="utf-8")
+        (gt_dir / f"{name}.json").write_text(json.dumps(out), encoding="utf-8")
         summary[name] = {**scene_summary(scene), "fence_barrier_objects": len(fences),
                          "share_in_size_table": size_table_share(scene)}
         print(f"[convert] {name}: {summary[name]['boxes']} boxes, {summary[name]['tracks']} tracks, "
               f"{summary[name]['occluded_boxes']} occluded ({time.time() - t0:.1f}s)", flush=True)
-    (GT_DIR / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (gt_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
 
 
-def load_gt_by_token() -> Dict[str, List[Dict[str, Any]]]:
+def load_gt_by_token(gt_dir: Path = GT_DIR) -> Dict[str, List[Dict[str, Any]]]:
     out: Dict[str, List[Dict[str, Any]]] = {}
-    for path in sorted(GT_DIR.glob("scene-*.json")):
+    for path in sorted(gt_dir.glob("scene-*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         for fr in data["frames"]:
             out[fr["token"]] = fr["boxes"]
@@ -162,10 +162,12 @@ def main() -> int:
     ap.add_argument("--cache-version", default=None)
     ap.add_argument("--cache-only", action="store_true")
     ap.add_argument("--config", type=Path, default=None)
+    ap.add_argument("--ds-version", default="v1.0-mini", help="metadata folder under --dataroot")
+    ap.add_argument("--gt-dir", type=Path, default=GT_DIR, help="convert: write the guideline GT here")
     args = ap.parse_args()
-    ds = NuScenesMini(dataroot=args.dataroot, version="v1.0-mini")
+    ds = NuScenesMini(dataroot=args.dataroot, version=args.ds_version)
     if args.stage == "convert":
-        stage_convert(ds, args.scenes or ds.scene_names())
+        stage_convert(ds, args.scenes or ds.scene_names(), args.gt_dir)
     else:
         stage_score(
             ds,

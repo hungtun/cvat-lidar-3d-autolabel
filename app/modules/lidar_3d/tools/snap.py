@@ -1,4 +1,4 @@
-"""Snap a box onto the points of its object (docs/VINFAST_TOOLS_PLAN.md, phase 4).
+"""Snap a box onto the points of its object (docs/BAO_CAO_HE_THONG.md, section 5.2).
 
 1. Points near the box, minus the road (:mod:`ground`), points too high for the class, and points of the
    other objects on the frame.

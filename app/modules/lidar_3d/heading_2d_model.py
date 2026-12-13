@@ -50,6 +50,10 @@ HEADING_2D_CLASSES = (
     "bicycle",
 )
 HEADING_CLASS_TO_IDX: Dict[str, int] = {c: i for i, c in enumerate(HEADING_2D_CLASSES)}
+# Classes of a model that also reads pedestrians and the object's size (``with_size``). New classes go at the end, so
+# the index of the first seven never changes.
+HEADING_SIZE_CLASSES = HEADING_2D_CLASSES + ("pedestrian",)
+HEADING_SIZE_CLASS_TO_IDX: Dict[str, int] = {c: i for i, c in enumerate(HEADING_SIZE_CLASSES)}
 
 
 def resolve_heading_2d_weights(project_root: Path | str, explicit: Optional[str] = None) -> Optional[Path]:
@@ -128,11 +132,16 @@ def build_heading_2d_torch(
     *,
     pretrained: bool = False,
     num_aux_classes: int = len(HEADING_2D_CLASSES),
+    with_size: bool = False,
 ):
     """Build lightweight 2D letterbox heading estimator (ONNX-exportable, zero custom ops).
 
     Supported backbones: ``mobilenet_v3_large`` (default, ~16 MB ONNX, fastest CPU),
     ``resnet18``, ``resnet34``, ``convnext_tiny``.
+
+    ``with_size`` adds a third output ``size_res (B, num_aux_classes, 3)``: log(L, W, H) minus the log of the class
+    prior, one row per class (the caller knows the class and the priors). A crop shows what kind of car it is, which
+    a handful of LiDAR points does not.
     """
     import torch
     import torch.nn as nn
@@ -180,19 +189,32 @@ def build_heading_2d_torch(
             self.fc_sincos = nn.Linear(256, 2)
             # Auxiliary class head used only during training to sharpen motorcycle/car/truck features
             self.fc_aux_cls = nn.Linear(256, num_aux_classes)
+            self.num_classes = num_aux_classes
+            self.with_size = bool(with_size)
+            if self.with_size:
+                self.fc_size = nn.Linear(256, num_aux_classes * 3)
+                nn.init.zeros_(self.fc_size.weight)  # start at the class prior
+                nn.init.zeros_(self.fc_size.bias)
 
-        def forward_train(self, px: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        def size_res(self, h: torch.Tensor) -> torch.Tensor:
+            return self.fc_size(h).reshape(-1, self.num_classes, 3)
+
+        def forward_train(self, px: torch.Tensor) -> Tuple[torch.Tensor, ...]:
             h = self.head(self.encoder(px))
             bin_logits = self.fc_bins(h)
             sin_cos = F.normalize(self.fc_sincos(h), p=2, dim=-1, eps=1e-6)
             aux_cls = self.fc_aux_cls(h)
+            if self.with_size:
+                return bin_logits, sin_cos, aux_cls, self.size_res(h)
             return bin_logits, sin_cos, aux_cls
 
-        def forward(self, px: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        def forward(self, px: torch.Tensor) -> Tuple[torch.Tensor, ...]:
             """Inference/ONNX forward: ``px (B,3,160,160) -> (bin_logits (B,36), sin_cos (B,2))``."""
             h = self.head(self.encoder(px))
             bin_logits = self.fc_bins(h)
             sin_cos = F.normalize(self.fc_sincos(h), p=2, dim=-1, eps=1e-6)
+            if self.with_size:
+                return bin_logits, sin_cos, self.size_res(h)
             return bin_logits, sin_cos
 
     return LetterboxHeading2DNet()
@@ -233,6 +255,15 @@ def compute_heading_2d_loss(
     }
 
 
+def compute_size_res_loss(size_res, gt_size_res, gt_cls_idx):
+    """Smooth L1 on the log-size residual of each crop's own class (beta 0.05 = the guideline's 5 % for vehicles)."""
+    import torch
+    import torch.nn.functional as F
+
+    own = size_res[torch.arange(len(gt_cls_idx), device=size_res.device), gt_cls_idx]
+    return F.smooth_l1_loss(own, gt_size_res, beta=0.05)
+
+
 def export_heading_2d_onnx(
     model,
     out_path: Path | str,
@@ -251,10 +282,11 @@ def export_heading_2d_onnx(
     with torch.no_grad():
         ref_outs = [t.numpy() for t in model_cpu(dummy)]
 
+    out_names = ["bin_logits", "sin_cos"] + (["size_res"] if len(ref_outs) > 2 else [])
     export_kw = dict(
         input_names=["px"],
-        output_names=["bin_logits", "sin_cos"],
-        dynamic_axes={"px": {0: "batch"}, "bin_logits": {0: "batch"}, "sin_cos": {0: "batch"}},
+        output_names=out_names,
+        dynamic_axes={name: {0: "batch"} for name in ["px", *out_names]},
         opset_version=opset,
         do_constant_folding=True,
     )
@@ -321,7 +353,12 @@ class LetterboxHeading2DVoter:
             ckpt = torch.load(str(self.weights_path), map_location="cpu", weights_only=True)
             bb = str(ckpt.get("backbone", "mobilenet_v3_large")) if isinstance(ckpt, dict) else "mobilenet_v3_large"
             sd = ckpt["model_state_dict"] if isinstance(ckpt, dict) and "model_state_dict" in ckpt else ckpt
-            model = build_heading_2d_torch(backbone=bb, pretrained=False)
+            model = build_heading_2d_torch(
+                backbone=bb,
+                pretrained=False,
+                num_aux_classes=int(sd["fc_aux_cls.weight"].shape[0]),
+                with_size="fc_size.weight" in sd,
+            )
             model.load_state_dict(sd, strict=True)
             self._torch_model = model.eval().to(self._device)
 
@@ -332,12 +369,12 @@ class LetterboxHeading2DVoter:
         for j in range(0, len(crops_rgb), self.batch):
             px_np = np.stack([preprocess_letterbox(c, self.input_size) for c in crops_rgb[j:j + self.batch]])
             if self.backend == "onnx":
-                bin_logits, _sin_cos = self._ort_sess.run(None, {"px": px_np})
+                bin_logits = self._ort_sess.run(["bin_logits"], {"px": px_np})[0]
             else:
                 import torch
 
                 with torch.no_grad():
-                    bl, _sc = self._torch_model(torch.from_numpy(px_np).to(self._device))
+                    bl = self._torch_model(torch.from_numpy(px_np).to(self._device))[0]
                     bin_logits = bl.detach().cpu().numpy()
             shifted = bin_logits - bin_logits.max(axis=-1, keepdims=True)
             probs = np.exp(shifted)

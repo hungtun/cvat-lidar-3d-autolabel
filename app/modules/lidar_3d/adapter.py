@@ -46,6 +46,7 @@ from app.modules.lidar_3d.sequence_postprocess import (
     absorb_riders,
     calibrate_track_confidence,
     clean_barrier_tracks,
+    drop_low_score_tracks,
     postprocess_sequence,
     shift_boxes_radially,
 )
@@ -881,6 +882,7 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                     camera_margin=pipeline.config.camera_heading_margin,
                     camera_weighted=pipeline.config.camera_heading_weighted,
                     max_spread_m=pipeline.config.heading_standing_spread_m,
+                    spread_quantile=pipeline.config.heading_standing_quantile,
                 ),
                 camera_classes=pipeline.config.camera_heading_classes,
                 camera_vote=camera_vote,
@@ -906,6 +908,7 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             # a new id after a longer gap. Before the fit ground, so the interpolated boxes land on the road too.
             occ_cfg = OcclusionConfig(
                 max_occluded_frames=pipeline.config.max_occluded_frames,
+                rescue_classes=tuple(pipeline.config.stitch_rescue_classes),
                 use_hermite=bool(getattr(pipeline.config, "enable_hermite_interp", False)),
             )
             poses_g = {f: cal.T_lidar_to_global for f, cal, _c in frame_records}
@@ -935,8 +938,14 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
                 pipeline.config.class_priors,
                 pipeline.config.size_floor_factors,
                 centre_classes=() if fit_ground else pipeline.config.size_floor_centre_classes,
+                fixed_classes=pipeline.config.prior_size_classes,
             )
             logger.info("Size floor: %d boxes grown to their class prior", n_grown)
+        if pipeline.config.label_min_track_score and pipeline.config.enable_sequence_tracking:
+            preds_by_frame, n_low, n_low_boxes = drop_low_score_tracks(
+                preds_by_frame, pipeline.config.label_min_track_score
+            )
+            logger.info("Labelling threshold: %d low-score tracks (%d boxes) left out", n_low, n_low_boxes)
         if bool(getattr(pipeline.config, "enable_track_conf_calibration", False)) and pipeline.config.enable_sequence_tracking:
             preds_by_frame = calibrate_track_confidence(
                 preds_by_frame,

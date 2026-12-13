@@ -1,4 +1,4 @@
-"""QC overview of one CVAT job for the Auto Label dashboard (docs/VINFAST_TOOLS_PLAN.md, phase 8).
+"""QC overview of one CVAT job for the Auto Label dashboard (docs/BAO_CAO_HE_THONG.md, section 5.3).
 
 One read-only report that puts together what is otherwise spread over three places:
 

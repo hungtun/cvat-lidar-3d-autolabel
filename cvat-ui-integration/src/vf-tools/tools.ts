@@ -50,7 +50,8 @@ export const TOOLS: VfTool[] = [
     // Auto menu (Track tools)
     { id: 'snap-sequence', title: 'Snap the sequence', group: 'track', scope: 'track', runsIn: 'sidecar' },
     { id: 'fit-ground-track', title: 'Fit ground on the track', group: 'track', scope: 'track', runsIn: 'sidecar' },
-    { id: 'fix-flips', title: 'Fix 180° flips', group: 'track', scope: 'track', runsIn: 'sidecar' },
+    { id: 'flip-track', title: 'Flip the whole track 180°', group: 'track', scope: 'track', runsIn: 'browser' },
+    { id: 'fix-flips', title: 'Fix 180° flips (single frames)', group: 'track', scope: 'track', runsIn: 'sidecar' },
     {
         id: 'align-heading-track',
         title: 'Align heading to motion (track)',
@@ -105,6 +106,7 @@ export const TOOLS: VfTool[] = [
 // Browser tools by id (run in host.tsx).
 export const BROWSER_TOOLS: Record<string, true> = {
     'rotate-90': true,
+    'flip-track': true,
     'sync-size-heading': true,
     'apply-orientation-all': true,
     'apply-box-all': true,

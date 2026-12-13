@@ -243,6 +243,7 @@
     not_configured: "Not set up on this server.",
     helper_not_running: "Needs the GPU helper, which isn't running.",
     no_gpu: "This computer has no GPU the helper can use.",
+    weights_missing: "The GPU helper is missing the detector weights. Ask whoever runs the server to add them.",
     not_served: {
       gpu: "The GPU helper here only connects to the cloud.",
       cloud: "The GPU helper here isn't connected to the cloud.",
@@ -1039,6 +1040,7 @@
     track_gap: "Hidden, then same track ID",
     occluded_check: "Occluded vs LiDAR",
     sparse: "Too few points",
+    points_outside: "Points outside the box",
     prelabel_hint: "Check first",
   };
 
@@ -1218,7 +1220,7 @@
       el("timingSummaryBadge").textContent = `${s.boxes} boxes`;
       showAlert(
         el("timingFeedback"),
-        `${s.boxes} boxes reviewed, ${fmt(s.total_s, 0)} s total (${s.visits} visits; ${s.glanced_boxes} glanced under ${s.min_reviewed_s} s excluded).`,
+        `${s.boxes} boxes reviewed, ${fmt(s.total_s, 0)} s total (${s.visits} visits; ${s.glanced_boxes} glanced under ${s.min_reviewed_s} s excluded).${s.work_s ? ` Active time in the job: ${seconds(s.work_s)}, drawing ${seconds(s.draw_s)} (${s.draws} times).` : ""}`,
         "ok",
       );
     } catch (err) {

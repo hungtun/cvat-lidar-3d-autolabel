@@ -125,6 +125,55 @@ class TestScore(unittest.TestCase):
         self.assertAlmostEqual(rep["Cuboid Accuracy"]["size_within_tolerance"], 0.75)
         self.assertAlmostEqual(rep["Size Consistency"]["tracks_over_5pct"], 0.5)
         self.assertAlmostEqual(rep["Taxonomy & Completeness"]["recall"], 0.8)
+        # Pairing the GT track with id 1 covers 3 of its 5 frames: 2 * 3 / (5 GT + 4 predicted boxes).
+        self.assertAlmostEqual(rep["Track ID & Interpolation"]["IDF1"], 0.6667, places=3)
+        self.assertAlmostEqual(rep["Track ID & Interpolation"]["MOTA"], 1 - (0 + 1 + 2) / 5)
+        self.assertEqual(rep["yaw_distribution"]["Car"][">=165 (~180)"], 0.25)
+        # Frames 0 and 1 need no work; frame 2 faces backwards, frame 3 is too long, frame 4 is missing.
+        self.assertEqual(rep["usable_boxes"]["strict"]["share_of_matched"], 0.5)
+        self.assertEqual(rep["usable_boxes"]["strict"]["share_of_gt"], 0.4)
+
+    def test_false_tracks_and_breakdowns(self) -> None:
+        gts = convert_scene([(f, [gt("car", 10, "a")]) for f in range(3)])
+        box = gts.frames[0][0]["box"]
+        near = np.tile(np.asarray(box[:3], dtype=np.float32), (7, 1))
+        preds = {f: [pred(10, 1), pred(30, 2)] for f in range(3)}   # id 2 never matches anything
+        s = GuidelineScore()
+        s.add_scene("s", preds, gts.frames, points_by_frame={f: near for f in range(3)}, condition="đêm")
+        rep = s.report()
+        self.assertEqual(rep["Track ID & Interpolation"]["false_tracks"], 1)
+        self.assertEqual(rep["Track ID & Interpolation"]["false_track_boxes"], 3)
+        self.assertEqual(rep["breakdown"]["range"]["0-20 m"]["precision"], 1.0)
+        self.assertEqual(rep["breakdown"]["range"]["20-40 m"]["gt"], 0)
+        self.assertEqual(rep["breakdown"]["points_in_gt_box"]["6-20"]["recall"], 1.0)
+        self.assertEqual(rep["breakdown"]["condition"]["đêm"]["gt"], 3)
+
+    def test_counts_per_object_and_walking_pedestrians(self) -> None:
+        # One parked car facing backwards on all 4 frames is one mistake, not 4.
+        gts = {f: [{"label": "Car", "box": [10.0, 0.0, 0.0, 4.5, 1.9, 1.6, 0.0], "track_id": 1, "occluded": False},
+                   {"label": "Car", "box": [10.0, 8.0, 0.0, 4.5, 1.9, 1.6, 0.0], "track_id": 2, "occluded": False},
+                   {"label": "Pedestrian", "box": [5.0 - f, 4.0, 0.0, 0.7, 0.7, 1.7, 0.0], "track_id": 3, "occluded": False},
+                   {"label": "Pedestrian", "box": [5.0 - 2 * f, -4.0, 0.0, 0.7, 0.7, 1.7, 0.0], "track_id": 4,
+                    "occluded": False}] for f in range(4)}
+        # The sensor drives 1 m per frame, so pedestrian 3 stands still and pedestrian 4 walks.
+        poses = {f: np.array([[1.0, 0, 0, f], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for f in range(4)}
+        preds = {}
+        for f, boxes in gts.items():
+            preds[f] = []
+            for g in boxes:
+                b = list(g["box"])
+                b[6] = np.pi if g["track_id"] == 1 else 0.5 if g["track_id"] == 3 else 0.0
+                preds[f].append(CuboidPrediction3D(
+                    cls_type=g["label"].lower(), cuboid_points=box7_to_cvat_cuboid16(np.array(b)), heading_points=None,
+                    confidence=0.9, track_id=g["track_id"], occluded=False, attributes={}))
+        s = GuidelineScore()
+        s.add_scene("s", preds, gts, poses_by_frame=poses)
+        rep = s.report()
+        car = rep["by_object"]["Car"]
+        self.assertEqual((car["objects"], car["found"], car["flipped_objects"], car["flipped_boxes"]), (2, 2, 1, 4))
+        self.assertEqual((car["size_ok_objects"], car["usable_strict_objects"]), (2, 1))
+        self.assertEqual(rep["pedestrian_heading"]["standing"]["15-75"], 1.0)
+        self.assertEqual(rep["pedestrian_heading"]["walking"]["<5"], 1.0)
 
 
 if __name__ == "__main__":

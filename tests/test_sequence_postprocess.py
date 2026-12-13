@@ -12,6 +12,7 @@ from app.modules.lidar_3d.sequence_postprocess import (
     boxes_conflict,
     calibrate_track_confidence,
     clean_barrier_tracks,
+    drop_low_score_tracks,
     filter_weak_tracks,
     postprocess_sequence,
     resolve_overlaps,
@@ -247,6 +248,34 @@ class TestNuScenesNativePostprocess(unittest.TestCase):
         self.assertIn("traffic_cone", cfg_nusc.use_mask_classes)
         self.assertFalse(cfg_nusc.fit_ground_tilt)
         self.assertNotIn("construction_vehicle", cfg_nusc.dense_large_length_classes)
+
+
+class TestLabellingThreshold(unittest.TestCase):
+    def setUp(self) -> None:
+        self.seq = {
+            f: [_pred("car", 10, 0, CAR, conf=0.6, tid=1), _pred("car", 30, 0, CAR, conf=0.3, tid=2),
+                _pred("pedestrian", 5, 5, PED, conf=0.3, tid=3)]
+            for f in range(8)
+        }
+        self.seq[0].append(_pred("car", 20, 9, CAR, conf=0.6, tid=4))   # seen once: 0.6 x sqrt(1 / 6) = 0.24
+
+    def test_whole_low_score_tracks_go(self) -> None:
+        out, tracks, boxes = drop_low_score_tracks(self.seq, {"car": 0.35})
+        self.assertEqual((tracks, boxes), (2, 9))
+        self.assertEqual({p.track_id for ps in out.values() for p in ps}, {1, 3})
+        # The confidences written to CVAT are left as they were.
+        self.assertEqual({p.confidence for ps in out.values() for p in ps if p.track_id == 1}, {0.6})
+
+    def test_no_threshold_changes_nothing(self) -> None:
+        out, tracks, boxes = drop_low_score_tracks(self.seq, {})
+        self.assertIs(out, self.seq)
+        self.assertEqual((tracks, boxes), (0, 0))
+
+    def test_boxes_without_a_track_are_scored_alone(self) -> None:
+        seq = {0: [_pred("car", 10, 0, CAR, conf=0.9), _pred("car", 20, 0, CAR, conf=0.2)]}
+        out, tracks, _ = drop_low_score_tracks(seq, {"car": 0.3})
+        self.assertEqual(tracks, 1)
+        self.assertEqual([p.confidence for p in out[0]], [0.9])
 
 
 if __name__ == "__main__":

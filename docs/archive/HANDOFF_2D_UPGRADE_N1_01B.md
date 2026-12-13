@@ -6,25 +6,20 @@
 # Handoff: Unified 10-Class 2D Upgrade (`YOLO26-seg`), Frustum 3D Tuning & N1-01B Evaluation
 
 - **Date:** 2026-12-10
-- **Repo / Branch / Base Commit:** `/Users/hung/hacker/VinUni/cvat-lidar-3d-autolabel` · `main` @ `a68966a` *(all work below is intentionally **uncommitted** in the working tree)*
+- **Repo / Branch / Base Commit:** this repository · `main` @ `a68966a` *(all work below is intentionally **uncommitted** in the working tree)*
 - **Target Topic:** `N1-01B` — *Cuboid từ bbox 2D chiếu sang LiDAR (frustum)* (KPIs: `Thời gian/cuboid`, `IoU 3D`, `Sai số orientation (yaw)`, plus `mAP`/`NDS_proxy`).
 - **Status:** Complete end-to-end (2D training → isolated caching → dual-table N1-01B benchmarking → 3D ablations & tuning → end-to-end auto-label push on all 10/10 local CVAT tasks `#70`–`#79` → Docker local CPU deployment + smoke test → all Colab sessions stopped at `0.00 CU/hr`).
 
 ---
 
-## 1. Hard Boundaries & Safety Rules (MUST OBEY)
+## 1. Working rules kept from this hand-off
 
-1. **NEVER `git commit` or `git push`** unless the user explicitly asks.
-2. **NEVER modify, delete, or stage these untracked user files:**
-   - `T019 – N1-01B Cuboid từ bbox 2D chiếu sang LiDAR (frustum).md`
-   - `T019_huong_de_xuat.html`
-   - `docs/~$ng_hop_tool_CVAT_VinFast.docx` (if present / Word lock file)
-3. **NEVER touch remote server `labdev.me`** — operate strictly on local CVAT (`http://localhost:8080`).
-4. **NEVER modify CVAT Project `#12` (`guideline GT`, Tasks `#80`–`#89`)** — strictly read-only ground truth reference.
-5. **NEVER overwrite baseline 2D cache** `datasets/nuscenes_cvat/cache/det2d` (the legacy 3-model baseline cache). Always use dedicated isolated cache directories with `--cache-only`.
-6. **Colab hygiene:** Always stop all Colab sessions immediately after any GPU task and verify `colab sessions` → `No active sessions` and `colab usage` → `Usage rate: 0.00/hr`. **Never use L4 for training** (user preference; T4/L4/A100 are fine for short inference caching/bridging).
-7. **Evaluation transparency:** Always clearly label Table 2 as **"Mô phỏng Guideline trên dữ liệu `nuScenes` (không phải dữ liệu VinFast thật)"**.
-8. **No `mini_val` overfitting:** Always screen ablations & tune hyperparameters strictly on `mini_train` (323f), and only validate final candidates on held-out `mini_val` (81f).
+(The rules of the working session itself, such as which local files and servers not to touch, are left out.)
+
+1. **NEVER overwrite baseline 2D cache** `datasets/nuscenes_cvat/cache/det2d` (the legacy 3-model baseline cache). Always use dedicated isolated cache directories with `--cache-only`.
+2. **Colab hygiene:** Always stop all Colab sessions immediately after any GPU task and verify `colab sessions` → `No active sessions` and `colab usage` → `Usage rate: 0.00/hr`. **Never use L4 for training** (user preference; T4/L4/A100 are fine for short inference caching/bridging).
+3. **Evaluation transparency:** Always clearly label Table 2 as **"Mô phỏng Guideline trên dữ liệu `nuScenes` (không phải dữ liệu VinFast thật)"**.
+4. **No `mini_val` overfitting:** Always screen ablations & tune hyperparameters strictly on `mini_train` (323f), and only validate final candidates on held-out `mini_val` (81f).
 
 ---
 

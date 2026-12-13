@@ -288,6 +288,19 @@ class ReviewLogTests(unittest.TestCase):
         self.assertEqual((s["boxes"], s["glanced_boxes"]), (2, 1))
         self.assertEqual(s["accepted_without_edit"], 0.5)
 
+    def test_draw_and_work_time_stay_out_of_the_per_box_numbers(self) -> None:
+        from app.pipeline.review_log import _clean, summarize
+
+        rows = [_clean(r) for r in (
+            {"job_id": 1, "frame": 0, "server_id": 1, "source": "manual", "duration_ms": 8000, "edits": 1},
+            {"job_id": 1, "frame": 0, "kind": "draw", "client_id": None, "duration_ms": 4000},
+            {"job_id": 1, "frame": 0, "kind": "work", "client_id": None, "duration_ms": 30000},
+            {"job_id": 1, "frame": 1, "kind": "work", "client_id": None, "duration_ms": 15000},
+        )]
+        s = summarize(rows)
+        self.assertEqual((s["visits"], s["boxes"], s["median_s"]), (1, 1, 8.0))
+        self.assertEqual((s["draws"], s["draw_s"], s["work_s"]), (1, 4.0, 45.0))
+
     def test_api_stores_entries_and_exports_csv(self) -> None:
         import tempfile
         from pathlib import Path

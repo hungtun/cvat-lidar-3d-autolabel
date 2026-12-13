@@ -96,6 +96,14 @@ class OcclusionConfig:
     clash_ios: float = 0.4
     # Use C1 cubic Hermite spline (from endpoint world velocities) for moving tracks instead of straight lines.
     use_hermite: bool = False
+    # Rescue links for these classes (docs/EXPERIMENT_LOG.md K.20): a piece that starts at most
+    # `rescue_max_gap_frames` after another ends, within `rescue_gate_m` of where it was heading and of nearly the
+    # same size, is the same object even when the axis or the speed gate above refuses it (one of the pieces had the
+    # wrong axis, often a far car seen end-on). Taken after the normal links, only with no rival nearly as close.
+    rescue_classes: Tuple[str, ...] = ()
+    rescue_max_gap_frames: int = 1
+    rescue_gate_m: float = 2.5
+    rescue_max_size_ratio: float = 1.15
 
     def speed_slack(self, fast_mpf: float) -> float:
         """How much two pieces' velocities (m per frame) may differ, the faster one going ``fast_mpf``."""
@@ -218,6 +226,39 @@ def _runs(pieces: Mapping[int, _Piece]) -> List[_Piece]:
     return runs
 
 
+RESCUE_COST = 5e5   # after every normal link, before the tracker's own links (1e6)
+
+
+def _rescue_links(runs: List[_Piece], links: List[Tuple[float, int, int]], cfg: OcclusionConfig) -> List[Tuple[float, int, int]]:
+    """Links the normal gates refused between pieces of a rescue class (see ``OcclusionConfig.rescue_classes``)."""
+    if not cfg.rescue_classes:
+        return []
+    normal = {(ia, ib) for cost, ia, ib in links if cost < 1e6}
+    cands = []
+    for ia, a in enumerate(runs):
+        if a.cls not in cfg.rescue_classes:
+            continue
+        va = _velocity(a.world, [r[0] for r in a.rows], at_end=True)
+        size_a = np.median(np.asarray([w[3:6] for w in a.world]), axis=0)
+        for ib, b in enumerate(runs):
+            gap = b.first - a.last - 1
+            if b.cls != a.cls or gap < 0 or gap > cfg.rescue_max_gap_frames or (ia, ib) in normal or a.tid == b.tid:
+                continue
+            size_b = np.median(np.asarray([w[3:6] for w in b.world]), axis=0)
+            if float(np.max(np.maximum(size_a, size_b) / np.maximum(np.minimum(size_a, size_b), 1e-3))) > cfg.rescue_max_size_ratio:
+                continue
+            heading = a.world[-1][:2] + (va * (gap + 1) if va is not None else 0.0)
+            dist = float(np.linalg.norm(heading - b.world[0][:2]))
+            if dist <= cfg.rescue_gate_m:
+                cands.append((dist, ia, ib))
+    out = []
+    for dist, ia, ib in cands:
+        rivals = [d for d, xa, xb in cands if (xa == ia or xb == ib) and (xa, xb) != (ia, ib)]
+        if all(d >= 1.5 * dist + 0.3 for d in rivals):
+            out.append((RESCUE_COST + dist, ia, ib))
+    return out
+
+
 def stitch_track_pieces(
     preds_by_frame: Mapping[int, List[CuboidPrediction3D]],
     poses: Mapping[int, Optional[np.ndarray]],
@@ -248,11 +289,12 @@ def stitch_track_pieces(
                 links.append((cost + cfg.stitch_gap_penalty_m * gap, ia, ib))
             if own:
                 links.append((1e6 + gap, ia, ib))  # the tracker's link: kept when nothing better claims its ends
+    links += _rescue_links(runs, links, cfg)
     # Ambiguous links (another candidate nearly as good at either end) are dropped before choosing.
     best_out: Dict[int, List[float]] = {}
     best_in: Dict[int, List[float]] = {}
     for cost, ia, ib in links:
-        if cost < 1e6:
+        if cost < RESCUE_COST:
             best_out.setdefault(ia, []).append(cost)
             best_in.setdefault(ib, []).append(cost)
 
@@ -267,7 +309,7 @@ def stitch_track_pieces(
     nxt: Dict[int, int] = {}
     prev: Dict[int, int] = {}
     for cost, ia, ib in sorted(links):
-        if ia in nxt or ib in prev or (cost < 1e6 and not clear(cost, ia, ib)):
+        if ia in nxt or ib in prev or (cost < RESCUE_COST and not clear(cost, ia, ib)):
             continue
         nxt[ia], prev[ib] = ib, ia
 

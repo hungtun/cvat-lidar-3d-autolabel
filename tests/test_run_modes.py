@@ -230,6 +230,32 @@ class BridgeFindGpuTest(unittest.TestCase):
                          "no_gpu_free")
         self.assertEqual(bridge.warm_error_code(RuntimeError("Failed preloading")), "start_failed")
 
+    def test_a_restarted_bridge_stops_the_old_session_and_tells_a_missing_sign_in(self) -> None:
+        bridge = _load_bridge()
+        runner = self._runner(bridge)
+        runner.release_leftover_session()
+        runner._run_cli.assert_called_once_with(["stop", "-s", "t"], timeout=60.0)
+        self.assertEqual(runner.status()["state"], "off")
+        runner._run_cli.side_effect = RuntimeError("Command failed (1): colab stop\nno such session")
+        runner.release_leftover_session()
+        self.assertEqual(runner.status()["state"], "off")
+        runner._run_cli.side_effect = PermissionError("Colab CLI auth expired")
+        runner.release_leftover_session()
+        status = runner.status()
+        self.assertEqual((status["state"], status["error"]), ("failed", "sign_in_expired"))
+
+    def test_a_colab_bridge_without_weights_says_so(self) -> None:
+        bridge = _load_bridge()
+        runner = bridge.MultiTargetRunner(local_factory=None, local_device=None, colab=None,
+                                          colab_reason=bridge.WEIGHTS_MISSING)
+        env = {"AUTOLABEL_DET2D_REMOTE_URL": "http://h:8777"}
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch(
+            "app.modules.lidar_3d.det2d_remote_client.RemoteDet2DClient.health", return_value=runner.status()
+        ):
+            modes = {m["id"]: m for m in rm.describe_run_modes()["modes"]}
+        self.assertEqual(modes["cloud"]["reason"], rm.NO_WEIGHTS)
+        self.assertEqual(modes["gpu"]["reason"], rm.NO_GPU)
+
     def test_warm_route(self) -> None:
         from fastapi.testclient import TestClient
 

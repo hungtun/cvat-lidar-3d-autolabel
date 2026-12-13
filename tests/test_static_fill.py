@@ -262,6 +262,16 @@ class TestOrientStandingTracks(unittest.TestCase):
         for yaw in self._world_yaws(out, poses):
             self.assertAlmostEqual(yaw, 0.0, places=4)
 
+    def test_one_badly_placed_box_does_not_hide_a_parked_car(self) -> None:
+        for quantile, expected in ((1.0, 0), (0.5, 3)):
+            preds, pts, poses = self._scene(front_sign=1.0)
+            b = np.asarray(cvat_cuboid_to_box7(preds[1][0].cuboid_points), dtype=np.float64)
+            b[0] += 1.5
+            preds[1] = [_pred(b, tid=7)]
+            _out, turned = orient_standing_tracks(preds, pts, poses, [], ShapeHeadingConfig(spread_quantile=quantile),
+                                                  camera_classes=["car"], camera_vote=lambda r: [0.1] * len(r))
+            self.assertEqual(turned, expected, quantile)
+
     def test_leaves_moving_sparse_and_other_class_tracks(self) -> None:
         for kw, classes in (({"moving": True}, ["car"]), ({"n_pts": 3}, ["car"]), ({}, ["truck"])):
             preds, pts, poses = self._scene(front_sign=-1.0, **kw)

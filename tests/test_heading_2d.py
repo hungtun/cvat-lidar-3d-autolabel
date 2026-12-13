@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import tempfile
 import unittest
@@ -11,12 +12,15 @@ import numpy as np
 import torch
 
 from app.modules.lidar_3d.heading_2d_model import (
+    HEADING_2D_CLASSES,
+    HEADING_SIZE_CLASSES,
     INPUT_SIZE,
     NUM_AZ_BINS,
     LetterboxHeading2DVoter,
     alloc_from_letterbox_outputs,
     build_heading_2d_torch,
     compute_heading_2d_loss,
+    compute_size_res_loss,
     export_heading_2d_onnx,
     letterbox_rgb,
     p_front_from_letterbox_probs,
@@ -26,6 +30,9 @@ from app.modules.lidar_3d.heading_2d_model import (
 from app.modules.lidar_3d.heading_camera import resolve_camera_heading_voter
 from app.modules.lidar_3d.nuscenes_profile import NuScenesCameraCalib, NuScenesFrameCalib, wrap_angle
 
+
+# The serving image has onnxruntime but not onnx, which only the export to ONNX needs.
+HAS_ONNX = importlib.util.find_spec("onnx") is not None
 
 class TestHeading2DModel(unittest.TestCase):
     def test_letterbox_preserves_full_vehicle_aspect_ratio(self) -> None:
@@ -55,6 +62,33 @@ class TestHeading2DModel(unittest.TestCase):
             dec = alloc_from_letterbox_outputs(probs[None, :])
             self.assertLess(abs(wrap_angle(float(dec[0]) - angle)), 0.05)
 
+    @unittest.skipUnless(HAS_ONNX, "onnx is only needed to train and export: pip install -r requirements-dev.txt")
+    def test_size_output_starts_at_the_prior_and_the_voter_still_reads_the_model(self) -> None:
+        torch.manual_seed(3)
+        kw = dict(num_aux_classes=len(HEADING_SIZE_CLASSES), with_size=True)
+        model = build_heading_2d_torch(backbone="mobilenet_v3_large", pretrained=False, **kw).eval()
+        self.assertEqual(HEADING_SIZE_CLASSES[: len(HEADING_2D_CLASSES)], HEADING_2D_CLASSES)
+        with torch.no_grad():
+            size_res = model(torch.zeros(2, 3, INPUT_SIZE, INPUT_SIZE))[2]
+        self.assertEqual(tuple(size_res.shape), (2, len(HEADING_SIZE_CLASSES), 3))
+        self.assertEqual(float(size_res.abs().max()), 0.0)
+
+        cls_idx = torch.tensor([0, 7])
+        pred = torch.zeros(2, 8, 3)
+        pred[0, 1] = 9.0  # another class's row is ignored
+        self.assertEqual(float(compute_size_res_loss(pred, torch.zeros(2, 3), cls_idx)), 0.0)
+
+        crop = np.full((40, 90, 3), 90, dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as tmp:
+            onnx_path = export_heading_2d_onnx(model, Path(tmp) / "m.onnx")
+            pt_path = Path(tmp) / "m.pt"
+            torch.save({"model_state_dict": model.state_dict(), "backbone": "mobilenet_v3_large"}, pt_path)
+            a = LetterboxHeading2DVoter(onnx_path).azimuth_probs([crop])
+            b = LetterboxHeading2DVoter(pt_path, device="cpu").azimuth_probs([crop])
+        self.assertEqual(a.shape, (1, NUM_AZ_BINS))
+        np.testing.assert_allclose(a, b, atol=1e-3)
+
+    @unittest.skipUnless(HAS_ONNX, "onnx is only needed to train and export: pip install -r requirements-dev.txt")
     def test_train_step_onnx_export_and_voter_dropin(self) -> None:
         torch.manual_seed(3)
         model = build_heading_2d_torch(backbone="mobilenet_v3_large", pretrained=False)

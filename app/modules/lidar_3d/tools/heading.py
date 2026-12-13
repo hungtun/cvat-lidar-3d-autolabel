@@ -1,5 +1,5 @@
 """Heading against motion: Align heading to motion, Check heading (this frame), and the track versions'
-shared parts (docs/VINFAST_TOOLS_PLAN.md, phases 4 and 6).
+shared parts (docs/BAO_CAO_HE_THONG.md, section 5.2).
 
 Motion comes from the object's box on the neighbouring frames, in global coordinates (the ego moves): a
 straight line fitted to the centres within ``half_window`` frames. Under ``min_speed`` m/s (about 1 m/s) the

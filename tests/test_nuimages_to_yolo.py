@@ -280,7 +280,10 @@ class TestConvertSplit(unittest.TestCase):
             cv2.imwrite(str(extra / "images" / "b0.jpg"), np.full((h, w, 3), 100, dtype=np.uint8))
             (extra / "labels" / "b0.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
 
-            mini_log = Path(__file__).resolve().parents[1] / "datasets" / "nuscenes" / "v1.0-mini" / "log.json"
+            # A nuScenes-style log.json (the real v1.0-mini table is not in git); the drive below is the one the
+            # "sd_leak" image comes from, so it must be excluded.
+            mini_log = Path(tmp) / "nuscenes_log.json"
+            mini_log.write_text(json.dumps([{"token": "l0", "logfile": "n015-2018-11-21-19-38-26+0800"}]), encoding="utf-8")
             exclude = load_logfiles([mini_log])
             self.assertIn("n015-2018-11-21-19-38-26+0800", exclude)
 

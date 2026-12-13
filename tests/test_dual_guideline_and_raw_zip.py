@@ -32,6 +32,7 @@ from app.modules.lidar_3d.pose_frustum_runner import CuboidPrediction3D
 from app.modules.lidar_3d.tools.pointcloud_cache import PointCloudCache, parse_frame
 from app.server import PlatformContainer, create_app
 from tests.mock_cvat_server import MockCVATServer, MockCVATState
+from tests.placeholder_weights import placeholder_weight_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,7 +96,7 @@ class DualGuidelineTests(unittest.TestCase):
 
     def test_preflight_checks_10_vs_8_labels(self) -> None:
         adapter = Lidar3DDetectionAdapter()
-        local_models = LocalModelManager(load_settings(root_dir=PROJECT_ROOT))
+        local_models = LocalModelManager(self.enterContext(placeholder_weight_settings()))
         nusc_task = _task_meta(list(NUSC_DET_CLASSES))
         vf_task = _task_meta(["Car", "Truck", "Trailer", "Bus", "Construction_vehicle", "Pedestrian", "Two_wheels", "Barrier"])
 

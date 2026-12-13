@@ -12,3 +12,7 @@ services:
       - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/app:/app/app:ro"
       - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/pose_frustum:/app/pose_frustum:ro"
       - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/datasets:/app/datasets:ro"
+  cvat_det2d_bridge:
+    volumes:
+      - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/scripts/colab_gpu_bridge.py:/app/scripts/colab_gpu_bridge.py:ro"
+      - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/app/modules/lidar_3d/det2d_remote_worker.py:/app/app/modules/lidar_3d/det2d_remote_worker.py:ro"

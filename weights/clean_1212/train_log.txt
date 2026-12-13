@@ -1,0 +1,2019 @@
+
+$ /usr/bin/python3 -c 'import cvat_sdk' 2>/dev/null || /usr/bin/python3 -m pip install -q cvat-sdk==2.82.0
+
+$ /usr/bin/python3 -c 'import onnx' 2>/dev/null || /usr/bin/python3 -m pip install -q onnx
+
+$ /usr/bin/python3 -c 'import onnxruntime' 2>/dev/null || /usr/bin/python3 -m pip install -q onnxruntime
+
+$ /usr/bin/python3 -c 'import onnxscript' 2>/dev/null || /usr/bin/python3 -m pip install -q onnxscript
+
+$ curl -fsSL --retry 5 https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval_meta.tgz | tar -xz -C /content/nuscenes
+
+$ /usr/bin/python3 -c 'import nuscenes' 2>/dev/null || pip install -q --no-deps nuscenes-devkit
+train 535 | early stopping 92 | held out 156 | left out for sharing a drive 67
+evaluation subset: 50 scenes of 16 drives
+nuImages metadata not given (--nuimages): overlap with the 2D detector's training data NOT checked
+=== STAGE_OK:check ===
+
+$ /usr/bin/python3 -c 'import cvat_sdk' 2>/dev/null || /usr/bin/python3 -m pip install -q cvat-sdk==2.82.0
+
+$ /usr/bin/python3 -c 'import onnx' 2>/dev/null || /usr/bin/python3 -m pip install -q onnx
+
+$ /usr/bin/python3 -c 'import onnxruntime' 2>/dev/null || /usr/bin/python3 -m pip install -q onnxruntime
+
+$ /usr/bin/python3 -c 'import onnxscript' 2>/dev/null || /usr/bin/python3 -m pip install -q onnxscript
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval01_blobs.tgz
+[#a41d9c 160KiB/29GiB(0%) CN:16 DL:433KiB ETA:19h45m24s]
+[#a41d9c 43MiB/29GiB(0%) CN:16 DL:31MiB ETA:15m48s]
+[#a41d9c 433MiB/29GiB(1%) CN:16 DL:183MiB ETA:2m42s]
+[#a41d9c 853MiB/29GiB(2%) CN:16 DL:254MiB ETA:1m55s]
+[#a41d9c 1.2GiB/29GiB(4%) CN:16 DL:294MiB ETA:1m37s]
+[#a41d9c 1.6GiB/29GiB(5%) CN:16 DL:319MiB ETA:1m28s]
+[#a41d9c 2.0GiB/29GiB(7%) CN:16 DL:335MiB ETA:1m23s]
+[#a41d9c 2.4GiB/29GiB(8%) CN:16 DL:349MiB ETA:1m18s]
+[#a41d9c 2.9GiB/29GiB(9%) CN:16 DL:358MiB ETA:1m15s]
+[#a41d9c 3.3GiB/29GiB(11%) CN:16 DL:366MiB ETA:1m12s]
+[#a41d9c 3.7GiB/29GiB(12%) CN:16 DL:411MiB ETA:1m3s]
+[#a41d9c 4.1GiB/29GiB(13%) CN:16 DL:423MiB ETA:1m1s]
+[#a41d9c 4.2GiB/29GiB(14%) CN:16 DL:367MiB ETA:1m10s]
+[#a41d9c 4.3GiB/29GiB(14%) CN:16 DL:333MiB ETA:1m16s]
+[#a41d9c 4.7GiB/29GiB(16%) CN:16 DL:336MiB ETA:1m14s]
+[#a41d9c 5.2GiB/29GiB(17%) CN:16 DL:338MiB ETA:1m13s]
+[#a41d9c 5.7GiB/29GiB(19%) CN:16 DL:346MiB ETA:1m9s]
+[#a41d9c 6.2GiB/29GiB(21%) CN:16 DL:358MiB ETA:1m6s]
+[#a41d9c 6.7GiB/29GiB(22%) CN:16 DL:368MiB ETA:1m2s]
+[#a41d9c 7.1GiB/29GiB(24%) CN:16 DL:362MiB ETA:1m2s]
+[#a41d9c 7.1GiB/29GiB(24%) CN:16 DL:316MiB ETA:1m12s]
+[#a41d9c 7.4GiB/29GiB(25%) CN:16 DL:361MiB ETA:1m2s]
+[#a41d9c 7.8GiB/29GiB(26%) CN:16 DL:373MiB ETA:58s]
+[#a41d9c 8.3GiB/29GiB(28%) CN:16 DL:383MiB ETA:56s]
+[#a41d9c 8.8GiB/29GiB(30%) CN:16 DL:389MiB ETA:54s]
+[#a41d9c 9.3GiB/29GiB(31%) CN:16 DL:392MiB ETA:52s]
+[#a41d9c 9.7GiB/29GiB(33%) CN:16 DL:382MiB ETA:52s]
+[#a41d9c 9.9GiB/29GiB(33%) CN:16 DL:325MiB ETA:1m1s]
+[#a41d9c 9.9GiB/29GiB(33%) CN:16 DL:344MiB ETA:57s]
+[#a41d9c 10GiB/29GiB(35%) CN:16 DL:363MiB ETA:53s]
+[#a41d9c 11GiB/29GiB(37%) CN:16 DL:386MiB ETA:48s]
+[#a41d9c 11GiB/29GiB(39%) CN:16 DL:388MiB ETA:47s]
+[#a41d9c 11GiB/29GiB(40%) CN:16 DL:390MiB ETA:45s]
+[#a41d9c 12GiB/29GiB(42%) CN:16 DL:384MiB ETA:45s]
+[#a41d9c 12GiB/29GiB(43%) CN:16 DL:367MiB ETA:46s]
+[#a41d9c 12GiB/29GiB(43%) CN:16 DL:335MiB ETA:50s]
+[#a41d9c 13GiB/29GiB(44%) CN:16 DL:344MiB ETA:48s]
+[#a41d9c 13GiB/29GiB(45%) CN:16 DL:394MiB ETA:41s]
+[#a41d9c 13GiB/29GiB(47%) CN:16 DL:408MiB ETA:38s]
+[#a41d9c 14GiB/29GiB(49%) CN:16 DL:409MiB ETA:37s]
+[#a41d9c 14GiB/29GiB(50%) CN:16 DL:399MiB ETA:37s]
+[#a41d9c 15GiB/29GiB(51%) CN:16 DL:374MiB ETA:39s]
+[#a41d9c 15GiB/29GiB(52%) CN:16 DL:344MiB ETA:41s]
+[#a41d9c 15GiB/29GiB(53%) CN:16 DL:333MiB ETA:42s]
+[#a41d9c 16GiB/29GiB(54%) CN:16 DL:345MiB ETA:39s]
+[#a41d9c 16GiB/29GiB(56%) CN:16 DL:381MiB ETA:34s]
+[#a41d9c 16GiB/29GiB(57%) CN:16 DL:406MiB ETA:31s]
+[#a41d9c 17GiB/29GiB(58%) CN:16 DL:387MiB ETA:32s]
+[#a41d9c 17GiB/29GiB(58%) CN:16 DL:349MiB ETA:35s]
+[#a41d9c 17GiB/29GiB(59%) CN:16 DL:319MiB ETA:37s]
+[#a41d9c 18GiB/29GiB(61%) CN:16 DL:331MiB ETA:35s]
+[#a41d9c 18GiB/29GiB(63%) CN:16 DL:358MiB ETA:30s]
+[#a41d9c 19GiB/29GiB(64%) CN:16 DL:386MiB ETA:27s]
+[#a41d9c 19GiB/29GiB(65%) CN:16 DL:377MiB ETA:27s]
+[#a41d9c 19GiB/29GiB(66%) CN:16 DL:345MiB ETA:29s]
+[#a41d9c 19GiB/29GiB(67%) CN:16 DL:317MiB ETA:31s]
+[#a41d9c 20GiB/29GiB(68%) CN:16 DL:331MiB ETA:28s]
+[#a41d9c 20GiB/29GiB(70%) CN:16 DL:360MiB ETA:24s]
+ *** Download Progress Summary as of Sat Dec 12 11:07:54 2026 *** 
+===============================================================================
+[#a41d9c 20GiB/29GiB(70%) CN:16 DL:188MiB ETA:46s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#a41d9c 20GiB/29GiB(70%) CN:16 DL:188MiB ETA:46s]
+[#a41d9c 21GiB/29GiB(72%) CN:16 DL:214MiB ETA:38s]
+[#a41d9c 21GiB/29GiB(74%) CN:16 DL:245MiB ETA:31s]
+[#a41d9c 22GiB/29GiB(75%) CN:16 DL:265MiB ETA:27s]
+[#a41d9c 22GiB/29GiB(77%) CN:16 DL:262MiB ETA:26s]
+[#a41d9c 23GiB/29GiB(78%) CN:16 DL:261MiB ETA:24s]
+[#a41d9c 23GiB/29GiB(80%) CN:16 DL:471MiB ETA:12s]
+[#a41d9c 23GiB/29GiB(81%) CN:16 DL:462MiB ETA:12s]
+[#a41d9c 24GiB/29GiB(82%) CN:16 DL:443MiB ETA:11s]
+[#a41d9c 24GiB/29GiB(83%) CN:16 DL:415MiB ETA:12s]
+[#a41d9c 24GiB/29GiB(83%) CN:16 DL:394MiB ETA:12s]
+[#a41d9c 25GiB/29GiB(85%) CN:16 DL:388MiB ETA:11s]
+[#a41d9c 25GiB/29GiB(86%) CN:16 DL:387MiB ETA:10s]
+[#a41d9c 26GiB/29GiB(88%) CN:16 DL:388MiB ETA:8s]
+[#a41d9c 26GiB/29GiB(89%) CN:16 DL:385MiB ETA:7s]
+[#a41d9c 26GiB/29GiB(90%) CN:16 DL:348MiB ETA:8s]
+[#a41d9c 26GiB/29GiB(90%) CN:16 DL:314MiB ETA:9s]
+[#a41d9c 27GiB/29GiB(91%) CN:16 DL:311MiB ETA:7s]
+[#a41d9c 27GiB/29GiB(93%) CN:16 DL:328MiB ETA:6s]
+[#a41d9c 27GiB/29GiB(94%) CN:16 DL:355MiB ETA:4s]
+[#a41d9c 28GiB/29GiB(96%) CN:16 DL:382MiB ETA:2s]
+[#a41d9c 28GiB/29GiB(98%) CN:16 DL:385MiB ETA:1s]
+[#a41d9c 29GiB/29GiB(99%) CN:16 DL:377MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+a41d9c|OK  |   350MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=120 (skipped=280) | frustums=2131 | heading_crops=982
+[train] scenes 20/67 | frames=120 (skipped=678) | frustums=2131 | heading_crops=982
+[train] scenes 30/67 | frames=120 (skipped=1080) | frustums=2131 | heading_crops=982
+[train] scenes 40/67 | frames=120 (skipped=1484) | frustums=2131 | heading_crops=982
+[train] scenes 50/67 | frames=120 (skipped=1890) | frustums=2131 | heading_crops=982
+[train] scenes 60/67 | frames=120 (skipped=2294) | frustums=2131 | heading_crops=982
+[train] scenes 67/67 | frames=120 (skipped=2578) | frustums=2131 | heading_crops=982
+[train] scenes 10/66 | frames=120 (skipped=279) | frustums=1533 | heading_crops=830
+[train] scenes 20/66 | frames=120 (skipped=675) | frustums=1533 | heading_crops=830
+[train] scenes 30/66 | frames=120 (skipped=1075) | frustums=1533 | heading_crops=830
+[train] scenes 40/66 | frames=120 (skipped=1479) | frustums=1533 | heading_crops=830
+[train] scenes 50/66 | frames=120 (skipped=1884) | frustums=1533 | heading_crops=830
+[train] scenes 60/66 | frames=120 (skipped=2286) | frustums=1533 | heading_crops=830
+[train] scenes 66/66 | frames=120 (skipped=2527) | frustums=1533 | heading_crops=830
+[train] scenes 10/67 | frames=160 (skipped=239) | frustums=6255 | heading_crops=1691
+[train] scenes 20/67 | frames=160 (skipped=636) | frustums=6255 | heading_crops=1691
+[train] scenes 30/67 | frames=160 (skipped=1037) | frustums=6255 | heading_crops=1691
+[train] scenes 40/67 | frames=160 (skipped=1444) | frustums=6255 | heading_crops=1691
+[train] scenes 50/67 | frames=160 (skipped=1852) | frustums=6255 | heading_crops=1691
+[train] scenes 60/67 | frames=160 (skipped=2255) | frustums=6255 | heading_crops=1691
+[train] scenes 67/67 | frames=160 (skipped=2537) | frustums=6255 | heading_crops=1691
+[train] scenes 10/67 | frames=159 (skipped=238) | frustums=8411 | heading_crops=2717
+[train] scenes 20/67 | frames=159 (skipped=635) | frustums=8411 | heading_crops=2717
+[train] scenes 30/67 | frames=159 (skipped=1038) | frustums=8411 | heading_crops=2717
+[train] scenes 40/67 | frames=159 (skipped=1441) | frustums=8411 | heading_crops=2717
+[train] scenes 50/67 | frames=159 (skipped=1847) | frustums=8411 | heading_crops=2717
+[train] scenes 60/67 | frames=159 (skipped=2249) | frustums=8411 | heading_crops=2717
+[train] scenes 67/67 | frames=159 (skipped=2532) | frustums=8411 | heading_crops=2717
+[train] scenes 10/67 | frames=160 (skipped=237) | frustums=2683 | heading_crops=1319
+[train] scenes 20/67 | frames=160 (skipped=636) | frustums=2683 | heading_crops=1319
+[train] scenes 30/67 | frames=160 (skipped=1035) | frustums=2683 | heading_crops=1319
+[train] scenes 40/67 | frames=160 (skipped=1442) | frustums=2683 | heading_crops=1319
+[train] scenes 50/67 | frames=160 (skipped=1846) | frustums=2683 | heading_crops=1319
+[train] scenes 60/67 | frames=160 (skipped=2250) | frustums=2683 | heading_crops=1319
+[train] scenes 67/67 | frames=160 (skipped=2535) | frustums=2683 | heading_crops=1319
+[train] scenes 10/67 | frames=158 (skipped=239) | frustums=4086 | heading_crops=1605
+[train] scenes 20/67 | frames=158 (skipped=638) | frustums=4086 | heading_crops=1605
+[train] scenes 30/67 | frames=158 (skipped=1039) | frustums=4086 | heading_crops=1605
+[train] scenes 40/67 | frames=158 (skipped=1448) | frustums=4086 | heading_crops=1605
+[train] scenes 50/67 | frames=158 (skipped=1852) | frustums=4086 | heading_crops=1605
+[train] scenes 60/67 | frames=158 (skipped=2253) | frustums=4086 | heading_crops=1605
+[train] scenes 67/67 | frames=158 (skipped=2537) | frustums=4086 | heading_crops=1605
+[train] scenes 10/67 | frames=159 (skipped=237) | frustums=4601 | heading_crops=1283
+[train] scenes 20/67 | frames=159 (skipped=636) | frustums=4601 | heading_crops=1283
+[train] scenes 30/67 | frames=159 (skipped=1037) | frustums=4601 | heading_crops=1283
+[train] scenes 40/67 | frames=159 (skipped=1444) | frustums=4601 | heading_crops=1283
+[train] scenes 50/67 | frames=159 (skipped=1847) | frustums=4601 | heading_crops=1283
+[train] scenes 60/67 | frames=159 (skipped=2249) | frustums=4601 | heading_crops=1283
+[train] scenes 67/67 | frames=159 (skipped=2530) | frustums=4601 | heading_crops=1283
+[train] scenes 10/67 | frames=159 (skipped=239) | frustums=4751 | heading_crops=1994
+[train] scenes 20/67 | frames=159 (skipped=630) | frustums=4751 | heading_crops=1994
+[train] scenes 30/67 | frames=159 (skipped=1030) | frustums=4751 | heading_crops=1994
+[train] scenes 40/67 | frames=159 (skipped=1435) | frustums=4751 | heading_crops=1994
+[train] scenes 50/67 | frames=159 (skipped=1842) | frustums=4751 | heading_crops=1994
+[train] scenes 60/67 | frames=159 (skipped=2242) | frustums=4751 | heading_crops=1994
+[train] scenes 67/67 | frames=159 (skipped=2526) | frustums=4751 | heading_crops=1994
+[val] scenes 10/12 | frames=119 (skipped=281) | frustums=2361 | heading_crops=1351
+[val] scenes 12/12 | frames=119 (skipped=361) | frustums=2361 | heading_crops=1351
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (110.6s)
+[val] scenes 10/11 | frames=119 (skipped=283) | frustums=2631 | heading_crops=1907
+[val] scenes 11/11 | frames=119 (skipped=323) | frustums=2631 | heading_crops=1907
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (112.8s)
+[val] scenes 10/11 | frames=119 (skipped=283) | frustums=3085 | heading_crops=1619
+[val] scenes 11/11 | frames=119 (skipped=324) | frustums=3085 | heading_crops=1619
+[val] scenes 10/11 | frames=118 (skipped=282) | frustums=2780 | heading_crops=3029
+[val] scenes 11/11 | frames=118 (skipped=322) | frustums=2780 | heading_crops=3029
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (113.5s)
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (113.5s)
+[val] scenes 10/12 | frames=118 (skipped=283) | frustums=2173 | heading_crops=1554
+[val] scenes 12/12 | frames=118 (skipped=363) | frustums=2173 | heading_crops=1554
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (116.3s)
+[val] scenes 10/11 | frames=119 (skipped=280) | frustums=1810 | heading_crops=1531
+[val] scenes 11/11 | frames=119 (skipped=320) | frustums=1810 | heading_crops=1531
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (128.4s)
+[val] scenes 10/12 | frames=157 (skipped=243) | frustums=2831 | heading_crops=3054
+[val] scenes 12/12 | frames=157 (skipped=324) | frustums=2831 | heading_crops=3054
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (129.3s)
+[val] scenes 10/12 | frames=119 (skipped=281) | frustums=1769 | heading_crops=1355
+[val] scenes 12/12 | frames=119 (skipped=361) | frustums=1769 | heading_crops=1355
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (130.8s)
+[blob 01/10] 408 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval02_blobs.tgz
+[#edbc7d 156MiB/28GiB(0%) CN:16 DL:447MiB ETA:1m3s]
+[#edbc7d 721MiB/28GiB(2%) CN:16 DL:538MiB ETA:52s]
+[#edbc7d 1.2GiB/28GiB(4%) CN:16 DL:544MiB ETA:50s]
+[#edbc7d 1.7GiB/28GiB(6%) CN:16 DL:546MiB ETA:49s]
+[#edbc7d 2.2GiB/28GiB(8%) CN:16 DL:546MiB ETA:48s]
+[#edbc7d 2.6GiB/28GiB(9%) CN:16 DL:517MiB ETA:50s]
+[#edbc7d 3.0GiB/28GiB(10%) CN:16 DL:487MiB ETA:52s]
+[#edbc7d 3.0GiB/28GiB(10%) CN:16 DL:431MiB ETA:59s]
+[#edbc7d 3.1GiB/28GiB(11%) CN:16 DL:389MiB ETA:1m5s]
+[#edbc7d 3.6GiB/28GiB(12%) CN:16 DL:401MiB ETA:1m2s]
+[#edbc7d 4.1GiB/28GiB(14%) CN:16 DL:395MiB ETA:1m1s]
+[#edbc7d 4.5GiB/28GiB(16%) CN:16 DL:389MiB ETA:1m1s]
+[#edbc7d 5.0GiB/28GiB(18%) CN:16 DL:386MiB ETA:1m]
+[#edbc7d 5.4GiB/28GiB(19%) CN:16 DL:369MiB ETA:1m2s]
+[#edbc7d 5.8GiB/28GiB(20%) CN:16 DL:359MiB ETA:1m3s]
+[#edbc7d 6.0GiB/28GiB(21%) CN:16 DL:343MiB ETA:1m5s]
+[#edbc7d 6.1GiB/28GiB(21%) CN:16 DL:344MiB ETA:1m5s]
+[#edbc7d 6.3GiB/28GiB(22%) CN:16 DL:361MiB ETA:1m1s]
+[#edbc7d 6.8GiB/28GiB(24%) CN:16 DL:370MiB ETA:58s]
+[#edbc7d 7.3GiB/28GiB(26%) CN:16 DL:373MiB ETA:56s]
+[#edbc7d 7.7GiB/28GiB(27%) CN:16 DL:370MiB ETA:55s]
+[#edbc7d 8.2GiB/28GiB(29%) CN:16 DL:366MiB ETA:55s]
+[#edbc7d 8.6GiB/28GiB(30%) CN:16 DL:360MiB ETA:55s]
+[#edbc7d 8.9GiB/28GiB(31%) CN:16 DL:356MiB ETA:55s]
+[#edbc7d 9.0GiB/28GiB(32%) CN:16 DL:347MiB ETA:56s]
+[#edbc7d 9.3GiB/28GiB(33%) CN:16 DL:361MiB ETA:52s]
+[#edbc7d 9.8GiB/28GiB(35%) CN:16 DL:392MiB ETA:47s]
+[#edbc7d 10GiB/28GiB(36%) CN:16 DL:402MiB ETA:45s]
+[#edbc7d 10GiB/28GiB(38%) CN:16 DL:387MiB ETA:45s]
+[#edbc7d 11GiB/28GiB(39%) CN:16 DL:373MiB ETA:46s]
+[#edbc7d 11GiB/28GiB(40%) CN:16 DL:353MiB ETA:48s]
+[#edbc7d 11GiB/28GiB(41%) CN:16 DL:345MiB ETA:48s]
+[#edbc7d 12GiB/28GiB(43%) CN:16 DL:360MiB ETA:45s]
+[#edbc7d 12GiB/28GiB(44%) CN:16 DL:379MiB ETA:42s]
+[#edbc7d 12GiB/28GiB(44%) CN:16 DL:364MiB ETA:43s]
+[#edbc7d 12GiB/28GiB(44%) CN:16 DL:319MiB ETA:49s]
+[#edbc7d 13GiB/28GiB(46%) CN:16 DL:316MiB ETA:48s]
+[#edbc7d 13GiB/28GiB(48%) CN:16 DL:327MiB ETA:45s]
+[#edbc7d 14GiB/28GiB(49%) CN:16 DL:342MiB ETA:41s]
+[#edbc7d 14GiB/28GiB(51%) CN:16 DL:355MiB ETA:39s]
+[#edbc7d 14GiB/28GiB(52%) CN:16 DL:366MiB ETA:36s]
+[#edbc7d 15GiB/28GiB(54%) CN:16 DL:372MiB ETA:35s]
+[#edbc7d 15GiB/28GiB(54%) CN:16 DL:340MiB ETA:38s]
+[#edbc7d 15GiB/28GiB(55%) CN:16 DL:321MiB ETA:39s]
+[#edbc7d 15GiB/28GiB(56%) CN:16 DL:350MiB ETA:35s]
+[#edbc7d 16GiB/28GiB(58%) CN:16 DL:392MiB ETA:30s]
+[#edbc7d 16GiB/28GiB(60%) CN:16 DL:396MiB ETA:28s]
+[#edbc7d 17GiB/28GiB(61%) CN:16 DL:388MiB ETA:28s]
+[#edbc7d 17GiB/28GiB(62%) CN:16 DL:374MiB ETA:28s]
+[#edbc7d 17GiB/28GiB(64%) CN:16 DL:362MiB ETA:28s]
+[#edbc7d 18GiB/28GiB(65%) CN:16 DL:359MiB ETA:27s]
+[#edbc7d 18GiB/28GiB(66%) CN:16 DL:359MiB ETA:26s]
+[#edbc7d 19GiB/28GiB(67%) CN:16 DL:379MiB ETA:24s]
+[#edbc7d 19GiB/28GiB(68%) CN:16 DL:398MiB ETA:22s]
+[#edbc7d 19GiB/28GiB(70%) CN:16 DL:392MiB ETA:21s]
+[#edbc7d 20GiB/28GiB(71%) CN:16 DL:377MiB ETA:21s]
+[#edbc7d 20GiB/28GiB(72%) CN:16 DL:361MiB ETA:21s]
+[#edbc7d 20GiB/28GiB(74%) CN:16 DL:359MiB ETA:20s]
+[#edbc7d 21GiB/28GiB(75%) CN:16 DL:360MiB ETA:19s]
+[#edbc7d 21GiB/28GiB(76%) CN:16 DL:360MiB ETA:18s]
+ *** Download Progress Summary as of Sat Dec 12 11:14:42 2026 *** 
+===============================================================================
+[#edbc7d 21GiB/28GiB(77%) CN:16 DL:194MiB ETA:33s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#edbc7d 21GiB/28GiB(77%) CN:16 DL:194MiB ETA:33s]
+[#edbc7d 22GiB/28GiB(79%) CN:16 DL:213MiB ETA:28s]
+[#edbc7d 22GiB/28GiB(80%) CN:16 DL:228MiB ETA:24s]
+[#edbc7d 23GiB/28GiB(82%) CN:16 DL:242MiB ETA:20s]
+[#edbc7d 23GiB/28GiB(84%) CN:16 DL:255MiB ETA:17s]
+[#edbc7d 24GiB/28GiB(85%) CN:16 DL:269MiB ETA:15s]
+[#edbc7d 24GiB/28GiB(87%) CN:16 DL:492MiB ETA:7s]
+[#edbc7d 24GiB/28GiB(88%) CN:16 DL:469MiB ETA:7s]
+[#edbc7d 25GiB/28GiB(89%) CN:16 DL:441MiB ETA:6s]
+[#edbc7d 25GiB/28GiB(90%) CN:16 DL:421MiB ETA:6s]
+[#edbc7d 25GiB/28GiB(91%) CN:16 DL:426MiB ETA:5s]
+[#edbc7d 26GiB/28GiB(93%) CN:16 DL:421MiB ETA:4s]
+[#edbc7d 26GiB/28GiB(94%) CN:16 DL:406MiB ETA:3s]
+[#edbc7d 26GiB/28GiB(96%) CN:16 DL:391MiB ETA:2s]
+[#edbc7d 27GiB/28GiB(97%) CN:16 DL:378MiB ETA:2s]
+[#edbc7d 27GiB/28GiB(98%) CN:16 DL:364MiB ETA:1s]
+[#edbc7d 27GiB/28GiB(98%) CN:16 DL:337MiB]
+[#edbc7d 27GiB/28GiB(99%) CN:16 DL:315MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+edbc7d|OK  |   353MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=239 (skipped=159) | frustums=8514 | heading_crops=3549
+[train] scenes 10/67 | frames=234 (skipped=158) | frustums=6313 | heading_crops=2567
+[train] scenes 10/67 | frames=238 (skipped=159) | frustums=7578 | heading_crops=3230
+[train] scenes 10/67 | frames=239 (skipped=160) | frustums=11319 | heading_crops=4293
+[train] scenes 10/66 | frames=279 (skipped=120) | frustums=10816 | heading_crops=3374
+[train] scenes 20/67 | frames=314 (skipped=477) | frustums=7079 | heading_crops=2934
+[train] scenes 30/67 | frames=314 (skipped=878) | frustums=7079 | heading_crops=2934
+[train] scenes 40/67 | frames=314 (skipped=1287) | frustums=7079 | heading_crops=2934
+[train] scenes 50/67 | frames=314 (skipped=1691) | frustums=7079 | heading_crops=2934
+[train] scenes 60/67 | frames=314 (skipped=2092) | frustums=7079 | heading_crops=2934
+[train] scenes 67/67 | frames=314 (skipped=2376) | frustums=7079 | heading_crops=2934
+[train] scenes 10/67 | frames=279 (skipped=120) | frustums=7497 | heading_crops=3147
+[train] scenes 20/67 | frames=311 (skipped=478) | frustums=12646 | heading_crops=5098
+[train] scenes 30/67 | frames=311 (skipped=878) | frustums=12646 | heading_crops=5098
+[train] scenes 40/67 | frames=311 (skipped=1283) | frustums=12646 | heading_crops=5098
+[train] scenes 50/67 | frames=311 (skipped=1690) | frustums=12646 | heading_crops=5098
+[train] scenes 60/67 | frames=311 (skipped=2090) | frustums=12646 | heading_crops=5098
+[train] scenes 67/67 | frames=311 (skipped=2374) | frustums=12646 | heading_crops=5098
+[train] scenes 10/67 | frames=237 (skipped=159) | frustums=8009 | heading_crops=3237
+[train] scenes 20/67 | frames=318 (skipped=478) | frustums=12145 | heading_crops=4731
+[train] scenes 30/67 | frames=318 (skipped=879) | frustums=12145 | heading_crops=4731
+[train] scenes 40/67 | frames=318 (skipped=1286) | frustums=12145 | heading_crops=4731
+[train] scenes 50/67 | frames=318 (skipped=1694) | frustums=12145 | heading_crops=4731
+[train] scenes 60/67 | frames=318 (skipped=2097) | frustums=12145 | heading_crops=4731
+[train] scenes 67/67 | frames=318 (skipped=2379) | frustums=12145 | heading_crops=4731
+[train] scenes 20/66 | frames=319 (skipped=476) | frustums=12094 | heading_crops=3850
+[train] scenes 30/66 | frames=319 (skipped=876) | frustums=12094 | heading_crops=3850
+[train] scenes 40/66 | frames=319 (skipped=1280) | frustums=12094 | heading_crops=3850
+[train] scenes 50/66 | frames=319 (skipped=1685) | frustums=12094 | heading_crops=3850
+[train] scenes 60/66 | frames=319 (skipped=2087) | frustums=12094 | heading_crops=3850
+[train] scenes 66/66 | frames=319 (skipped=2328) | frustums=12094 | heading_crops=3850
+[train] scenes 20/67 | frames=317 (skipped=477) | frustums=10852 | heading_crops=4140
+[train] scenes 30/67 | frames=317 (skipped=880) | frustums=10852 | heading_crops=4140
+[train] scenes 40/67 | frames=317 (skipped=1283) | frustums=10852 | heading_crops=4140
+[train] scenes 50/67 | frames=317 (skipped=1689) | frustums=10852 | heading_crops=4140
+[train] scenes 60/67 | frames=317 (skipped=2091) | frustums=10852 | heading_crops=4140
+[train] scenes 67/67 | frames=317 (skipped=2374) | frustums=10852 | heading_crops=4140
+[train] scenes 20/67 | frames=277 (skipped=518) | frustums=8443 | heading_crops=3452
+[train] scenes 30/67 | frames=277 (skipped=919) | frustums=8443 | heading_crops=3452
+[train] scenes 40/67 | frames=277 (skipped=1326) | frustums=8443 | heading_crops=3452
+[train] scenes 50/67 | frames=277 (skipped=1729) | frustums=8443 | heading_crops=3452
+[train] scenes 60/67 | frames=277 (skipped=2131) | frustums=8443 | heading_crops=3452
+[train] scenes 67/67 | frames=277 (skipped=2412) | frustums=8443 | heading_crops=3452
+[train] scenes 20/67 | frames=319 (skipped=478) | frustums=8361 | heading_crops=3705
+[train] scenes 30/67 | frames=319 (skipped=880) | frustums=8361 | heading_crops=3705
+[train] scenes 40/67 | frames=319 (skipped=1284) | frustums=8361 | heading_crops=3705
+[train] scenes 50/67 | frames=319 (skipped=1690) | frustums=8361 | heading_crops=3705
+[train] scenes 60/67 | frames=319 (skipped=2094) | frustums=8361 | heading_crops=3705
+[train] scenes 67/67 | frames=319 (skipped=2378) | frustums=8361 | heading_crops=3705
+[train] scenes 10/67 | frames=237 (skipped=160) | frustums=10132 | heading_crops=3156
+[val] scenes 10/12 | frames=79 (skipped=322) | frustums=1029 | heading_crops=934
+[val] scenes 12/12 | frames=79 (skipped=402) | frustums=1029 | heading_crops=934
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (141.9s)
+[val] scenes 10/11 | frames=40 (skipped=362) | frustums=561 | heading_crops=574
+[val] scenes 11/11 | frames=40 (skipped=402) | frustums=561 | heading_crops=574
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (143.0s)
+[val] scenes 10/12 | frames=79 (skipped=321) | frustums=2223 | heading_crops=2386
+[val] scenes 12/12 | frames=79 (skipped=401) | frustums=2223 | heading_crops=2386
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (147.1s)
+[val] scenes 10/12 | frames=78 (skipped=322) | frustums=2182 | heading_crops=1440
+[val] scenes 12/12 | frames=78 (skipped=402) | frustums=2182 | heading_crops=1440
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (148.3s)
+[train] scenes 20/67 | frames=317 (skipped=479) | frustums=12179 | heading_crops=3683
+[train] scenes 30/67 | frames=317 (skipped=878) | frustums=12179 | heading_crops=3683
+[train] scenes 40/67 | frames=317 (skipped=1285) | frustums=12179 | heading_crops=3683
+[train] scenes 50/67 | frames=317 (skipped=1689) | frustums=12179 | heading_crops=3683
+[train] scenes 60/67 | frames=317 (skipped=2093) | frustums=12179 | heading_crops=3683
+[train] scenes 67/67 | frames=317 (skipped=2378) | frustums=12179 | heading_crops=3683
+[val] scenes 10/11 | frames=80 (skipped=322) | frustums=2090 | heading_crops=1374
+[val] scenes 11/11 | frames=80 (skipped=363) | frustums=2090 | heading_crops=1374
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (153.1s)
+[val] scenes 10/11 | frames=78 (skipped=321) | frustums=2165 | heading_crops=1893
+[val] scenes 11/11 | frames=78 (skipped=361) | frustums=2165 | heading_crops=1893
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (154.3s)
+[val] scenes 10/11 | frames=78 (skipped=322) | frustums=2325 | heading_crops=1077
+[val] scenes 11/11 | frames=78 (skipped=362) | frustums=2325 | heading_crops=1077
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (155.0s)
+[val] scenes 10/12 | frames=40 (skipped=360) | frustums=767 | heading_crops=803
+[val] scenes 12/12 | frames=40 (skipped=441) | frustums=767 | heading_crops=803
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (162.2s)
+[blob 02/10] 434 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval03_blobs.tgz
+[#430cd4 152MiB/27GiB(0%) CN:16 DL:416MiB ETA:1m8s]
+[#430cd4 663MiB/27GiB(2%) CN:16 DL:488MiB ETA:56s]
+[#430cd4 1.1GiB/27GiB(4%) CN:16 DL:486MiB ETA:56s]
+[#430cd4 1.5GiB/27GiB(5%) CN:16 DL:488MiB ETA:54s]
+[#430cd4 2.0GiB/27GiB(7%) CN:16 DL:488MiB ETA:54s]
+[#430cd4 2.5GiB/27GiB(9%) CN:16 DL:493MiB ETA:52s]
+[#430cd4 2.8GiB/27GiB(10%) CN:16 DL:467MiB ETA:54s]
+[#430cd4 3.1GiB/27GiB(11%) CN:16 DL:439MiB ETA:57s]
+[#430cd4 3.4GiB/27GiB(12%) CN:16 DL:426MiB ETA:58s]
+[#430cd4 3.9GiB/27GiB(14%) CN:16 DL:436MiB ETA:55s]
+[#430cd4 4.2GiB/27GiB(15%) CN:16 DL:387MiB ETA:1m2s]
+[#430cd4 4.2GiB/27GiB(15%) CN:16 DL:310MiB ETA:1m17s]
+[#430cd4 4.6GiB/27GiB(16%) CN:16 DL:307MiB ETA:1m17s]
+[#430cd4 5.1GiB/27GiB(18%) CN:16 DL:304MiB ETA:1m16s]
+[#430cd4 5.5GiB/27GiB(20%) CN:16 DL:313MiB ETA:1m12s]
+[#430cd4 6.0GiB/27GiB(21%) CN:16 DL:335MiB ETA:1m6s]
+[#430cd4 6.5GiB/27GiB(23%) CN:16 DL:361MiB ETA:1m]
+[#430cd4 7.0GiB/27GiB(25%) CN:16 DL:359MiB ETA:59s]
+[#430cd4 7.4GiB/27GiB(26%) CN:16 DL:359MiB ETA:58s]
+[#430cd4 7.7GiB/27GiB(27%) CN:16 DL:422MiB ETA:48s]
+[#430cd4 7.9GiB/27GiB(28%) CN:16 DL:401MiB ETA:50s]
+[#430cd4 8.1GiB/27GiB(29%) CN:16 DL:401MiB ETA:50s]
+[#430cd4 8.5GiB/27GiB(30%) CN:16 DL:393MiB ETA:50s]
+[#430cd4 9.0GiB/27GiB(32%) CN:16 DL:401MiB ETA:47s]
+[#430cd4 9.4GiB/27GiB(34%) CN:16 DL:399MiB ETA:47s]
+[#430cd4 9.8GiB/27GiB(35%) CN:16 DL:388MiB ETA:47s]
+[#430cd4 10GiB/27GiB(35%) CN:16 DL:343MiB ETA:53s]
+[#430cd4 10GiB/27GiB(35%) CN:16 DL:277MiB ETA:1m5s]
+[#430cd4 10GiB/27GiB(37%) CN:16 DL:298MiB ETA:59s]
+[#430cd4 11GiB/27GiB(39%) CN:16 DL:336MiB ETA:51s]
+[#430cd4 11GiB/27GiB(41%) CN:16 DL:372MiB ETA:44s]
+[#430cd4 12GiB/27GiB(43%) CN:16 DL:369MiB ETA:43s]
+[#430cd4 12GiB/27GiB(44%) CN:16 DL:361MiB ETA:43s]
+[#430cd4 12GiB/27GiB(46%) CN:16 DL:359MiB ETA:42s]
+[#430cd4 12GiB/27GiB(46%) CN:16 DL:338MiB ETA:44s]
+[#430cd4 12GiB/27GiB(46%) CN:16 DL:304MiB ETA:49s]
+[#430cd4 13GiB/27GiB(47%) CN:16 DL:344MiB ETA:43s]
+[#430cd4 13GiB/27GiB(49%) CN:16 DL:375MiB ETA:38s]
+[#430cd4 14GiB/27GiB(51%) CN:16 DL:373MiB ETA:37s]
+[#430cd4 14GiB/27GiB(52%) CN:16 DL:371MiB ETA:36s]
+[#430cd4 15GiB/27GiB(54%) CN:16 DL:371MiB ETA:34s]
+[#430cd4 15GiB/27GiB(56%) CN:16 DL:365MiB ETA:34s]
+[#430cd4 15GiB/27GiB(57%) CN:16 DL:353MiB ETA:34s]
+[#430cd4 16GiB/27GiB(57%) CN:16 DL:338MiB ETA:35s]
+[#430cd4 16GiB/27GiB(58%) CN:16 DL:372MiB ETA:31s]
+[#430cd4 16GiB/27GiB(60%) CN:16 DL:415MiB ETA:26s]
+[#430cd4 17GiB/27GiB(62%) CN:16 DL:419MiB ETA:25s]
+[#430cd4 17GiB/27GiB(63%) CN:16 DL:406MiB ETA:25s]
+[#430cd4 17GiB/27GiB(64%) CN:16 DL:370MiB ETA:27s]
+[#430cd4 17GiB/27GiB(64%) CN:16 DL:285MiB ETA:35s]
+[#430cd4 18GiB/27GiB(66%) CN:16 DL:293MiB ETA:32s]
+[#430cd4 18GiB/27GiB(68%) CN:16 DL:329MiB ETA:27s]
+[#430cd4 19GiB/27GiB(70%) CN:16 DL:371MiB ETA:22s]
+[#430cd4 20GiB/27GiB(72%) CN:16 DL:381MiB ETA:20s]
+[#430cd4 20GiB/27GiB(72%) CN:16 DL:352MiB ETA:21s]
+[#430cd4 20GiB/27GiB(73%) CN:16 DL:317MiB ETA:24s]
+[#430cd4 20GiB/27GiB(74%) CN:16 DL:324MiB ETA:22s]
+[#430cd4 21GiB/27GiB(76%) CN:16 DL:398MiB ETA:16s]
+ *** Download Progress Summary as of Sat Dec 12 11:21:56 2026 *** 
+===============================================================================
+[#430cd4 21GiB/27GiB(77%) CN:16 DL:199MiB ETA:32s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#430cd4 21GiB/27GiB(77%) CN:16 DL:199MiB ETA:32s]
+[#430cd4 22GiB/27GiB(79%) CN:16 DL:208MiB ETA:28s]
+[#430cd4 22GiB/27GiB(81%) CN:16 DL:254MiB ETA:21s]
+[#430cd4 23GiB/27GiB(83%) CN:16 DL:298MiB ETA:16s]
+[#430cd4 23GiB/27GiB(84%) CN:16 DL:298MiB ETA:14s]
+[#430cd4 24GiB/27GiB(86%) CN:16 DL:532MiB ETA:7s]
+[#430cd4 24GiB/27GiB(87%) CN:16 DL:502MiB ETA:7s]
+[#430cd4 24GiB/27GiB(87%) CN:16 DL:412MiB ETA:8s]
+[#430cd4 24GiB/27GiB(88%) CN:16 DL:376MiB ETA:8s]
+[#430cd4 25GiB/27GiB(89%) CN:16 DL:386MiB ETA:7s]
+[#430cd4 25GiB/27GiB(91%) CN:16 DL:373MiB ETA:6s]
+[#430cd4 25GiB/27GiB(93%) CN:16 DL:364MiB ETA:5s]
+[#430cd4 26GiB/27GiB(94%) CN:16 DL:354MiB ETA:4s]
+[#430cd4 26GiB/27GiB(96%) CN:16 DL:344MiB ETA:2s]
+[#430cd4 27GiB/27GiB(98%) CN:16 DL:352MiB ETA:1s]
+[#430cd4 27GiB/27GiB(99%) CN:13 DL:359MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+430cd4|OK  |   358MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=398) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/66 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=396) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=318 (skipped=478) | frustums=18754 | heading_crops=6678
+[train] scenes 30/67 | frames=357 (skipped=840) | frustums=19981 | heading_crops=7147
+[train] scenes 40/67 | frames=357 (skipped=1247) | frustums=19981 | heading_crops=7147
+[train] scenes 50/67 | frames=357 (skipped=1655) | frustums=19981 | heading_crops=7147
+[train] scenes 60/67 | frames=357 (skipped=2058) | frustums=19981 | heading_crops=7147
+[train] scenes 67/67 | frames=357 (skipped=2340) | frustums=19981 | heading_crops=7147
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (129.7s)
+[train] scenes 20/67 | frames=319 (skipped=470) | frustums=18142 | heading_crops=7519
+[train] scenes 20/67 | frames=318 (skipped=476) | frustums=19607 | heading_crops=6829
+[train] scenes 20/67 | frames=319 (skipped=477) | frustums=17584 | heading_crops=6785
+[train] scenes 20/67 | frames=319 (skipped=477) | frustums=17409 | heading_crops=7738
+[train] scenes 30/67 | frames=358 (skipped=831) | frustums=18796 | heading_crops=7866
+[train] scenes 40/67 | frames=358 (skipped=1236) | frustums=18796 | heading_crops=7866
+[train] scenes 50/67 | frames=358 (skipped=1643) | frustums=18796 | heading_crops=7866
+[train] scenes 60/67 | frames=358 (skipped=2043) | frustums=18796 | heading_crops=7866
+[train] scenes 67/67 | frames=358 (skipped=2327) | frustums=18796 | heading_crops=7866
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (147.8s)
+[train] scenes 30/67 | frames=358 (skipped=839) | frustums=21033 | heading_crops=7303
+[train] scenes 40/67 | frames=358 (skipped=1242) | frustums=21033 | heading_crops=7303
+[train] scenes 50/67 | frames=358 (skipped=1648) | frustums=21033 | heading_crops=7303
+[train] scenes 60/67 | frames=358 (skipped=2050) | frustums=21033 | heading_crops=7303
+[train] scenes 67/67 | frames=358 (skipped=2333) | frustums=21033 | heading_crops=7303
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=443) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (151.2s)
+[train] scenes 30/67 | frames=358 (skipped=837) | frustums=17956 | heading_crops=7922
+[train] scenes 40/67 | frames=358 (skipped=1244) | frustums=17956 | heading_crops=7922
+[train] scenes 50/67 | frames=358 (skipped=1648) | frustums=17956 | heading_crops=7922
+[train] scenes 60/67 | frames=358 (skipped=2052) | frustums=17956 | heading_crops=7922
+[train] scenes 67/67 | frames=358 (skipped=2337) | frustums=17956 | heading_crops=7922
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (152.9s)
+[train] scenes 30/67 | frames=358 (skipped=839) | frustums=17997 | heading_crops=7036
+[train] scenes 40/67 | frames=358 (skipped=1248) | frustums=17997 | heading_crops=7036
+[train] scenes 50/67 | frames=358 (skipped=1652) | frustums=17997 | heading_crops=7036
+[train] scenes 60/67 | frames=358 (skipped=2053) | frustums=17997 | heading_crops=7036
+[train] scenes 67/67 | frames=358 (skipped=2337) | frustums=17997 | heading_crops=7036
+[val] scenes 10/12 | frames=0 (skipped=401) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (154.9s)
+[train] scenes 20/66 | frames=356 (skipped=439) | frustums=21087 | heading_crops=7197
+[train] scenes 30/66 | frames=356 (skipped=839) | frustums=21087 | heading_crops=7197
+[train] scenes 40/66 | frames=356 (skipped=1243) | frustums=21087 | heading_crops=7197
+[train] scenes 50/66 | frames=356 (skipped=1648) | frustums=21087 | heading_crops=7197
+[train] scenes 60/66 | frames=356 (skipped=2050) | frustums=21087 | heading_crops=7197
+[train] scenes 66/66 | frames=356 (skipped=2291) | frustums=21087 | heading_crops=7197
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=442) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (162.7s)
+[train] scenes 20/67 | frames=359 (skipped=436) | frustums=19615 | heading_crops=7697
+[train] scenes 20/67 | frames=358 (skipped=440) | frustums=21597 | heading_crops=7868
+[train] scenes 30/67 | frames=358 (skipped=842) | frustums=21597 | heading_crops=7868
+[train] scenes 40/67 | frames=358 (skipped=1246) | frustums=21597 | heading_crops=7868
+[train] scenes 50/67 | frames=358 (skipped=1652) | frustums=21597 | heading_crops=7868
+[train] scenes 60/67 | frames=358 (skipped=2056) | frustums=21597 | heading_crops=7868
+[train] scenes 67/67 | frames=358 (skipped=2340) | frustums=21597 | heading_crops=7868
+[val] scenes 10/11 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=440) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (173.3s)
+[train] scenes 30/67 | frames=399 (skipped=797) | frustums=23265 | heading_crops=9553
+[train] scenes 40/67 | frames=399 (skipped=1204) | frustums=23265 | heading_crops=9553
+[train] scenes 50/67 | frames=399 (skipped=1607) | frustums=23265 | heading_crops=9553
+[train] scenes 60/67 | frames=399 (skipped=2009) | frustums=23265 | heading_crops=9553
+[train] scenes 67/67 | frames=399 (skipped=2290) | frustums=23265 | heading_crops=9553
+[val] scenes 10/11 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=439) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (176.2s)
+[blob 03/10] 442 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval04_blobs.tgz
+[#722995 184MiB/29GiB(0%) CN:16 DL:414MiB ETA:1m13s]
+[#722995 671MiB/29GiB(2%) CN:16 DL:468MiB ETA:1m3s]
+[#722995 1.1GiB/29GiB(3%) CN:16 DL:469MiB ETA:1m2s]
+[#722995 1.5GiB/29GiB(5%) CN:16 DL:468MiB ETA:1m1s]
+[#722995 2.0GiB/29GiB(6%) CN:16 DL:468MiB ETA:1m]
+[#722995 2.4GiB/29GiB(8%) CN:16 DL:465MiB ETA:1m]
+[#722995 2.9GiB/29GiB(9%) CN:16 DL:466MiB ETA:59s]
+[#722995 3.2GiB/29GiB(10%) CN:16 DL:453MiB ETA:1m]
+[#722995 3.5GiB/29GiB(11%) CN:16 DL:417MiB ETA:1m4s]
+[#722995 3.5GiB/29GiB(11%) CN:16 DL:351MiB ETA:1m16s]
+[#722995 3.8GiB/29GiB(12%) CN:16 DL:336MiB ETA:1m19s]
+[#722995 4.3GiB/29GiB(14%) CN:16 DL:337MiB ETA:1m17s]
+[#722995 4.8GiB/29GiB(16%) CN:16 DL:340MiB ETA:1m15s]
+[#722995 5.2GiB/29GiB(17%) CN:16 DL:355MiB ETA:1m10s]
+[#722995 5.7GiB/29GiB(19%) CN:16 DL:356MiB ETA:1m9s]
+[#722995 6.2GiB/29GiB(20%) CN:16 DL:356MiB ETA:1m7s]
+[#722995 6.6GiB/29GiB(22%) CN:16 DL:358MiB ETA:1m6s]
+[#722995 6.9GiB/29GiB(23%) CN:16 DL:358MiB ETA:1m5s]
+[#722995 7.2GiB/29GiB(24%) CN:16 DL:384MiB ETA:1m]
+[#722995 7.2GiB/29GiB(24%) CN:16 DL:359MiB ETA:1m4s]
+[#722995 7.4GiB/29GiB(24%) CN:16 DL:331MiB ETA:1m9s]
+[#722995 7.8GiB/29GiB(26%) CN:16 DL:327MiB ETA:1m8s]
+[#722995 8.3GiB/29GiB(28%) CN:16 DL:330MiB ETA:1m6s]
+[#722995 8.8GiB/29GiB(29%) CN:16 DL:336MiB ETA:1m3s]
+[#722995 9.3GiB/29GiB(31%) CN:16 DL:339MiB ETA:1m1s]
+[#722995 9.8GiB/29GiB(33%) CN:16 DL:354MiB ETA:57s]
+[#722995 10GiB/29GiB(34%) CN:16 DL:359MiB ETA:55s]
+[#722995 10GiB/29GiB(35%) CN:16 DL:358MiB ETA:54s]
+[#722995 10GiB/29GiB(36%) CN:16 DL:401MiB ETA:48s]
+[#722995 11GiB/29GiB(37%) CN:16 DL:449MiB ETA:42s]
+[#722995 11GiB/29GiB(39%) CN:16 DL:434MiB ETA:42s]
+[#722995 11GiB/29GiB(39%) CN:16 DL:376MiB ETA:49s]
+[#722995 11GiB/29GiB(39%) CN:16 DL:328MiB ETA:56s]
+[#722995 12GiB/29GiB(41%) CN:16 DL:331MiB ETA:54s]
+[#722995 12GiB/29GiB(42%) CN:16 DL:331MiB ETA:52s]
+[#722995 13GiB/29GiB(44%) CN:16 DL:337MiB ETA:50s]
+[#722995 13GiB/29GiB(46%) CN:16 DL:356MiB ETA:46s]
+[#722995 14GiB/29GiB(47%) CN:16 DL:360MiB ETA:44s]
+[#722995 14GiB/29GiB(48%) CN:16 DL:359MiB ETA:43s]
+[#722995 14GiB/29GiB(48%) CN:16 DL:311MiB ETA:50s]
+[#722995 14GiB/29GiB(49%) CN:16 DL:331MiB ETA:46s]
+[#722995 15GiB/29GiB(50%) CN:16 DL:374MiB ETA:40s]
+[#722995 15GiB/29GiB(52%) CN:16 DL:367MiB ETA:39s]
+[#722995 16GiB/29GiB(53%) CN:16 DL:360MiB ETA:39s]
+[#722995 16GiB/29GiB(55%) CN:16 DL:352MiB ETA:38s]
+[#722995 16GiB/29GiB(56%) CN:16 DL:345MiB ETA:38s]
+[#722995 17GiB/29GiB(58%) CN:16 DL:352MiB ETA:36s]
+[#722995 17GiB/29GiB(59%) CN:16 DL:359MiB ETA:34s]
+[#722995 18GiB/29GiB(60%) CN:16 DL:412MiB ETA:29s]
+[#722995 18GiB/29GiB(61%) CN:16 DL:384MiB ETA:30s]
+[#722995 18GiB/29GiB(61%) CN:16 DL:378MiB ETA:31s]
+[#722995 18GiB/29GiB(62%) CN:16 DL:365MiB ETA:31s]
+[#722995 19GiB/29GiB(64%) CN:16 DL:361MiB ETA:30s]
+[#722995 19GiB/29GiB(65%) CN:16 DL:358MiB ETA:29s]
+[#722995 20GiB/29GiB(66%) CN:16 DL:358MiB ETA:28s]
+[#722995 20GiB/29GiB(68%) CN:16 DL:356MiB ETA:27s]
+[#722995 20GiB/29GiB(69%) CN:16 DL:354MiB ETA:26s]
+[#722995 21GiB/29GiB(71%) CN:16 DL:357MiB ETA:24s]
+ *** Download Progress Summary as of Sat Dec 12 11:29:18 2026 *** 
+===============================================================================
+[#722995 21GiB/29GiB(72%) CN:16 DL:241MiB ETA:35s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#722995 21GiB/29GiB(72%) CN:16 DL:241MiB ETA:35s]
+[#722995 22GiB/29GiB(73%) CN:16 DL:254MiB ETA:31s]
+[#722995 22GiB/29GiB(75%) CN:16 DL:260MiB ETA:28s]
+[#722995 23GiB/29GiB(77%) CN:16 DL:269MiB ETA:25s]
+[#722995 23GiB/29GiB(79%) CN:16 DL:276MiB ETA:23s]
+[#722995 24GiB/29GiB(80%) CN:16 DL:280MiB ETA:21s]
+[#722995 24GiB/29GiB(80%) CN:16 DL:436MiB ETA:13s]
+[#722995 24GiB/29GiB(80%) CN:16 DL:370MiB ETA:15s]
+[#722995 24GiB/29GiB(82%) CN:16 DL:387MiB ETA:13s]
+[#722995 25GiB/29GiB(83%) CN:16 DL:400MiB ETA:12s]
+[#722995 25GiB/29GiB(85%) CN:16 DL:396MiB ETA:11s]
+[#722995 26GiB/29GiB(87%) CN:16 DL:398MiB ETA:9s]
+[#722995 26GiB/29GiB(88%) CN:16 DL:405MiB ETA:8s]
+[#722995 26GiB/29GiB(90%) CN:16 DL:389MiB ETA:7s]
+[#722995 27GiB/29GiB(90%) CN:16 DL:364MiB ETA:7s]
+[#722995 27GiB/29GiB(91%) CN:16 DL:345MiB ETA:7s]
+[#722995 27GiB/29GiB(92%) CN:16 DL:387MiB ETA:5s]
+[#722995 28GiB/29GiB(94%) CN:16 DL:413MiB ETA:4s]
+[#722995 28GiB/29GiB(95%) CN:16 DL:413MiB ETA:3s]
+[#722995 28GiB/29GiB(97%) CN:16 DL:396MiB ETA:2s]
+[#722995 29GiB/29GiB(98%) CN:16 DL:378MiB ETA:1s]
+[#722995 29GiB/29GiB(98%) CN:16 DL:328MiB ETA:1s]
+[#722995 29GiB/29GiB(98%) CN:16 DL:281MiB ETA:1s]
+[#722995 29GiB/29GiB(99%) CN:7 DL:289MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+722995|OK  |   350MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=794) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=396) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=798) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/66 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/66 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=398) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=789) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=360 (skipped=835) | frustums=12251 | heading_crops=4928
+[train] scenes 30/67 | frames=359 (skipped=834) | frustums=11359 | heading_crops=3237
+[train] scenes 40/67 | frames=359 (skipped=1237) | frustums=11359 | heading_crops=3237
+[train] scenes 50/67 | frames=359 (skipped=1643) | frustums=11359 | heading_crops=3237
+[train] scenes 60/67 | frames=359 (skipped=2045) | frustums=11359 | heading_crops=3237
+[train] scenes 67/67 | frames=359 (skipped=2328) | frustums=11359 | heading_crops=3237
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=443) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (132.9s)
+[train] scenes 40/67 | frames=401 (skipped=1201) | frustums=14204 | heading_crops=6022
+[train] scenes 50/67 | frames=401 (skipped=1605) | frustums=14204 | heading_crops=6022
+[train] scenes 60/67 | frames=401 (skipped=2009) | frustums=14204 | heading_crops=6022
+[train] scenes 67/67 | frames=401 (skipped=2294) | frustums=14204 | heading_crops=6022
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (137.2s)
+[train] scenes 30/67 | frames=352 (skipped=835) | frustums=16062 | heading_crops=6118
+[train] scenes 30/67 | frames=402 (skipped=798) | frustums=13620 | heading_crops=5488
+[train] scenes 40/67 | frames=402 (skipped=1202) | frustums=13620 | heading_crops=5488
+[train] scenes 50/67 | frames=402 (skipped=1608) | frustums=13620 | heading_crops=5488
+[train] scenes 60/67 | frames=402 (skipped=2012) | frustums=13620 | heading_crops=5488
+[train] scenes 67/67 | frames=402 (skipped=2296) | frustums=13620 | heading_crops=5488
+[val] scenes 10/11 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=440) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (143.8s)
+[train] scenes 30/67 | frames=345 (skipped=835) | frustums=15089 | heading_crops=4723
+[train] scenes 30/67 | frames=361 (skipped=835) | frustums=11639 | heading_crops=4329
+[train] scenes 40/67 | frames=361 (skipped=1242) | frustums=11639 | heading_crops=4329
+[train] scenes 50/67 | frames=361 (skipped=1645) | frustums=11639 | heading_crops=4329
+[train] scenes 60/67 | frames=361 (skipped=2047) | frustums=11639 | heading_crops=4329
+[train] scenes 67/67 | frames=361 (skipped=2328) | frustums=11639 | heading_crops=4329
+[val] scenes 10/11 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=439) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (149.1s)
+[train] scenes 40/67 | frames=393 (skipped=1201) | frustums=16822 | heading_crops=6515
+[train] scenes 50/67 | frames=393 (skipped=1609) | frustums=16822 | heading_crops=6515
+[train] scenes 60/67 | frames=393 (skipped=2012) | frustums=16822 | heading_crops=6515
+[train] scenes 67/67 | frames=393 (skipped=2294) | frustums=16822 | heading_crops=6515
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (149.9s)
+[train] scenes 40/67 | frames=386 (skipped=1203) | frustums=15881 | heading_crops=5139
+[train] scenes 50/67 | frames=386 (skipped=1607) | frustums=15881 | heading_crops=5139
+[train] scenes 60/67 | frames=386 (skipped=2008) | frustums=15881 | heading_crops=5139
+[train] scenes 67/67 | frames=386 (skipped=2292) | frustums=15881 | heading_crops=5139
+[train] scenes 30/66 | frames=400 (skipped=795) | frustums=10657 | heading_crops=4410
+[train] scenes 40/66 | frames=400 (skipped=1199) | frustums=10657 | heading_crops=4410
+[train] scenes 50/66 | frames=400 (skipped=1604) | frustums=10657 | heading_crops=4410
+[train] scenes 60/66 | frames=400 (skipped=2006) | frustums=10657 | heading_crops=4410
+[train] scenes 66/66 | frames=400 (skipped=2247) | frustums=10657 | heading_crops=4410
+[val] scenes 10/12 | frames=0 (skipped=401) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (156.0s)
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=442) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (156.7s)
+[train] scenes 30/67 | frames=360 (skipped=828) | frustums=7491 | heading_crops=2781
+[train] scenes 40/67 | frames=360 (skipped=1233) | frustums=7491 | heading_crops=2781
+[train] scenes 50/67 | frames=360 (skipped=1640) | frustums=7491 | heading_crops=2781
+[train] scenes 60/67 | frames=360 (skipped=2040) | frustums=7491 | heading_crops=2781
+[train] scenes 67/67 | frames=360 (skipped=2324) | frustums=7491 | heading_crops=2781
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (160.5s)
+[blob 04/10] 442 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval05_blobs.tgz
+[#2f2efa 160KiB/26GiB(0%) CN:16 DL:452KiB ETA:16h54m56s]
+[#2f2efa 440MiB/26GiB(1%) CN:16 DL:323MiB ETA:1m21s]
+[#2f2efa 0.9GiB/26GiB(3%) CN:16 DL:419MiB ETA:1m1s]
+[#2f2efa 1.4GiB/26GiB(5%) CN:16 DL:457MiB ETA:55s]
+[#2f2efa 2.0GiB/26GiB(7%) CN:16 DL:481MiB ETA:51s]
+[#2f2efa 2.4GiB/26GiB(9%) CN:16 DL:475MiB ETA:51s]
+[#2f2efa 2.8GiB/26GiB(10%) CN:16 DL:457MiB ETA:52s]
+[#2f2efa 2.8GiB/26GiB(10%) CN:16 DL:398MiB ETA:1m]
+[#2f2efa 2.8GiB/26GiB(11%) CN:16 DL:345MiB ETA:1m9s]
+[#2f2efa 3.3GiB/26GiB(12%) CN:16 DL:360MiB ETA:1m4s]
+[#2f2efa 3.8GiB/26GiB(14%) CN:16 DL:391MiB ETA:58s]
+[#2f2efa 4.3GiB/26GiB(16%) CN:16 DL:383MiB ETA:58s]
+[#2f2efa 4.8GiB/26GiB(18%) CN:16 DL:378MiB ETA:57s]
+[#2f2efa 5.3GiB/26GiB(20%) CN:16 DL:373MiB ETA:57s]
+[#2f2efa 5.6GiB/26GiB(21%) CN:16 DL:359MiB ETA:58s]
+[#2f2efa 5.7GiB/26GiB(21%) CN:16 DL:320MiB ETA:1m5s]
+[#2f2efa 5.7GiB/26GiB(21%) CN:16 DL:316MiB ETA:1m6s]
+[#2f2efa 6.2GiB/26GiB(23%) CN:16 DL:373MiB ETA:54s]
+[#2f2efa 6.7GiB/26GiB(25%) CN:16 DL:373MiB ETA:53s]
+[#2f2efa 7.2GiB/26GiB(27%) CN:16 DL:373MiB ETA:52s]
+[#2f2efa 7.7GiB/26GiB(29%) CN:16 DL:374MiB ETA:50s]
+[#2f2efa 8.1GiB/26GiB(31%) CN:16 DL:374MiB ETA:49s]
+[#2f2efa 8.5GiB/26GiB(32%) CN:16 DL:360MiB ETA:50s]
+[#2f2efa 8.6GiB/26GiB(32%) CN:16 DL:329MiB ETA:54s]
+[#2f2efa 8.6GiB/26GiB(32%) CN:16 DL:330MiB ETA:54s]
+[#2f2efa 8.9GiB/26GiB(34%) CN:16 DL:328MiB ETA:53s]
+[#2f2efa 9.4GiB/26GiB(35%) CN:16 DL:378MiB ETA:45s]
+[#2f2efa 9.9GiB/26GiB(37%) CN:16 DL:379MiB ETA:43s]
+[#2f2efa 10GiB/26GiB(39%) CN:16 DL:381MiB ETA:42s]
+[#2f2efa 10GiB/26GiB(41%) CN:16 DL:379MiB ETA:41s]
+[#2f2efa 11GiB/26GiB(43%) CN:16 DL:376MiB ETA:40s]
+[#2f2efa 11GiB/26GiB(44%) CN:16 DL:330MiB ETA:45s]
+[#2f2efa 11GiB/26GiB(44%) CN:16 DL:309MiB ETA:48s]
+[#2f2efa 12GiB/26GiB(45%) CN:16 DL:360MiB ETA:40s]
+[#2f2efa 12GiB/26GiB(47%) CN:16 DL:372MiB ETA:37s]
+[#2f2efa 12GiB/26GiB(49%) CN:16 DL:370MiB ETA:36s]
+[#2f2efa 13GiB/26GiB(51%) CN:16 DL:368MiB ETA:35s]
+[#2f2efa 13GiB/26GiB(53%) CN:16 DL:365MiB ETA:34s]
+[#2f2efa 14GiB/26GiB(54%) CN:16 DL:362MiB ETA:33s]
+[#2f2efa 14GiB/26GiB(56%) CN:16 DL:359MiB ETA:32s]
+[#2f2efa 15GiB/26GiB(57%) CN:16 DL:388MiB ETA:29s]
+[#2f2efa 15GiB/26GiB(58%) CN:16 DL:403MiB ETA:27s]
+[#2f2efa 15GiB/26GiB(58%) CN:16 DL:354MiB ETA:31s]
+[#2f2efa 15GiB/26GiB(59%) CN:16 DL:348MiB ETA:30s]
+[#2f2efa 16GiB/26GiB(61%) CN:16 DL:342MiB ETA:30s]
+[#2f2efa 16GiB/26GiB(63%) CN:16 DL:337MiB ETA:29s]
+[#2f2efa 17GiB/26GiB(64%) CN:16 DL:332MiB ETA:28s]
+[#2f2efa 17GiB/26GiB(66%) CN:16 DL:327MiB ETA:27s]
+[#2f2efa 17GiB/26GiB(68%) CN:16 DL:332MiB ETA:25s]
+[#2f2efa 18GiB/26GiB(69%) CN:16 DL:340MiB ETA:23s]
+[#2f2efa 18GiB/26GiB(71%) CN:16 DL:392MiB ETA:19s]
+[#2f2efa 19GiB/26GiB(72%) CN:16 DL:397MiB ETA:18s]
+[#2f2efa 19GiB/26GiB(74%) CN:16 DL:431MiB ETA:16s]
+[#2f2efa 19GiB/26GiB(74%) CN:16 DL:382MiB ETA:17s]
+[#2f2efa 19GiB/26GiB(74%) CN:16 DL:331MiB ETA:20s]
+[#2f2efa 20GiB/26GiB(76%) CN:16 DL:338MiB ETA:18s]
+[#2f2efa 20GiB/26GiB(78%) CN:16 DL:347MiB ETA:16s]
+[#2f2efa 21GiB/26GiB(80%) CN:16 DL:355MiB ETA:14s]
+ *** Download Progress Summary as of Sat Dec 12 11:36:39 2026 *** 
+===============================================================================
+[#2f2efa 21GiB/26GiB(80%) CN:16 DL:183MiB ETA:28s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#2f2efa 21GiB/26GiB(80%) CN:16 DL:183MiB ETA:28s]
+[#2f2efa 21GiB/26GiB(82%) CN:16 DL:240MiB ETA:19s]
+[#2f2efa 22GiB/26GiB(84%) CN:16 DL:270MiB ETA:15s]
+[#2f2efa 22GiB/26GiB(86%) CN:16 DL:328MiB ETA:10s]
+[#2f2efa 23GiB/26GiB(88%) CN:16 DL:329MiB ETA:9s]
+[#2f2efa 23GiB/26GiB(90%) CN:16 DL:325MiB ETA:7s]
+[#2f2efa 24GiB/26GiB(91%) CN:16 DL:465MiB ETA:4s]
+[#2f2efa 24GiB/26GiB(91%) CN:16 DL:385MiB ETA:5s]
+[#2f2efa 24GiB/26GiB(92%) CN:16 DL:364MiB ETA:5s]
+[#2f2efa 24GiB/26GiB(94%) CN:16 DL:378MiB ETA:4s]
+[#2f2efa 25GiB/26GiB(96%) CN:16 DL:374MiB ETA:2s]
+[#2f2efa 25GiB/26GiB(98%) CN:16 DL:372MiB ETA:1s]
+[#2f2efa 25GiB/26GiB(98%) CN:16 DL:289MiB ETA:1s]
+[#2f2efa 26GiB/26GiB(99%) CN:14 DL:214MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+2f2efa|OK  |   338MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=798) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1200) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=398) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=789) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1189) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=396) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1196) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=794) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/66 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/66 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/66 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=286 (skipped=1320) | frustums=12425 | heading_crops=4909
+[train] scenes 50/67 | frames=286 (skipped=1724) | frustums=12425 | heading_crops=4909
+[train] scenes 60/67 | frames=286 (skipped=2125) | frustums=12425 | heading_crops=4909
+[train] scenes 67/67 | frames=286 (skipped=2409) | frustums=12425 | heading_crops=4909
+[train] scenes 40/67 | frames=326 (skipped=1277) | frustums=12177 | heading_crops=6121
+[train] scenes 50/67 | frames=326 (skipped=1680) | frustums=12177 | heading_crops=6121
+[train] scenes 60/67 | frames=326 (skipped=2082) | frustums=12177 | heading_crops=6121
+[train] scenes 67/67 | frames=326 (skipped=2363) | frustums=12177 | heading_crops=6121
+[train] scenes 40/67 | frames=281 (skipped=1323) | frustums=10875 | heading_crops=4734
+[train] scenes 50/67 | frames=281 (skipped=1729) | frustums=10875 | heading_crops=4734
+[train] scenes 60/67 | frames=281 (skipped=2133) | frustums=10875 | heading_crops=4734
+[train] scenes 67/67 | frames=281 (skipped=2417) | frustums=10875 | heading_crops=4734
+[train] scenes 40/67 | frames=322 (skipped=1278) | frustums=11812 | heading_crops=5327
+[train] scenes 50/67 | frames=322 (skipped=1684) | frustums=11812 | heading_crops=5327
+[train] scenes 60/67 | frames=322 (skipped=2086) | frustums=11812 | heading_crops=5327
+[train] scenes 67/67 | frames=322 (skipped=2369) | frustums=11812 | heading_crops=5327
+[train] scenes 40/67 | frames=284 (skipped=1318) | frustums=11621 | heading_crops=4539
+[train] scenes 50/67 | frames=284 (skipped=1722) | frustums=11621 | heading_crops=4539
+[train] scenes 60/67 | frames=284 (skipped=2126) | frustums=11621 | heading_crops=4539
+[train] scenes 67/67 | frames=284 (skipped=2411) | frustums=11621 | heading_crops=4539
+[train] scenes 40/66 | frames=283 (skipped=1316) | frustums=7288 | heading_crops=3796
+[train] scenes 50/66 | frames=283 (skipped=1721) | frustums=7288 | heading_crops=3796
+[train] scenes 60/66 | frames=283 (skipped=2123) | frustums=7288 | heading_crops=3796
+[train] scenes 66/66 | frames=283 (skipped=2364) | frustums=7288 | heading_crops=3796
+[val] scenes 10/12 | frames=122 (skipped=279) | frustums=2988 | heading_crops=2728
+[val] scenes 12/12 | frames=122 (skipped=359) | frustums=2988 | heading_crops=2728
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (140.9s)
+[val] scenes 10/11 | frames=82 (skipped=318) | frustums=1197 | heading_crops=892
+[val] scenes 11/11 | frames=82 (skipped=358) | frustums=1197 | heading_crops=892
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (141.6s)
+[val] scenes 10/11 | frames=82 (skipped=317) | frustums=1700 | heading_crops=1391
+[val] scenes 11/11 | frames=82 (skipped=357) | frustums=1700 | heading_crops=1391
+[train] scenes 40/67 | frames=284 (skipped=1320) | frustums=12597 | heading_crops=4328
+[train] scenes 50/67 | frames=284 (skipped=1728) | frustums=12597 | heading_crops=4328
+[train] scenes 60/67 | frames=284 (skipped=2131) | frustums=12597 | heading_crops=4328
+[train] scenes 67/67 | frames=284 (skipped=2413) | frustums=12597 | heading_crops=4328
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (142.4s)
+[train] scenes 40/67 | frames=324 (skipped=1270) | frustums=13727 | heading_crops=5383
+[train] scenes 50/67 | frames=324 (skipped=1677) | frustums=13727 | heading_crops=5383
+[train] scenes 60/67 | frames=324 (skipped=2077) | frustums=13727 | heading_crops=5383
+[train] scenes 67/67 | frames=324 (skipped=2361) | frustums=13727 | heading_crops=5383
+[val] scenes 10/11 | frames=80 (skipped=322) | frustums=1863 | heading_crops=1039
+[val] scenes 11/11 | frames=80 (skipped=363) | frustums=1863 | heading_crops=1039
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (145.8s)
+[val] scenes 10/12 | frames=81 (skipped=319) | frustums=1439 | heading_crops=985
+[val] scenes 12/12 | frames=81 (skipped=399) | frustums=1439 | heading_crops=985
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (160.2s)
+[val] scenes 10/12 | frames=122 (skipped=278) | frustums=2495 | heading_crops=1885
+[val] scenes 12/12 | frames=122 (skipped=359) | frustums=2495 | heading_crops=1885
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (160.5s)
+[val] scenes 10/11 | frames=122 (skipped=280) | frustums=1911 | heading_crops=1658
+[val] scenes 11/11 | frames=122 (skipped=320) | frustums=1911 | heading_crops=1658
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (160.8s)
+[val] scenes 10/12 | frames=121 (skipped=279) | frustums=2791 | heading_crops=2522
+[val] scenes 12/12 | frames=121 (skipped=359) | frustums=2791 | heading_crops=2522
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (167.1s)
+[blob 05/10] 431 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval06_blobs.tgz
+[#c1452e 160KiB/25GiB(0%) CN:16 DL:429KiB ETA:17h21m34s]
+[#c1452e 383MiB/25GiB(1%) CN:16 DL:278MiB ETA:1m32s]
+[#c1452e 822MiB/25GiB(3%) CN:16 DL:347MiB ETA:1m13s]
+[#c1452e 1.2GiB/25GiB(4%) CN:16 DL:372MiB ETA:1m7s]
+[#c1452e 1.6GiB/25GiB(6%) CN:16 DL:386MiB ETA:1m3s]
+[#c1452e 2.0GiB/25GiB(8%) CN:16 DL:396MiB ETA:1m]
+[#c1452e 2.4GiB/25GiB(9%) CN:16 DL:401MiB ETA:59s]
+[#c1452e 2.9GiB/25GiB(11%) CN:16 DL:406MiB ETA:57s]
+[#c1452e 3.3GiB/25GiB(12%) CN:16 DL:408MiB ETA:55s]
+[#c1452e 3.7GiB/25GiB(14%) CN:16 DL:407MiB ETA:55s]
+[#c1452e 4.0GiB/25GiB(15%) CN:16 DL:423MiB ETA:52s]
+[#c1452e 4.1GiB/25GiB(16%) CN:16 DL:358MiB ETA:1m1s]
+[#c1452e 4.3GiB/25GiB(16%) CN:16 DL:335MiB ETA:1m4s]
+[#c1452e 4.7GiB/25GiB(18%) CN:16 DL:338MiB ETA:1m3s]
+[#c1452e 5.2GiB/25GiB(20%) CN:16 DL:342MiB ETA:1m1s]
+[#c1452e 5.6GiB/25GiB(22%) CN:16 DL:346MiB ETA:58s]
+[#c1452e 6.1GiB/25GiB(23%) CN:16 DL:349MiB ETA:57s]
+[#c1452e 6.6GiB/25GiB(25%) CN:16 DL:353MiB ETA:55s]
+[#c1452e 7.0GiB/25GiB(27%) CN:16 DL:358MiB ETA:53s]
+[#c1452e 7.4GiB/25GiB(28%) CN:16 DL:359MiB ETA:51s]
+[#c1452e 7.7GiB/25GiB(30%) CN:16 DL:376MiB ETA:48s]
+[#c1452e 7.7GiB/25GiB(30%) CN:16 DL:373MiB ETA:49s]
+[#c1452e 7.8GiB/25GiB(30%) CN:16 DL:338MiB ETA:53s]
+[#c1452e 8.3GiB/25GiB(32%) CN:16 DL:338MiB ETA:52s]
+[#c1452e 8.7GiB/25GiB(34%) CN:16 DL:340MiB ETA:50s]
+[#c1452e 9.2GiB/25GiB(36%) CN:16 DL:343MiB ETA:48s]
+[#c1452e 9.7GiB/25GiB(38%) CN:16 DL:345MiB ETA:47s]
+[#c1452e 10GiB/25GiB(39%) CN:16 DL:346MiB ETA:45s]
+[#c1452e 10GiB/25GiB(41%) CN:16 DL:355MiB ETA:43s]
+[#c1452e 11GiB/25GiB(43%) CN:16 DL:359MiB ETA:41s]
+[#c1452e 11GiB/25GiB(44%) CN:16 DL:394MiB ETA:36s]
+[#c1452e 11GiB/25GiB(45%) CN:16 DL:431MiB ETA:33s]
+[#c1452e 11GiB/25GiB(45%) CN:16 DL:394MiB ETA:36s]
+[#c1452e 12GiB/25GiB(47%) CN:16 DL:385MiB ETA:35s]
+[#c1452e 12GiB/25GiB(49%) CN:16 DL:385MiB ETA:34s]
+[#c1452e 13GiB/25GiB(50%) CN:16 DL:383MiB ETA:33s]
+[#c1452e 13GiB/25GiB(52%) CN:16 DL:379MiB ETA:32s]
+[#c1452e 13GiB/25GiB(53%) CN:16 DL:323MiB ETA:37s]
+[#c1452e 13GiB/25GiB(53%) CN:16 DL:270MiB ETA:45s]
+[#c1452e 13GiB/25GiB(54%) CN:16 DL:266MiB ETA:44s]
+[#c1452e 14GiB/25GiB(56%) CN:16 DL:294MiB ETA:39s]
+[#c1452e 14GiB/25GiB(58%) CN:16 DL:325MiB ETA:33s]
+[#c1452e 15GiB/25GiB(59%) CN:16 DL:336MiB ETA:31s]
+[#c1452e 15GiB/25GiB(61%) CN:16 DL:334MiB ETA:30s]
+[#c1452e 16GiB/25GiB(63%) CN:16 DL:331MiB ETA:29s]
+[#c1452e 16GiB/25GiB(64%) CN:16 DL:329MiB ETA:27s]
+[#c1452e 17GiB/25GiB(66%) CN:16 DL:371MiB ETA:23s]
+[#c1452e 17GiB/25GiB(67%) CN:16 DL:409MiB ETA:20s]
+[#c1452e 17GiB/25GiB(67%) CN:16 DL:361MiB ETA:23s]
+[#c1452e 17GiB/25GiB(68%) CN:16 DL:338MiB ETA:24s]
+[#c1452e 17GiB/25GiB(70%) CN:16 DL:341MiB ETA:22s]
+[#c1452e 18GiB/25GiB(71%) CN:16 DL:340MiB ETA:21s]
+[#c1452e 18GiB/25GiB(73%) CN:16 DL:344MiB ETA:19s]
+[#c1452e 19GiB/25GiB(75%) CN:16 DL:348MiB ETA:18s]
+[#c1452e 19GiB/25GiB(77%) CN:16 DL:350MiB ETA:16s]
+[#c1452e 20GiB/25GiB(78%) CN:16 DL:348MiB ETA:15s]
+[#c1452e 20GiB/25GiB(78%) CN:16 DL:336MiB ETA:16s]
+ *** Download Progress Summary as of Sat Dec 12 11:43:49 2026 *** 
+===============================================================================
+[#c1452e 20GiB/25GiB(79%) CN:16 DL:264MiB ETA:20s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#c1452e 20GiB/25GiB(79%) CN:16 DL:264MiB ETA:20s]
+[#c1452e 20GiB/25GiB(81%) CN:16 DL:266MiB ETA:18s]
+[#c1452e 21GiB/25GiB(82%) CN:16 DL:267MiB ETA:16s]
+[#c1452e 21GiB/25GiB(84%) CN:16 DL:264MiB ETA:15s]
+[#c1452e 22GiB/25GiB(86%) CN:16 DL:267MiB ETA:13s]
+[#c1452e 22GiB/25GiB(88%) CN:16 DL:272MiB ETA:11s]
+[#c1452e 23GiB/25GiB(89%) CN:16 DL:319MiB ETA:8s]
+[#c1452e 23GiB/25GiB(89%) CN:16 DL:361MiB ETA:7s]
+[#c1452e 23GiB/25GiB(91%) CN:16 DL:375MiB ETA:5s]
+[#c1452e 23GiB/25GiB(93%) CN:16 DL:388MiB ETA:4s]
+[#c1452e 24GiB/25GiB(95%) CN:16 DL:386MiB ETA:3s]
+[#c1452e 24GiB/25GiB(97%) CN:16 DL:385MiB ETA:1s]
+[#c1452e 25GiB/25GiB(99%) CN:13 DL:387MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+c1452e|OK  |   348MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=794) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=798) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1200) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 40/67 | frames=81 (skipped=1519) | frustums=2461 | heading_crops=1006
+[train] scenes 10/67 | frames=0 (skipped=398) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=789) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1189) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=82 (skipped=1520) | frustums=2934 | heading_crops=1401
+[train] scenes 40/67 | frames=123 (skipped=1481) | frustums=3485 | heading_crops=1870
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 40/67 | frames=82 (skipped=1524) | frustums=4259 | heading_crops=2765
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/66 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/66 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/66 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=396) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1196) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=81 (skipped=1513) | frustums=2810 | heading_crops=934
+[train] scenes 50/67 | frames=285 (skipped=1721) | frustums=7924 | heading_crops=4171
+[train] scenes 60/67 | frames=285 (skipped=2123) | frustums=7924 | heading_crops=4171
+[train] scenes 67/67 | frames=285 (skipped=2406) | frustums=7924 | heading_crops=4171
+[train] scenes 40/66 | frames=121 (skipped=1478) | frustums=4077 | heading_crops=2036
+[train] scenes 40/67 | frames=81 (skipped=1522) | frustums=2672 | heading_crops=1347
+[train] scenes 40/67 | frames=82 (skipped=1522) | frustums=2850 | heading_crops=1406
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=443) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (100.3s)
+[train] scenes 50/67 | frames=286 (skipped=1724) | frustums=9060 | heading_crops=4109
+[train] scenes 60/67 | frames=286 (skipped=2128) | frustums=9060 | heading_crops=4109
+[train] scenes 67/67 | frames=286 (skipped=2412) | frustums=9060 | heading_crops=4109
+[val] scenes 10/11 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=440) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (102.5s)
+[train] scenes 50/67 | frames=284 (skipped=1722) | frustums=12749 | heading_crops=4068
+[train] scenes 60/67 | frames=284 (skipped=2126) | frustums=12749 | heading_crops=4068
+[train] scenes 67/67 | frames=284 (skipped=2411) | frustums=12749 | heading_crops=4068
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (113.5s)
+[train] scenes 50/67 | frames=284 (skipped=1717) | frustums=9774 | heading_crops=4258
+[train] scenes 60/67 | frames=284 (skipped=2117) | frustums=9774 | heading_crops=4258
+[train] scenes 67/67 | frames=284 (skipped=2401) | frustums=9774 | heading_crops=4258
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (117.6s)
+[train] scenes 50/67 | frames=283 (skipped=1727) | frustums=12075 | heading_crops=4820
+[train] scenes 60/67 | frames=283 (skipped=2128) | frustums=12075 | heading_crops=4820
+[train] scenes 67/67 | frames=283 (skipped=2412) | frustums=12075 | heading_crops=4820
+[val] scenes 10/12 | frames=0 (skipped=401) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (121.8s)
+[train] scenes 50/66 | frames=283 (skipped=1721) | frustums=10750 | heading_crops=4647
+[train] scenes 60/66 | frames=283 (skipped=2123) | frustums=10750 | heading_crops=4647
+[train] scenes 66/66 | frames=283 (skipped=2364) | frustums=10750 | heading_crops=4647
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=442) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (132.6s)
+[train] scenes 50/67 | frames=286 (skipped=1726) | frustums=8076 | heading_crops=3357
+[train] scenes 60/67 | frames=286 (skipped=2129) | frustums=8076 | heading_crops=3357
+[train] scenes 67/67 | frames=286 (skipped=2411) | frustums=8076 | heading_crops=3357
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (136.4s)
+[train] scenes 50/67 | frames=283 (skipped=1723) | frustums=9399 | heading_crops=4112
+[train] scenes 60/67 | frames=283 (skipped=2125) | frustums=9399 | heading_crops=4112
+[train] scenes 67/67 | frames=283 (skipped=2406) | frustums=9399 | heading_crops=4112
+[val] scenes 10/11 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=439) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (138.7s)
+[blob 06/10] 404 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval07_blobs.tgz
+[#67e490 160KiB/27GiB(0%) CN:16 DL:444KiB ETA:18h17s]
+[#67e490 40MiB/27GiB(0%) CN:16 DL:29MiB ETA:15m50s]
+[#67e490 428MiB/27GiB(1%) CN:16 DL:182MiB ETA:2m32s]
+[#67e490 854MiB/27GiB(3%) CN:16 DL:255MiB ETA:1m46s]
+[#67e490 1.2GiB/27GiB(4%) CN:16 DL:297MiB ETA:1m30s]
+[#67e490 1.6GiB/27GiB(6%) CN:16 DL:321MiB ETA:1m22s]
+[#67e490 2.0GiB/27GiB(7%) CN:16 DL:338MiB ETA:1m16s]
+[#67e490 2.5GiB/27GiB(9%) CN:16 DL:351MiB ETA:1m12s]
+[#67e490 2.9GiB/27GiB(10%) CN:16 DL:360MiB ETA:1m9s]
+[#67e490 3.3GiB/27GiB(12%) CN:16 DL:368MiB ETA:1m7s]
+[#67e490 3.7GiB/27GiB(13%) CN:16 DL:408MiB ETA:59s]
+[#67e490 4.0GiB/27GiB(14%) CN:16 DL:419MiB ETA:57s]
+[#67e490 4.4GiB/27GiB(16%) CN:16 DL:411MiB ETA:57s]
+[#67e490 4.7GiB/27GiB(17%) CN:16 DL:403MiB ETA:57s]
+[#67e490 5.1GiB/27GiB(18%) CN:16 DL:398MiB ETA:57s]
+[#67e490 5.4GiB/27GiB(19%) CN:16 DL:387MiB ETA:58s]
+[#67e490 5.7GiB/27GiB(21%) CN:16 DL:379MiB ETA:58s]
+[#67e490 6.1GiB/27GiB(22%) CN:16 DL:371MiB ETA:58s]
+[#67e490 6.5GiB/27GiB(23%) CN:16 DL:364MiB ETA:58s]
+[#67e490 6.8GiB/27GiB(24%) CN:16 DL:358MiB ETA:59s]
+[#67e490 7.1GiB/27GiB(26%) CN:16 DL:357MiB ETA:58s]
+[#67e490 7.5GiB/27GiB(27%) CN:16 DL:356MiB ETA:57s]
+[#67e490 7.8GiB/27GiB(28%) CN:16 DL:353MiB ETA:56s]
+[#67e490 8.2GiB/27GiB(29%) CN:16 DL:358MiB ETA:55s]
+[#67e490 8.5GiB/27GiB(31%) CN:16 DL:359MiB ETA:53s]
+[#67e490 8.9GiB/27GiB(32%) CN:16 DL:360MiB ETA:52s]
+[#67e490 9.2GiB/27GiB(33%) CN:16 DL:360MiB ETA:51s]
+[#67e490 9.6GiB/27GiB(35%) CN:16 DL:358MiB ETA:51s]
+[#67e490 9.9GiB/27GiB(36%) CN:16 DL:359MiB ETA:49s]
+[#67e490 10GiB/27GiB(37%) CN:16 DL:349MiB ETA:50s]
+[#67e490 10GiB/27GiB(37%) CN:16 DL:317MiB ETA:55s]
+[#67e490 10GiB/27GiB(38%) CN:16 DL:302MiB ETA:57s]
+[#67e490 10GiB/27GiB(39%) CN:16 DL:309MiB ETA:54s]
+[#67e490 11GiB/27GiB(41%) CN:16 DL:326MiB ETA:50s]
+[#67e490 11GiB/27GiB(43%) CN:16 DL:337MiB ETA:47s]
+[#67e490 12GiB/27GiB(44%) CN:16 DL:351MiB ETA:44s]
+[#67e490 12GiB/27GiB(46%) CN:16 DL:360MiB ETA:41s]
+[#67e490 13GiB/27GiB(47%) CN:16 DL:359MiB ETA:41s]
+[#67e490 13GiB/27GiB(48%) CN:16 DL:359MiB ETA:40s]
+[#67e490 13GiB/27GiB(50%) CN:16 DL:368MiB ETA:38s]
+[#67e490 14GiB/27GiB(51%) CN:16 DL:398MiB ETA:34s]
+[#67e490 14GiB/27GiB(52%) CN:16 DL:417MiB ETA:31s]
+[#67e490 14GiB/27GiB(53%) CN:16 DL:402MiB ETA:32s]
+[#67e490 15GiB/27GiB(55%) CN:16 DL:387MiB ETA:32s]
+[#67e490 15GiB/27GiB(56%) CN:16 DL:378MiB ETA:32s]
+[#67e490 15GiB/27GiB(57%) CN:16 DL:366MiB ETA:32s]
+[#67e490 16GiB/27GiB(59%) CN:16 DL:358MiB ETA:32s]
+[#67e490 16GiB/27GiB(60%) CN:16 DL:360MiB ETA:31s]
+[#67e490 16GiB/27GiB(61%) CN:16 DL:358MiB ETA:30s]
+[#67e490 17GiB/27GiB(62%) CN:16 DL:358MiB ETA:29s]
+[#67e490 17GiB/27GiB(63%) CN:16 DL:350MiB ETA:29s]
+[#67e490 17GiB/27GiB(64%) CN:16 DL:336MiB ETA:29s]
+[#67e490 18GiB/27GiB(65%) CN:16 DL:342MiB ETA:28s]
+[#67e490 18GiB/27GiB(67%) CN:16 DL:357MiB ETA:25s]
+[#67e490 18GiB/27GiB(68%) CN:16 DL:339MiB ETA:26s]
+[#67e490 18GiB/27GiB(68%) CN:16 DL:285MiB ETA:31s]
+[#67e490 19GiB/27GiB(69%) CN:16 DL:285MiB ETA:29s]
+[#67e490 19GiB/27GiB(71%) CN:16 DL:302MiB ETA:26s]
+[#67e490 20GiB/27GiB(73%) CN:16 DL:317MiB ETA:23s]
+[#67e490 20GiB/27GiB(75%) CN:16 DL:344MiB ETA:20s]
+ *** Download Progress Summary as of Sat Dec 12 11:50:34 2026 *** 
+===============================================================================
+[#67e490 20GiB/27GiB(75%) CN:16 DL:200MiB ETA:34s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#67e490 20GiB/27GiB(75%) CN:16 DL:200MiB ETA:34s]
+[#67e490 21GiB/27GiB(77%) CN:16 DL:258MiB ETA:24s]
+[#67e490 21GiB/27GiB(79%) CN:16 DL:311MiB ETA:18s]
+[#67e490 22GiB/27GiB(80%) CN:16 DL:311MiB ETA:17s]
+[#67e490 22GiB/27GiB(82%) CN:16 DL:309MiB ETA:15s]
+[#67e490 23GiB/27GiB(84%) CN:16 DL:308MiB ETA:14s]
+[#67e490 23GiB/27GiB(85%) CN:16 DL:494MiB ETA:8s]
+[#67e490 23GiB/27GiB(86%) CN:16 DL:474MiB ETA:7s]
+[#67e490 24GiB/27GiB(88%) CN:16 DL:460MiB ETA:7s]
+[#67e490 24GiB/27GiB(89%) CN:16 DL:449MiB ETA:6s]
+[#67e490 24GiB/27GiB(90%) CN:16 DL:439MiB ETA:5s]
+[#67e490 25GiB/27GiB(91%) CN:16 DL:420MiB ETA:5s]
+[#67e490 25GiB/27GiB(93%) CN:16 DL:403MiB ETA:4s]
+[#67e490 25GiB/27GiB(94%) CN:16 DL:389MiB ETA:3s]
+[#67e490 26GiB/27GiB(95%) CN:16 DL:375MiB ETA:3s]
+[#67e490 26GiB/27GiB(97%) CN:16 DL:362MiB ETA:2s]
+[#67e490 27GiB/27GiB(98%) CN:16 DL:359MiB ETA:1s]
+[#67e490 27GiB/27GiB(99%) CN:16 DL:359MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+67e490|OK  |   350MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1602) | frustums=0 | heading_crops=0
+[train] scenes 10/66 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/66 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/66 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/66 | frames=0 (skipped=1599) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1606) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=396) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1196) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1603) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1604) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=794) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1600) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=398) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=789) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1189) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1594) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=798) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1200) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1604) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=201 (skipped=1805) | frustums=9982 | heading_crops=3486
+[train] scenes 50/66 | frames=243 (skipped=1761) | frustums=9742 | heading_crops=4918
+[train] scenes 60/66 | frames=283 (skipped=2123) | frustums=12227 | heading_crops=5759
+[train] scenes 66/66 | frames=283 (skipped=2364) | frustums=12227 | heading_crops=5759
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=442) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (106.8s)
+[train] scenes 50/67 | frames=202 (skipped=1804) | frustums=10210 | heading_crops=4273
+[train] scenes 60/67 | frames=281 (skipped=2127) | frustums=13952 | heading_crops=5052
+[train] scenes 67/67 | frames=281 (skipped=2408) | frustums=13952 | heading_crops=5052
+[train] scenes 50/67 | frames=203 (skipped=1807) | frustums=12860 | heading_crops=4715
+[val] scenes 10/11 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=439) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (114.7s)
+[train] scenes 50/67 | frames=202 (skipped=1804) | frustums=12636 | heading_crops=3502
+[train] scenes 50/67 | frames=204 (skipped=1808) | frustums=12375 | heading_crops=4476
+[train] scenes 50/67 | frames=204 (skipped=1797) | frustums=11217 | heading_crops=3156
+[train] scenes 60/67 | frames=283 (skipped=2127) | frustums=14842 | heading_crops=6823
+[train] scenes 67/67 | frames=283 (skipped=2412) | frustums=14842 | heading_crops=6823
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (128.3s)
+[train] scenes 60/67 | frames=283 (skipped=2128) | frustums=15961 | heading_crops=6073
+[train] scenes 67/67 | frames=283 (skipped=2412) | frustums=15961 | heading_crops=6073
+[val] scenes 10/12 | frames=0 (skipped=401) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (133.0s)
+[train] scenes 50/67 | frames=243 (skipped=1767) | frustums=15041 | heading_crops=3940
+[train] scenes 60/67 | frames=284 (skipped=2131) | frustums=15842 | heading_crops=6097
+[train] scenes 67/67 | frames=284 (skipped=2413) | frustums=15842 | heading_crops=6097
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (140.3s)
+[train] scenes 60/67 | frames=284 (skipped=2117) | frustums=14778 | heading_crops=5053
+[train] scenes 67/67 | frames=284 (skipped=2401) | frustums=14778 | heading_crops=5053
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (142.4s)
+[train] scenes 60/67 | frames=283 (skipped=2125) | frustums=17985 | heading_crops=5478
+[train] scenes 67/67 | frames=283 (skipped=2408) | frustums=17985 | heading_crops=5478
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=443) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (143.4s)
+[train] scenes 60/67 | frames=324 (skipped=2090) | frustums=18396 | heading_crops=5686
+[train] scenes 67/67 | frames=324 (skipped=2374) | frustums=18396 | heading_crops=5686
+[val] scenes 10/11 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=440) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (157.0s)
+[blob 07/10] 428 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval08_blobs.tgz
+[#40fa4d 191MiB/28GiB(0%) CN:16 DL:467MiB ETA:1m1s]
+[#40fa4d 744MiB/28GiB(2%) CN:16 DL:531MiB ETA:52s]
+[#40fa4d 1.2GiB/28GiB(4%) CN:16 DL:535MiB ETA:51s]
+[#40fa4d 1.7GiB/28GiB(6%) CN:16 DL:536MiB ETA:50s]
+[#40fa4d 2.3GiB/28GiB(8%) CN:16 DL:539MiB ETA:49s]
+[#40fa4d 2.7GiB/28GiB(9%) CN:16 DL:530MiB ETA:49s]
+[#40fa4d 3.2GiB/28GiB(11%) CN:16 DL:523MiB ETA:48s]
+[#40fa4d 3.5GiB/28GiB(12%) CN:16 DL:496MiB ETA:50s]
+[#40fa4d 3.9GiB/28GiB(13%) CN:16 DL:482MiB ETA:51s]
+[#40fa4d 4.2GiB/28GiB(15%) CN:16 DL:470MiB ETA:52s]
+[#40fa4d 4.6GiB/28GiB(16%) CN:16 DL:452MiB ETA:53s]
+[#40fa4d 4.9GiB/28GiB(17%) CN:16 DL:432MiB ETA:54s]
+[#40fa4d 5.3GiB/28GiB(18%) CN:16 DL:412MiB ETA:56s]
+[#40fa4d 5.6GiB/28GiB(20%) CN:16 DL:393MiB ETA:58s]
+[#40fa4d 6.0GiB/28GiB(21%) CN:16 DL:374MiB ETA:1m]
+[#40fa4d 6.3GiB/28GiB(22%) CN:16 DL:357MiB ETA:1m2s]
+[#40fa4d 6.7GiB/28GiB(23%) CN:16 DL:362MiB ETA:1m]
+[#40fa4d 7.0GiB/28GiB(25%) CN:16 DL:360MiB ETA:1m]
+[#40fa4d 7.4GiB/28GiB(26%) CN:16 DL:357MiB ETA:59s]
+[#40fa4d 7.7GiB/28GiB(27%) CN:16 DL:359MiB ETA:58s]
+[#40fa4d 8.1GiB/28GiB(28%) CN:16 DL:359MiB ETA:57s]
+[#40fa4d 8.4GiB/28GiB(30%) CN:16 DL:358MiB ETA:56s]
+[#40fa4d 8.8GiB/28GiB(31%) CN:16 DL:358MiB ETA:55s]
+[#40fa4d 9.1GiB/28GiB(32%) CN:16 DL:360MiB ETA:54s]
+[#40fa4d 9.5GiB/28GiB(33%) CN:16 DL:358MiB ETA:53s]
+[#40fa4d 9.8GiB/28GiB(34%) CN:16 DL:358MiB ETA:52s]
+[#40fa4d 10GiB/28GiB(36%) CN:16 DL:358MiB ETA:51s]
+[#40fa4d 10GiB/28GiB(37%) CN:16 DL:360MiB ETA:50s]
+[#40fa4d 10GiB/28GiB(38%) CN:16 DL:359MiB ETA:49s]
+[#40fa4d 11GiB/28GiB(39%) CN:16 DL:359MiB ETA:48s]
+[#40fa4d 11GiB/28GiB(41%) CN:16 DL:359MiB ETA:47s]
+[#40fa4d 11GiB/28GiB(42%) CN:16 DL:358MiB ETA:46s]
+[#40fa4d 12GiB/28GiB(43%) CN:16 DL:360MiB ETA:45s]
+[#40fa4d 12GiB/28GiB(44%) CN:16 DL:358MiB ETA:44s]
+[#40fa4d 12GiB/28GiB(46%) CN:16 DL:359MiB ETA:43s]
+[#40fa4d 13GiB/28GiB(47%) CN:16 DL:359MiB ETA:42s]
+[#40fa4d 13GiB/28GiB(48%) CN:16 DL:359MiB ETA:41s]
+[#40fa4d 14GiB/28GiB(49%) CN:16 DL:359MiB ETA:40s]
+[#40fa4d 14GiB/28GiB(50%) CN:16 DL:358MiB ETA:39s]
+[#40fa4d 14GiB/28GiB(52%) CN:16 DL:358MiB ETA:38s]
+[#40fa4d 15GiB/28GiB(53%) CN:16 DL:360MiB ETA:37s]
+[#40fa4d 15GiB/28GiB(54%) CN:16 DL:353MiB ETA:37s]
+[#40fa4d 15GiB/28GiB(55%) CN:16 DL:356MiB ETA:35s]
+[#40fa4d 16GiB/28GiB(57%) CN:16 DL:360MiB ETA:34s]
+[#40fa4d 16GiB/28GiB(58%) CN:16 DL:357MiB ETA:33s]
+[#40fa4d 16GiB/28GiB(59%) CN:16 DL:360MiB ETA:32s]
+[#40fa4d 16GiB/28GiB(59%) CN:16 DL:191MiB ETA:1m]
+[#40fa4d 17GiB/28GiB(61%) CN:16 DL:215MiB ETA:51s]
+[#40fa4d 17GiB/28GiB(63%) CN:16 DL:223MiB ETA:47s]
+[#40fa4d 18GiB/28GiB(64%) CN:16 DL:232MiB ETA:43s]
+[#40fa4d 18GiB/28GiB(66%) CN:16 DL:240MiB ETA:40s]
+[#40fa4d 19GiB/28GiB(67%) CN:16 DL:462MiB ETA:20s]
+[#40fa4d 19GiB/28GiB(68%) CN:16 DL:270MiB ETA:33s]
+ *** Download Progress Summary as of Sat Dec 12 11:57:39 2026 *** 
+===============================================================================
+[#40fa4d 19GiB/28GiB(69%) CN:16 DL:240MiB ETA:36s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#40fa4d 19GiB/28GiB(69%) CN:16 DL:240MiB ETA:36s]
+[#40fa4d 20GiB/28GiB(71%) CN:16 DL:247MiB ETA:33s]
+[#40fa4d 20GiB/28GiB(73%) CN:16 DL:253MiB ETA:30s]
+[#40fa4d 21GiB/28GiB(74%) CN:16 DL:262MiB ETA:27s]
+[#40fa4d 21GiB/28GiB(76%) CN:16 DL:273MiB ETA:24s]
+[#40fa4d 22GiB/28GiB(78%) CN:16 DL:466MiB ETA:13s]
+[#40fa4d 22GiB/28GiB(79%) CN:16 DL:447MiB ETA:13s]
+[#40fa4d 22GiB/28GiB(80%) CN:16 DL:442MiB ETA:12s]
+[#40fa4d 23GiB/28GiB(82%) CN:16 DL:430MiB ETA:12s]
+[#40fa4d 23GiB/28GiB(83%) CN:16 DL:425MiB ETA:11s]
+[#40fa4d 23GiB/28GiB(84%) CN:16 DL:437MiB ETA:10s]
+[#40fa4d 24GiB/28GiB(85%) CN:16 DL:415MiB ETA:9s]
+[#40fa4d 24GiB/28GiB(86%) CN:16 DL:397MiB ETA:9s]
+[#40fa4d 24GiB/28GiB(88%) CN:16 DL:379MiB ETA:9s]
+[#40fa4d 25GiB/28GiB(89%) CN:16 DL:367MiB ETA:8s]
+[#40fa4d 25GiB/28GiB(90%) CN:16 DL:359MiB ETA:7s]
+[#40fa4d 25GiB/28GiB(92%) CN:16 DL:360MiB ETA:6s]
+[#40fa4d 26GiB/28GiB(93%) CN:16 DL:358MiB ETA:5s]
+[#40fa4d 26GiB/28GiB(94%) CN:16 DL:358MiB ETA:4s]
+[#40fa4d 26GiB/28GiB(95%) CN:16 DL:356MiB ETA:3s]
+[#40fa4d 27GiB/28GiB(96%) CN:16 DL:356MiB ETA:2s]
+[#40fa4d 27GiB/28GiB(98%) CN:16 DL:356MiB ETA:1s]
+[#40fa4d 28GiB/28GiB(99%) CN:15 DL:359MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+40fa4d|OK  |   349MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=794) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=798) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1200) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1600) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1604) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2010) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1602) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1604) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2012) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=396) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1196) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1603) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1606) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2010) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=398) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=789) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1189) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1594) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2001) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/66 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/66 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/66 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/66 | frames=0 (skipped=1599) | frustums=0 | heading_crops=0
+[train] scenes 50/66 | frames=0 (skipped=2004) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=201 (skipped=2213) | frustums=5382 | heading_crops=1980
+[train] scenes 67/67 | frames=201 (skipped=2497) | frustums=5382 | heading_crops=1980
+[train] scenes 60/67 | frames=240 (skipped=2168) | frustums=10020 | heading_crops=3077
+[train] scenes 67/67 | frames=240 (skipped=2451) | frustums=10020 | heading_crops=3077
+[train] scenes 60/67 | frames=243 (skipped=2167) | frustums=7889 | heading_crops=4281
+[train] scenes 67/67 | frames=243 (skipped=2452) | frustums=7889 | heading_crops=4281
+[train] scenes 60/67 | frames=241 (skipped=2170) | frustums=6946 | heading_crops=3122
+[train] scenes 67/67 | frames=241 (skipped=2454) | frustums=6946 | heading_crops=3122
+[train] scenes 60/67 | frames=243 (skipped=2172) | frustums=9248 | heading_crops=4161
+[train] scenes 67/67 | frames=243 (skipped=2454) | frustums=9248 | heading_crops=4161
+[val] scenes 10/11 | frames=82 (skipped=318) | frustums=598 | heading_crops=542
+[val] scenes 11/11 | frames=82 (skipped=358) | frustums=598 | heading_crops=542
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (113.7s)
+[train] scenes 60/67 | frames=202 (skipped=2206) | frustums=7166 | heading_crops=2477
+[train] scenes 67/67 | frames=202 (skipped=2487) | frustums=7166 | heading_crops=2477
+[val] scenes 10/12 | frames=81 (skipped=319) | frustums=697 | heading_crops=694
+[val] scenes 12/12 | frames=81 (skipped=400) | frustums=697 | heading_crops=694
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (116.9s)
+[val] scenes 10/11 | frames=123 (skipped=279) | frustums=1016 | heading_crops=977
+[val] scenes 11/11 | frames=123 (skipped=320) | frustums=1016 | heading_crops=977
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (117.9s)
+[train] scenes 60/66 | frames=241 (skipped=2165) | frustums=7396 | heading_crops=4104
+[train] scenes 66/66 | frames=241 (skipped=2406) | frustums=7396 | heading_crops=4104
+[train] scenes 60/67 | frames=240 (skipped=2161) | frustums=6822 | heading_crops=3726
+[train] scenes 67/67 | frames=240 (skipped=2445) | frustums=6822 | heading_crops=3726
+[val] scenes 10/12 | frames=82 (skipped=319) | frustums=686 | heading_crops=750
+[val] scenes 12/12 | frames=82 (skipped=399) | frustums=686 | heading_crops=750
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (125.4s)
+[val] scenes 10/12 | frames=81 (skipped=319) | frustums=604 | heading_crops=711
+[val] scenes 12/12 | frames=81 (skipped=399) | frustums=604 | heading_crops=711
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (125.7s)
+[val] scenes 10/11 | frames=80 (skipped=319) | frustums=594 | heading_crops=617
+[val] scenes 11/11 | frames=80 (skipped=359) | frustums=594 | heading_crops=617
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (131.8s)
+[val] scenes 10/11 | frames=81 (skipped=321) | frustums=898 | heading_crops=603
+[val] scenes 11/11 | frames=81 (skipped=361) | frustums=898 | heading_crops=603
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (138.6s)
+[val] scenes 10/12 | frames=122 (skipped=278) | frustums=1231 | heading_crops=1384
+[val] scenes 12/12 | frames=122 (skipped=358) | frustums=1231 | heading_crops=1384
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (146.5s)
+[blob 08/10] 423 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval09_blobs.tgz
+[#956a57 171MiB/31GiB(0%) CN:16 DL:406MiB ETA:1m18s]
+[#956a57 659MiB/31GiB(2%) CN:16 DL:467MiB ETA:1m6s]
+[#956a57 1.1GiB/31GiB(3%) CN:16 DL:486MiB ETA:1m3s]
+[#956a57 1.6GiB/31GiB(5%) CN:16 DL:496MiB ETA:1m1s]
+[#956a57 2.1GiB/31GiB(6%) CN:16 DL:501MiB ETA:59s]
+[#956a57 2.6GiB/31GiB(8%) CN:16 DL:498MiB ETA:58s]
+[#956a57 2.9GiB/31GiB(9%) CN:16 DL:476MiB ETA:1m]
+[#956a57 3.0GiB/31GiB(9%) CN:16 DL:398MiB ETA:1m12s]
+[#956a57 3.1GiB/31GiB(10%) CN:16 DL:362MiB ETA:1m19s]
+[#956a57 3.6GiB/31GiB(11%) CN:16 DL:377MiB ETA:1m14s]
+[#956a57 4.1GiB/31GiB(13%) CN:16 DL:383MiB ETA:1m12s]
+[#956a57 4.6GiB/31GiB(14%) CN:16 DL:385MiB ETA:1m10s]
+[#956a57 5.1GiB/31GiB(16%) CN:16 DL:381MiB ETA:1m10s]
+[#956a57 5.5GiB/31GiB(17%) CN:16 DL:377MiB ETA:1m9s]
+[#956a57 5.9GiB/31GiB(18%) CN:16 DL:362MiB ETA:1m11s]
+[#956a57 5.9GiB/31GiB(19%) CN:16 DL:322MiB ETA:1m20s]
+[#956a57 6.1GiB/31GiB(19%) CN:16 DL:352MiB ETA:1m12s]
+[#956a57 6.5GiB/31GiB(21%) CN:16 DL:365MiB ETA:1m9s]
+[#956a57 6.7GiB/31GiB(21%) CN:16 DL:202MiB ETA:2m3s]
+[#956a57 7.2GiB/31GiB(23%) CN:16 DL:204MiB ETA:2m]
+[#956a57 7.7GiB/31GiB(24%) CN:16 DL:214MiB ETA:1m52s]
+[#956a57 8.2GiB/31GiB(26%) CN:16 DL:255MiB ETA:1m32s]
+[#956a57 8.6GiB/31GiB(27%) CN:16 DL:278MiB ETA:1m22s]
+[#956a57 9.1GiB/31GiB(29%) CN:16 DL:335MiB ETA:1m7s]
+[#956a57 9.1GiB/31GiB(29%) CN:16 DL:266MiB ETA:1m24s]
+[#956a57 9.6GiB/31GiB(30%) CN:16 DL:266MiB ETA:1m22s]
+[#956a57 10GiB/31GiB(32%) CN:16 DL:267MiB ETA:1m20s]
+[#956a57 10GiB/31GiB(33%) CN:16 DL:266MiB ETA:1m19s]
+[#956a57 11GiB/31GiB(35%) CN:16 DL:265MiB ETA:1m17s]
+[#956a57 11GiB/31GiB(36%) CN:16 DL:266MiB ETA:1m15s]
+[#956a57 11GiB/31GiB(38%) CN:16 DL:484MiB ETA:40s]
+[#956a57 12GiB/31GiB(38%) CN:16 DL:258MiB ETA:1m15s]
+[#956a57 12GiB/31GiB(40%) CN:16 DL:259MiB ETA:1m13s]
+[#956a57 12GiB/31GiB(41%) CN:16 DL:261MiB ETA:1m11s]
+[#956a57 13GiB/31GiB(43%) CN:16 DL:259MiB ETA:1m10s]
+[#956a57 13GiB/31GiB(44%) CN:16 DL:258MiB ETA:1m8s]
+[#956a57 14GiB/31GiB(46%) CN:16 DL:259MiB ETA:1m6s]
+[#956a57 14GiB/31GiB(47%) CN:16 DL:481MiB ETA:34s]
+[#956a57 15GiB/31GiB(48%) CN:16 DL:465MiB ETA:35s]
+[#956a57 15GiB/31GiB(48%) CN:16 DL:417MiB ETA:39s]
+[#956a57 15GiB/31GiB(48%) CN:16 DL:358MiB ETA:45s]
+[#956a57 15GiB/31GiB(50%) CN:16 DL:353MiB ETA:44s]
+[#956a57 16GiB/31GiB(51%) CN:16 DL:356MiB ETA:42s]
+[#956a57 16GiB/31GiB(53%) CN:16 DL:365MiB ETA:40s]
+[#956a57 17GiB/31GiB(55%) CN:16 DL:372MiB ETA:38s]
+[#956a57 17GiB/31GiB(56%) CN:16 DL:369MiB ETA:37s]
+[#956a57 18GiB/31GiB(57%) CN:16 DL:358MiB ETA:37s]
+[#956a57 18GiB/31GiB(58%) CN:16 DL:313MiB ETA:42s]
+[#956a57 18GiB/31GiB(58%) CN:16 DL:338MiB ETA:39s]
+ *** Download Progress Summary as of Sat Dec 12 12:04:44 2026 *** 
+===============================================================================
+[#956a57 18GiB/31GiB(59%) CN:16 DL:230MiB ETA:56s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#956a57 18GiB/31GiB(59%) CN:16 DL:230MiB ETA:56s]
+[#956a57 19GiB/31GiB(60%) CN:16 DL:231MiB ETA:53s]
+[#956a57 19GiB/31GiB(62%) CN:16 DL:229MiB ETA:52s]
+[#956a57 20GiB/31GiB(64%) CN:16 DL:243MiB ETA:47s]
+[#956a57 20GiB/31GiB(65%) CN:16 DL:274MiB ETA:39s]
+[#956a57 20GiB/31GiB(67%) CN:16 DL:298MiB ETA:35s]
+[#956a57 21GiB/31GiB(67%) CN:16 DL:307MiB ETA:33s]
+[#956a57 21GiB/31GiB(67%) CN:16 DL:368MiB ETA:28s]
+[#956a57 21GiB/31GiB(68%) CN:16 DL:385MiB ETA:25s]
+[#956a57 22GiB/31GiB(70%) CN:16 DL:402MiB ETA:23s]
+[#956a57 22GiB/31GiB(72%) CN:16 DL:400MiB ETA:22s]
+[#956a57 23GiB/31GiB(74%) CN:16 DL:402MiB ETA:20s]
+[#956a57 23GiB/31GiB(74%) CN:16 DL:376MiB ETA:21s]
+[#956a57 23GiB/31GiB(75%) CN:16 DL:336MiB ETA:23s]
+[#956a57 23GiB/31GiB(76%) CN:16 DL:331MiB ETA:22s]
+[#956a57 24GiB/31GiB(78%) CN:16 DL:349MiB ETA:19s]
+[#956a57 24GiB/31GiB(79%) CN:16 DL:396MiB ETA:16s]
+[#956a57 25GiB/31GiB(80%) CN:16 DL:432MiB ETA:14s]
+[#956a57 25GiB/31GiB(81%) CN:16 DL:368MiB ETA:16s]
+[#956a57 25GiB/31GiB(81%) CN:16 DL:303MiB ETA:19s]
+[#956a57 25GiB/31GiB(82%) CN:16 DL:295MiB ETA:18s]
+[#956a57 26GiB/31GiB(84%) CN:16 DL:320MiB ETA:15s]
+[#956a57 26GiB/31GiB(85%) CN:16 DL:357MiB ETA:12s]
+[#956a57 27GiB/31GiB(87%) CN:16 DL:357MiB ETA:11s]
+[#956a57 27GiB/31GiB(88%) CN:16 DL:354MiB ETA:10s]
+[#956a57 28GiB/31GiB(90%) CN:16 DL:359MiB ETA:8s]
+[#956a57 28GiB/31GiB(90%) CN:16 DL:339MiB ETA:8s]
+[#956a57 28GiB/31GiB(90%) CN:16 DL:335MiB ETA:8s]
+[#956a57 28GiB/31GiB(91%) CN:16 DL:383MiB ETA:6s]
+[#956a57 29GiB/31GiB(93%) CN:16 DL:394MiB ETA:5s]
+[#956a57 29GiB/31GiB(95%) CN:16 DL:395MiB ETA:4s]
+[#956a57 30GiB/31GiB(96%) CN:16 DL:396MiB ETA:2s]
+[#956a57 30GiB/31GiB(97%) CN:16 DL:394MiB ETA:1s]
+[#956a57 30GiB/31GiB(99%) CN:16 DL:382MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+956a57|OK  |   331MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1606) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2010) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1602) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1604) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2012) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=798) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1200) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1604) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2010) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=398) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=789) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1189) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1594) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2001) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=80 (skipped=2331) | frustums=4006 | heading_crops=1324
+[train] scenes 60/67 | frames=80 (skipped=2335) | frustums=1903 | heading_crops=1137
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=396) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1196) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1603) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=80 (skipped=2330) | frustums=2553 | heading_crops=1157
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/66 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/66 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/66 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/66 | frames=0 (skipped=1599) | frustums=0 | heading_crops=0
+[train] scenes 50/66 | frames=0 (skipped=2004) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=794) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1600) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=122 (skipped=2292) | frustums=3714 | heading_crops=1830
+[train] scenes 60/67 | frames=80 (skipped=2321) | frustums=2268 | heading_crops=1538
+[train] scenes 60/67 | frames=81 (skipped=2327) | frustums=3416 | heading_crops=1790
+[train] scenes 67/67 | frames=243 (skipped=2452) | frustums=8869 | heading_crops=2626
+[val] scenes 10/12 | frames=0 (skipped=401) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (100.2s)
+[train] scenes 60/66 | frames=121 (skipped=2285) | frustums=5869 | heading_crops=1591
+[train] scenes 67/67 | frames=242 (skipped=2455) | frustums=7714 | heading_crops=2508
+[train] scenes 60/67 | frames=120 (skipped=2288) | frustums=5115 | heading_crops=2628
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (103.3s)
+[train] scenes 67/67 | frames=242 (skipped=2443) | frustums=6100 | heading_crops=2832
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=480) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (108.2s)
+[train] scenes 67/67 | frames=244 (skipped=2451) | frustums=8735 | heading_crops=3128
+[train] scenes 67/67 | frames=284 (skipped=2414) | frustums=7110 | heading_crops=3319
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 12/12 | frames=0 (skipped=481) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (112.7s)
+[val] scenes 10/11 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=440) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (112.9s)
+[train] scenes 67/67 | frames=242 (skipped=2449) | frustums=7264 | heading_crops=3512
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=443) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (123.0s)
+[train] scenes 66/66 | frames=242 (skipped=2405) | frustums=9139 | heading_crops=2744
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=442) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (125.7s)
+[train] scenes 67/67 | frames=282 (skipped=2407) | frustums=9021 | heading_crops=4635
+[val] scenes 10/11 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=0 (skipped=439) | frustums=0 | heading_crops=0
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (132.8s)
+[blob 09/10] 433 s
+
+$ aria2c -x 16 -s 16 -k 16M --file-allocation=none --max-tries=5 --console-log-level=warn --summary-interval=60 -d /content/nuscenes -o blob.tgz https://d36yt3mvayqw5m.cloudfront.net/public/v1.0/v1.0-trainval10_blobs.tgz
+[#fd8ea6 202MiB/38GiB(0%) CN:16 DL:470MiB ETA:1m24s]
+[#fd8ea6 762MiB/38GiB(1%) CN:16 DL:536MiB ETA:1m12s]
+[#fd8ea6 1.2GiB/38GiB(3%) CN:16 DL:542MiB ETA:1m10s]
+[#fd8ea6 1.8GiB/38GiB(4%) CN:16 DL:544MiB ETA:1m9s]
+[#fd8ea6 2.3GiB/38GiB(5%) CN:16 DL:542MiB ETA:1m8s]
+[#fd8ea6 2.6GiB/38GiB(6%) CN:16 DL:506MiB ETA:1m13s]
+[#fd8ea6 2.9GiB/38GiB(7%) CN:16 DL:482MiB ETA:1m16s]
+[#fd8ea6 3.3GiB/38GiB(8%) CN:16 DL:463MiB ETA:1m18s]
+[#fd8ea6 3.6GiB/38GiB(9%) CN:16 DL:452MiB ETA:1m19s]
+[#fd8ea6 4.0GiB/38GiB(10%) CN:16 DL:440MiB ETA:1m20s]
+[#fd8ea6 4.3GiB/38GiB(11%) CN:16 DL:423MiB ETA:1m23s]
+[#fd8ea6 4.7GiB/38GiB(12%) CN:16 DL:402MiB ETA:1m26s]
+[#fd8ea6 5.0GiB/38GiB(13%) CN:16 DL:382MiB ETA:1m30s]
+[#fd8ea6 5.4GiB/38GiB(13%) CN:16 DL:361MiB ETA:1m34s]
+[#fd8ea6 5.7GiB/38GiB(14%) CN:16 DL:359MiB ETA:1m34s]
+[#fd8ea6 6.1GiB/38GiB(15%) CN:16 DL:359MiB ETA:1m33s]
+[#fd8ea6 6.4GiB/38GiB(16%) CN:16 DL:359MiB ETA:1m32s]
+[#fd8ea6 6.8GiB/38GiB(17%) CN:16 DL:357MiB ETA:1m31s]
+[#fd8ea6 7.1GiB/38GiB(18%) CN:16 DL:359MiB ETA:1m30s]
+[#fd8ea6 7.5GiB/38GiB(19%) CN:16 DL:359MiB ETA:1m29s]
+[#fd8ea6 7.8GiB/38GiB(20%) CN:16 DL:359MiB ETA:1m28s]
+[#fd8ea6 8.2GiB/38GiB(21%) CN:16 DL:358MiB ETA:1m27s]
+[#fd8ea6 8.5GiB/38GiB(22%) CN:16 DL:358MiB ETA:1m26s]
+[#fd8ea6 8.9GiB/38GiB(22%) CN:16 DL:359MiB ETA:1m25s]
+[#fd8ea6 9.2GiB/38GiB(23%) CN:16 DL:360MiB ETA:1m24s]
+[#fd8ea6 9.6GiB/38GiB(24%) CN:16 DL:357MiB ETA:1m23s]
+[#fd8ea6 9.9GiB/38GiB(25%) CN:16 DL:359MiB ETA:1m22s]
+[#fd8ea6 10GiB/38GiB(26%) CN:16 DL:357MiB ETA:1m21s]
+[#fd8ea6 10GiB/38GiB(27%) CN:16 DL:358MiB ETA:1m20s]
+[#fd8ea6 10GiB/38GiB(28%) CN:16 DL:358MiB ETA:1m19s]
+[#fd8ea6 11GiB/38GiB(29%) CN:16 DL:360MiB ETA:1m18s]
+[#fd8ea6 11GiB/38GiB(30%) CN:16 DL:359MiB ETA:1m17s]
+[#fd8ea6 12GiB/38GiB(30%) CN:16 DL:359MiB ETA:1m16s]
+[#fd8ea6 12GiB/38GiB(31%) CN:16 DL:358MiB ETA:1m15s]
+[#fd8ea6 12GiB/38GiB(32%) CN:16 DL:359MiB ETA:1m14s]
+[#fd8ea6 13GiB/38GiB(33%) CN:16 DL:359MiB ETA:1m13s]
+[#fd8ea6 13GiB/38GiB(34%) CN:16 DL:359MiB ETA:1m12s]
+[#fd8ea6 13GiB/38GiB(35%) CN:16 DL:359MiB ETA:1m11s]
+[#fd8ea6 14GiB/38GiB(36%) CN:16 DL:359MiB ETA:1m10s]
+[#fd8ea6 14GiB/38GiB(37%) CN:16 DL:359MiB ETA:1m9s]
+[#fd8ea6 14GiB/38GiB(38%) CN:16 DL:360MiB ETA:1m8s]
+[#fd8ea6 15GiB/38GiB(38%) CN:16 DL:347MiB ETA:1m10s]
+[#fd8ea6 15GiB/38GiB(39%) CN:16 DL:334MiB ETA:1m12s]
+[#fd8ea6 15GiB/38GiB(40%) CN:16 DL:340MiB ETA:1m9s]
+[#fd8ea6 16GiB/38GiB(41%) CN:16 DL:355MiB ETA:1m5s]
+[#fd8ea6 16GiB/38GiB(42%) CN:16 DL:359MiB ETA:1m3s]
+[#fd8ea6 16GiB/38GiB(43%) CN:16 DL:360MiB ETA:1m2s]
+[#fd8ea6 17GiB/38GiB(44%) CN:16 DL:361MiB ETA:1m1s]
+[#fd8ea6 17GiB/38GiB(45%) CN:16 DL:359MiB ETA:1m]
+[#fd8ea6 17GiB/38GiB(46%) CN:16 DL:358MiB ETA:59s]
+[#fd8ea6 18GiB/38GiB(47%) CN:16 DL:357MiB ETA:58s]
+[#fd8ea6 18GiB/38GiB(47%) CN:16 DL:365MiB ETA:56s]
+[#fd8ea6 18GiB/38GiB(48%) CN:16 DL:378MiB ETA:53s]
+[#fd8ea6 19GiB/38GiB(49%) CN:16 DL:363MiB ETA:55s]
+[#fd8ea6 19GiB/38GiB(50%) CN:16 DL:341MiB ETA:58s]
+[#fd8ea6 19GiB/38GiB(51%) CN:16 DL:351MiB ETA:55s]
+[#fd8ea6 20GiB/38GiB(52%) CN:16 DL:357MiB ETA:52s]
+[#fd8ea6 20GiB/38GiB(53%) CN:16 DL:354MiB ETA:52s]
+[#fd8ea6 21GiB/38GiB(54%) CN:16 DL:349MiB ETA:52s]
+[#fd8ea6 21GiB/38GiB(54%) CN:16 DL:345MiB ETA:51s]
+ *** Download Progress Summary as of Sat Dec 12 12:11:59 2026 *** 
+===============================================================================
+[#fd8ea6 21GiB/38GiB(55%) CN:16 DL:213MiB ETA:1m23s]
+FILE: /content/nuscenes/blob.tgz
+-------------------------------------------------------------------------------
+
+[#fd8ea6 21GiB/38GiB(55%) CN:16 DL:213MiB ETA:1m23s]
+[#fd8ea6 22GiB/38GiB(56%) CN:16 DL:215MiB ETA:1m19s]
+[#fd8ea6 22GiB/38GiB(57%) CN:16 DL:225MiB ETA:1m14s]
+[#fd8ea6 22GiB/38GiB(59%) CN:16 DL:247MiB ETA:1m5s]
+[#fd8ea6 23GiB/38GiB(60%) CN:16 DL:261MiB ETA:1m]
+[#fd8ea6 23GiB/38GiB(61%) CN:16 DL:278MiB ETA:54s]
+[#fd8ea6 24GiB/38GiB(62%) CN:16 DL:473MiB ETA:31s]
+[#fd8ea6 24GiB/38GiB(63%) CN:16 DL:463MiB ETA:31s]
+[#fd8ea6 24GiB/38GiB(64%) CN:16 DL:446MiB ETA:31s]
+[#fd8ea6 25GiB/38GiB(65%) CN:16 DL:439MiB ETA:31s]
+[#fd8ea6 25GiB/38GiB(66%) CN:16 DL:426MiB ETA:31s]
+[#fd8ea6 26GiB/38GiB(66%) CN:16 DL:410MiB ETA:32s]
+[#fd8ea6 26GiB/38GiB(67%) CN:16 DL:395MiB ETA:32s]
+[#fd8ea6 26GiB/38GiB(68%) CN:16 DL:382MiB ETA:32s]
+[#fd8ea6 27GiB/38GiB(69%) CN:16 DL:370MiB ETA:32s]
+[#fd8ea6 27GiB/38GiB(70%) CN:16 DL:357MiB ETA:32s]
+[#fd8ea6 27GiB/38GiB(71%) CN:16 DL:355MiB ETA:32s]
+[#fd8ea6 28GiB/38GiB(72%) CN:16 DL:351MiB ETA:31s]
+[#fd8ea6 28GiB/38GiB(73%) CN:16 DL:360MiB ETA:29s]
+[#fd8ea6 28GiB/38GiB(74%) CN:16 DL:355MiB ETA:28s]
+[#fd8ea6 29GiB/38GiB(74%) CN:16 DL:354MiB ETA:28s]
+[#fd8ea6 29GiB/38GiB(75%) CN:16 DL:353MiB ETA:27s]
+[#fd8ea6 29GiB/38GiB(76%) CN:16 DL:355MiB ETA:26s]
+[#fd8ea6 30GiB/38GiB(77%) CN:16 DL:354MiB ETA:25s]
+[#fd8ea6 30GiB/38GiB(78%) CN:16 DL:354MiB ETA:24s]
+[#fd8ea6 30GiB/38GiB(79%) CN:16 DL:361MiB ETA:22s]
+[#fd8ea6 31GiB/38GiB(80%) CN:16 DL:365MiB ETA:21s]
+[#fd8ea6 31GiB/38GiB(81%) CN:16 DL:359MiB ETA:20s]
+[#fd8ea6 31GiB/38GiB(82%) CN:16 DL:356MiB ETA:19s]
+[#fd8ea6 32GiB/38GiB(83%) CN:16 DL:358MiB ETA:18s]
+[#fd8ea6 32GiB/38GiB(84%) CN:16 DL:361MiB ETA:17s]
+[#fd8ea6 33GiB/38GiB(85%) CN:16 DL:361MiB ETA:16s]
+[#fd8ea6 33GiB/38GiB(85%) CN:16 DL:357MiB ETA:15s]
+[#fd8ea6 33GiB/38GiB(86%) CN:16 DL:368MiB ETA:14s]
+[#fd8ea6 34GiB/38GiB(87%) CN:16 DL:363MiB ETA:13s]
+[#fd8ea6 34GiB/38GiB(88%) CN:16 DL:358MiB ETA:12s]
+[#fd8ea6 34GiB/38GiB(89%) CN:16 DL:356MiB ETA:11s]
+[#fd8ea6 35GiB/38GiB(90%) CN:16 DL:358MiB ETA:10s]
+[#fd8ea6 35GiB/38GiB(91%) CN:16 DL:358MiB ETA:9s]
+[#fd8ea6 35GiB/38GiB(92%) CN:16 DL:357MiB ETA:8s]
+[#fd8ea6 36GiB/38GiB(93%) CN:16 DL:358MiB ETA:7s]
+[#fd8ea6 36GiB/38GiB(93%) CN:16 DL:359MiB ETA:6s]
+[#fd8ea6 36GiB/38GiB(94%) CN:16 DL:360MiB ETA:5s]
+[#fd8ea6 37GiB/38GiB(95%) CN:16 DL:361MiB ETA:4s]
+[#fd8ea6 37GiB/38GiB(96%) CN:16 DL:359MiB ETA:3s]
+[#fd8ea6 37GiB/38GiB(97%) CN:16 DL:360MiB ETA:2s]
+[#fd8ea6 38GiB/38GiB(98%) CN:16 DL:359MiB ETA:1s]
+[#fd8ea6 38GiB/38GiB(99%) CN:16 DL:365MiB]
+
+Download Results:
+gid   |stat|avg speed  |path/URI
+======+====+===========+=======================================================
+fd8ea6|OK  |   358MiB/s|/content/nuscenes/blob.tgz
+
+Status Legend:
+(OK):download completed.
+
+$ pigz -dc /content/nuscenes/blob.tgz | tar -xf - -C /content/nuscenes samples/
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1602) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=0 (skipped=2410) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=794) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1600) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=0 (skipped=2408) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=396) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1196) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1603) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2006) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=0 (skipped=2408) | frustums=0 | heading_crops=0
+[train] scenes 10/66 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/66 | frames=0 (skipped=795) | frustums=0 | heading_crops=0
+[train] scenes 30/66 | frames=0 (skipped=1195) | frustums=0 | heading_crops=0
+[train] scenes 40/66 | frames=0 (skipped=1599) | frustums=0 | heading_crops=0
+[train] scenes 50/66 | frames=0 (skipped=2004) | frustums=0 | heading_crops=0
+[train] scenes 60/66 | frames=0 (skipped=2406) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=398) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=789) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1189) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1594) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2001) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=0 (skipped=2401) | frustums=0 | heading_crops=0
+[train] scenes 10/67 | frames=0 (skipped=399) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1604) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2012) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=0 (skipped=2415) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=397) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=796) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1197) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1606) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2010) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=0 (skipped=2411) | frustums=0 | heading_crops=0
+Split by drive: train 535 / val 92 scenes; 156 held out, 67 more left out for sharing their drives
+[train] scenes 10/67 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 20/67 | frames=0 (skipped=798) | frustums=0 | heading_crops=0
+[train] scenes 30/67 | frames=0 (skipped=1200) | frustums=0 | heading_crops=0
+[train] scenes 40/67 | frames=0 (skipped=1604) | frustums=0 | heading_crops=0
+[train] scenes 50/67 | frames=0 (skipped=2010) | frustums=0 | heading_crops=0
+[train] scenes 60/67 | frames=0 (skipped=2414) | frustums=0 | heading_crops=0
+[train] scenes 67/67 | frames=121 (skipped=2574) | frustums=1025 | heading_crops=513
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[train] scenes 67/67 | frames=122 (skipped=2569) | frustums=2974 | heading_crops=1430
+[train] scenes 66/66 | frames=120 (skipped=2527) | frustums=1959 | heading_crops=877
+[val] scenes 10/11 | frames=0 (skipped=402) | frustums=0 | heading_crops=0
+[train] scenes 67/67 | frames=119 (skipped=2570) | frustums=2228 | heading_crops=967
+[train] scenes 67/67 | frames=120 (skipped=2577) | frustums=740 | heading_crops=397
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 10/11 | frames=40 (skipped=362) | frustums=76 | heading_crops=63
+[train] scenes 67/67 | frames=121 (skipped=2574) | frustums=1092 | heading_crops=582
+[train] scenes 67/67 | frames=122 (skipped=2563) | frustums=1606 | heading_crops=882
+[val] scenes 10/12 | frames=0 (skipped=401) | frustums=0 | heading_crops=0
+[val] scenes 10/12 | frames=0 (skipped=400) | frustums=0 | heading_crops=0
+[val] scenes 11/11 | frames=41 (skipped=402) | frustums=392 | heading_crops=411
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (89.5s)
+[val] scenes 10/11 | frames=40 (skipped=359) | frustums=171 | heading_crops=83
+[train] scenes 67/67 | frames=122 (skipped=2576) | frustums=2480 | heading_crops=1262
+[val] scenes 12/12 | frames=81 (skipped=400) | frustums=728 | heading_crops=539
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (94.8s)
+[val] scenes 11/11 | frames=80 (skipped=362) | frustums=214 | heading_crops=217
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (97.0s)
+[val] scenes 11/11 | frames=80 (skipped=359) | frustums=1149 | heading_crops=988
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (101.5s)
+[val] scenes 10/11 | frames=40 (skipped=360) | frustums=118 | heading_crops=125
+[val] scenes 12/12 | frames=80 (skipped=401) | frustums=462 | heading_crops=462
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (104.5s)
+[val] scenes 12/12 | frames=80 (skipped=400) | frustums=1037 | heading_crops=1129
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (105.2s)
+[val] scenes 12/12 | frames=80 (skipped=400) | frustums=1039 | heading_crops=940
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (106.7s)
+[val] scenes 11/11 | frames=80 (skipped=360) | frustums=384 | heading_crops=358
+Saved Package C dataset manifest -> /content/pkgc_clean/dataset_manifest.json (108.4s)
+[blob 10/10] 471 s
+evaluation subset: 2014/2014 sensor files kept
+=== STAGE_OK:extract ===
+
+$ /usr/bin/python3 -c 'import cvat_sdk' 2>/dev/null || /usr/bin/python3 -m pip install -q cvat-sdk==2.82.0
+
+$ /usr/bin/python3 -c 'import onnx' 2>/dev/null || /usr/bin/python3 -m pip install -q onnx
+
+$ /usr/bin/python3 -c 'import onnxruntime' 2>/dev/null || /usr/bin/python3 -m pip install -q onnxruntime
+
+$ /usr/bin/python3 -c 'import onnxscript' 2>/dev/null || /usr/bin/python3 -m pip install -q onnxscript
+
+$ /usr/bin/python3 scripts/colab_train_frustum_pointnet.py --data-dir /content/pkgc_clean --out-dir /content/runs/frustum --hidden-scale 1.5 --epochs 45 --batch-size 512 --lr 1.5e-3 --workers 8 --iou-subsample 128
+FrustumPointNetLite | params=1,348,355 | device=cuda | train=816,872 | val=60,895
+Ep 01/45 (68.0s) | tr_loss=3.380 | val_loss=3.410 | IoU=0.429/0.467 | R@0.5=0.418 | Yaw=69.4° | Flip=37.2% ★
+  per_cls: car:0.47/R50=0.53 | truc:0.46/R50=0.50 | bus:0.52/R50=0.61 | trai:0.39/R50=0.38 | cons:0.38/R50=0.24 | pede:0.41/R50=0.36 | moto:0.39/R50=0.25 | bicy:0.34/R50=0.18 | traf:0.27/R50=0.04 | barr:0.36/R50=0.24
+Ep 02/45 (60.2s) | tr_loss=2.688 | val_loss=3.316 | IoU=0.456/0.501 | R@0.5=0.501 | Yaw=73.7° | Flip=40.5% ★
+  per_cls: car:0.54/R50=0.68 | truc:0.50/R50=0.63 | bus:0.50/R50=0.59 | trai:0.42/R50=0.46 | cons:0.41/R50=0.33 | pede:0.39/R50=0.35 | moto:0.40/R50=0.34 | bicy:0.32/R50=0.18 | traf:0.21/R50=0.09 | barr:0.35/R50=0.20
+Ep 03/45 (59.0s) | tr_loss=2.494 | val_loss=3.237 | IoU=0.455/0.481 | R@0.5=0.470 | Yaw=71.6° | Flip=38.3%
+Ep 04/45 (59.3s) | tr_loss=2.359 | val_loss=3.009 | IoU=0.501/0.548 | R@0.5=0.595 | Yaw=66.4° | Flip=35.4% ★
+  per_cls: car:0.57/R50=0.75 | truc:0.52/R50=0.64 | bus:0.52/R50=0.61 | trai:0.44/R50=0.49 | cons:0.41/R50=0.35 | pede:0.48/R50=0.57 | moto:0.43/R50=0.40 | bicy:0.37/R50=0.28 | traf:0.33/R50=0.23 | barr:0.38/R50=0.28
+Ep 05/45 (59.8s) | tr_loss=2.260 | val_loss=2.704 | IoU=0.459/0.527 | R@0.5=0.532 | Yaw=59.3° | Flip=32.0%
+Ep 06/45 (59.3s) | tr_loss=2.181 | val_loss=2.600 | IoU=0.523/0.566 | R@0.5=0.632 | Yaw=59.7° | Flip=31.6% ★
+  per_cls: car:0.59/R50=0.77 | truc:0.56/R50=0.73 | bus:0.57/R50=0.74 | trai:0.44/R50=0.52 | cons:0.43/R50=0.38 | pede:0.49/R50=0.61 | moto:0.45/R50=0.43 | bicy:0.39/R50=0.31 | traf:0.39/R50=0.33 | barr:0.39/R50=0.30
+Ep 07/45 (58.5s) | tr_loss=2.122 | val_loss=2.780 | IoU=0.485/0.536 | R@0.5=0.554 | Yaw=58.7° | Flip=31.0%
+Ep 08/45 (60.1s) | tr_loss=2.068 | val_loss=2.505 | IoU=0.557/0.605 | R@0.5=0.701 | Yaw=57.4° | Flip=30.3% ★
+  per_cls: car:0.63/R50=0.83 | truc:0.57/R50=0.76 | bus:0.59/R50=0.81 | trai:0.45/R50=0.51 | cons:0.44/R50=0.39 | pede:0.53/R50=0.69 | moto:0.49/R50=0.56 | bicy:0.41/R50=0.35 | traf:0.43/R50=0.44 | barr:0.43/R50=0.40
+Ep 09/45 (59.8s) | tr_loss=2.026 | val_loss=2.444 | IoU=0.568/0.616 | R@0.5=0.720 | Yaw=55.6° | Flip=29.4% ★
+  per_cls: car:0.63/R50=0.83 | truc:0.60/R50=0.79 | bus:0.63/R50=0.83 | trai:0.50/R50=0.59 | cons:0.45/R50=0.47 | pede:0.54/R50=0.71 | moto:0.47/R50=0.52 | bicy:0.40/R50=0.34 | traf:0.44/R50=0.47 | barr:0.45/R50=0.47
+Ep 10/45 (59.2s) | tr_loss=1.985 | val_loss=2.416 | IoU=0.548/0.595 | R@0.5=0.685 | Yaw=54.4° | Flip=28.6%
+Ep 11/45 (59.3s) | tr_loss=1.947 | val_loss=2.453 | IoU=0.560/0.606 | R@0.5=0.692 | Yaw=58.6° | Flip=31.2%
+Ep 12/45 (59.6s) | tr_loss=1.912 | val_loss=2.251 | IoU=0.569/0.613 | R@0.5=0.729 | Yaw=52.7° | Flip=27.8% ★
+  per_cls: car:0.63/R50=0.85 | truc:0.57/R50=0.76 | bus:0.60/R50=0.80 | trai:0.46/R50=0.53 | cons:0.44/R50=0.44 | pede:0.55/R50=0.74 | moto:0.48/R50=0.54 | bicy:0.41/R50=0.38 | traf:0.46/R50=0.51 | barr:0.46/R50=0.45
+Ep 13/45 (58.7s) | tr_loss=1.883 | val_loss=2.325 | IoU=0.572/0.617 | R@0.5=0.720 | Yaw=54.8° | Flip=28.8%
+Ep 14/45 (60.0s) | tr_loss=1.857 | val_loss=2.304 | IoU=0.564/0.616 | R@0.5=0.702 | Yaw=53.0° | Flip=27.9%
+Ep 15/45 (59.8s) | tr_loss=1.830 | val_loss=2.300 | IoU=0.584/0.634 | R@0.5=0.740 | Yaw=54.5° | Flip=29.0% ★
+  per_cls: car:0.66/R50=0.86 | truc:0.61/R50=0.81 | bus:0.64/R50=0.86 | trai:0.46/R50=0.52 | cons:0.45/R50=0.42 | pede:0.54/R50=0.73 | moto:0.51/R50=0.63 | bicy:0.42/R50=0.42 | traf:0.46/R50=0.50 | barr:0.45/R50=0.44
+Ep 16/45 (59.7s) | tr_loss=1.800 | val_loss=2.345 | IoU=0.582/0.628 | R@0.5=0.736 | Yaw=55.7° | Flip=29.3%
+Ep 17/45 (59.1s) | tr_loss=1.779 | val_loss=2.214 | IoU=0.587/0.635 | R@0.5=0.748 | Yaw=54.8° | Flip=29.3% ★
+  per_cls: car:0.66/R50=0.87 | truc:0.62/R50=0.82 | bus:0.65/R50=0.87 | trai:0.51/R50=0.61 | cons:0.47/R50=0.47 | pede:0.55/R50=0.74 | moto:0.52/R50=0.64 | bicy:0.42/R50=0.42 | traf:0.45/R50=0.49 | barr:0.45/R50=0.45
+Ep 18/45 (59.5s) | tr_loss=1.757 | val_loss=2.237 | IoU=0.589/0.636 | R@0.5=0.745 | Yaw=55.1° | Flip=29.3%
+Ep 19/45 (59.5s) | tr_loss=1.733 | val_loss=2.158 | IoU=0.572/0.628 | R@0.5=0.703 | Yaw=53.1° | Flip=28.3%
+Ep 20/45 (60.4s) | tr_loss=1.721 | val_loss=2.230 | IoU=0.592/0.642 | R@0.5=0.756 | Yaw=52.3° | Flip=27.6% ★
+  per_cls: car:0.67/R50=0.88 | truc:0.62/R50=0.83 | bus:0.65/R50=0.88 | trai:0.48/R50=0.57 | cons:0.47/R50=0.47 | pede:0.55/R50=0.74 | moto:0.51/R50=0.62 | bicy:0.42/R50=0.40 | traf:0.46/R50=0.52 | barr:0.46/R50=0.47
+Ep 21/45 (58.8s) | tr_loss=1.693 | val_loss=2.263 | IoU=0.577/0.631 | R@0.5=0.723 | Yaw=53.3° | Flip=28.2%
+Ep 22/45 (59.6s) | tr_loss=1.673 | val_loss=2.171 | IoU=0.591/0.639 | R@0.5=0.762 | Yaw=51.3° | Flip=27.0% ★
+  per_cls: car:0.66/R50=0.87 | truc:0.61/R50=0.82 | bus:0.65/R50=0.87 | trai:0.51/R50=0.62 | cons:0.47/R50=0.47 | pede:0.56/R50=0.76 | moto:0.51/R50=0.61 | bicy:0.41/R50=0.38 | traf:0.46/R50=0.51 | barr:0.47/R50=0.51
+Ep 23/45 (59.7s) | tr_loss=1.652 | val_loss=2.110 | IoU=0.594/0.641 | R@0.5=0.764 | Yaw=51.3° | Flip=27.0% ★
+  per_cls: car:0.67/R50=0.89 | truc:0.63/R50=0.83 | bus:0.64/R50=0.85 | trai:0.52/R50=0.63 | cons:0.47/R50=0.49 | pede:0.54/R50=0.72 | moto:0.51/R50=0.62 | bicy:0.41/R50=0.40 | traf:0.46/R50=0.52 | barr:0.48/R50=0.52
+Ep 24/45 (58.5s) | tr_loss=1.635 | val_loss=2.080 | IoU=0.610/0.657 | R@0.5=0.779 | Yaw=49.9° | Flip=26.4% ★
+  per_cls: car:0.69/R50=0.89 | truc:0.64/R50=0.84 | bus:0.65/R50=0.87 | trai:0.52/R50=0.65 | cons:0.48/R50=0.49 | pede:0.56/R50=0.78 | moto:0.51/R50=0.60 | bicy:0.43/R50=0.44 | traf:0.47/R50=0.53 | barr:0.49/R50=0.54
+Ep 25/45 (59.2s) | tr_loss=1.616 | val_loss=2.157 | IoU=0.605/0.653 | R@0.5=0.769 | Yaw=50.8° | Flip=26.9%
+Ep 26/45 (59.0s) | tr_loss=1.602 | val_loss=2.095 | IoU=0.605/0.653 | R@0.5=0.772 | Yaw=50.9° | Flip=26.9%
+Ep 27/45 (59.0s) | tr_loss=1.584 | val_loss=2.110 | IoU=0.599/0.647 | R@0.5=0.766 | Yaw=50.2° | Flip=26.5%
+Ep 28/45 (59.2s) | tr_loss=1.565 | val_loss=2.119 | IoU=0.610/0.658 | R@0.5=0.778 | Yaw=52.0° | Flip=27.6%
+Ep 29/45 (59.5s) | tr_loss=1.553 | val_loss=2.084 | IoU=0.610/0.658 | R@0.5=0.779 | Yaw=50.1° | Flip=26.5%
+Ep 30/45 (59.3s) | tr_loss=1.540 | val_loss=2.069 | IoU=0.612/0.659 | R@0.5=0.782 | Yaw=49.6° | Flip=26.1% ★
+  per_cls: car:0.69/R50=0.90 | truc:0.64/R50=0.84 | bus:0.66/R50=0.88 | trai:0.50/R50=0.61 | cons:0.48/R50=0.52 | pede:0.56/R50=0.76 | moto:0.52/R50=0.66 | bicy:0.42/R50=0.41 | traf:0.48/R50=0.55 | barr:0.48/R50=0.53
+Ep 31/45 (59.1s) | tr_loss=1.524 | val_loss=2.017 | IoU=0.616/0.662 | R@0.5=0.790 | Yaw=49.0° | Flip=25.7% ★
+  per_cls: car:0.69/R50=0.90 | truc:0.64/R50=0.85 | bus:0.66/R50=0.88 | trai:0.51/R50=0.62 | cons:0.48/R50=0.51 | pede:0.57/R50=0.77 | moto:0.54/R50=0.67 | bicy:0.45/R50=0.45 | traf:0.49/R50=0.57 | barr:0.49/R50=0.54
+Ep 32/45 (58.7s) | tr_loss=1.510 | val_loss=1.997 | IoU=0.620/0.666 | R@0.5=0.795 | Yaw=48.2° | Flip=25.3% ★
+  per_cls: car:0.70/R50=0.90 | truc:0.65/R50=0.85 | bus:0.67/R50=0.89 | trai:0.51/R50=0.63 | cons:0.48/R50=0.52 | pede:0.57/R50=0.78 | moto:0.53/R50=0.66 | bicy:0.43/R50=0.44 | traf:0.48/R50=0.56 | barr:0.49/R50=0.57
+Ep 33/45 (59.4s) | tr_loss=1.501 | val_loss=2.007 | IoU=0.619/0.665 | R@0.5=0.789 | Yaw=48.3° | Flip=25.4%
+Ep 34/45 (59.5s) | tr_loss=1.488 | val_loss=2.002 | IoU=0.621/0.667 | R@0.5=0.794 | Yaw=48.1° | Flip=25.2% ★
+  per_cls: car:0.70/R50=0.90 | truc:0.65/R50=0.85 | bus:0.66/R50=0.88 | trai:0.51/R50=0.61 | cons:0.48/R50=0.51 | pede:0.57/R50=0.77 | moto:0.55/R50=0.69 | bicy:0.43/R50=0.44 | traf:0.49/R50=0.59 | barr:0.49/R50=0.56
+Ep 35/45 (59.3s) | tr_loss=1.478 | val_loss=2.003 | IoU=0.616/0.664 | R@0.5=0.788 | Yaw=48.1° | Flip=25.3%
+Ep 36/45 (59.7s) | tr_loss=1.467 | val_loss=2.002 | IoU=0.622/0.669 | R@0.5=0.796 | Yaw=48.2° | Flip=25.3% ★
+  per_cls: car:0.70/R50=0.91 | truc:0.65/R50=0.85 | bus:0.67/R50=0.88 | trai:0.51/R50=0.63 | cons:0.48/R50=0.48 | pede:0.57/R50=0.78 | moto:0.54/R50=0.67 | bicy:0.44/R50=0.43 | traf:0.49/R50=0.59 | barr:0.49/R50=0.56
+Ep 37/45 (60.1s) | tr_loss=1.461 | val_loss=1.989 | IoU=0.624/0.670 | R@0.5=0.799 | Yaw=47.9° | Flip=25.1% ★
+  per_cls: car:0.70/R50=0.91 | truc:0.65/R50=0.85 | bus:0.67/R50=0.89 | trai:0.51/R50=0.63 | cons:0.48/R50=0.50 | pede:0.57/R50=0.78 | moto:0.54/R50=0.67 | bicy:0.43/R50=0.45 | traf:0.49/R50=0.59 | barr:0.50/R50=0.57
+Ep 38/45 (59.5s) | tr_loss=1.448 | val_loss=1.990 | IoU=0.623/0.670 | R@0.5=0.797 | Yaw=48.0° | Flip=25.3%
+Ep 39/45 (59.8s) | tr_loss=1.445 | val_loss=1.979 | IoU=0.624/0.671 | R@0.5=0.799 | Yaw=47.4° | Flip=24.9%
+Ep 40/45 (59.6s) | tr_loss=1.440 | val_loss=1.986 | IoU=0.623/0.669 | R@0.5=0.797 | Yaw=47.6° | Flip=24.9%
+Ep 41/45 (58.9s) | tr_loss=1.437 | val_loss=1.980 | IoU=0.624/0.672 | R@0.5=0.798 | Yaw=47.6° | Flip=25.0%
+Ep 42/45 (59.6s) | tr_loss=1.430 | val_loss=1.977 | IoU=0.624/0.672 | R@0.5=0.799 | Yaw=47.4° | Flip=24.8%
+Ep 43/45 (59.3s) | tr_loss=1.429 | val_loss=1.975 | IoU=0.625/0.672 | R@0.5=0.799 | Yaw=47.4° | Flip=24.9% ★
+  per_cls: car:0.70/R50=0.91 | truc:0.65/R50=0.85 | bus:0.67/R50=0.89 | trai:0.52/R50=0.63 | cons:0.48/R50=0.50 | pede:0.57/R50=0.78 | moto:0.54/R50=0.67 | bicy:0.44/R50=0.45 | traf:0.49/R50=0.60 | barr:0.49/R50=0.56
+Ep 44/45 (59.6s) | tr_loss=1.428 | val_loss=1.973 | IoU=0.625/0.672 | R@0.5=0.800 | Yaw=47.2° | Flip=24.8% ★
+  per_cls: car:0.70/R50=0.91 | truc:0.65/R50=0.85 | bus:0.67/R50=0.89 | trai:0.52/R50=0.63 | cons:0.48/R50=0.50 | pede:0.57/R50=0.78 | moto:0.54/R50=0.67 | bicy:0.44/R50=0.45 | traf:0.49/R50=0.60 | barr:0.50/R50=0.57
+Ep 45/45 (58.9s) | tr_loss=1.421 | val_loss=1.980 | IoU=0.624/0.672 | R@0.5=0.800 | Yaw=47.4° | Flip=24.8%
+ONNX ready: /content/runs/frustum/frustum_pointnet_lite.onnx (5.15 MB, CPU latency for 30 boxes/frame: 14.2 ms)
+=== STAGE_OK:box ===
+
+$ /usr/bin/python3 -c 'import cvat_sdk' 2>/dev/null || /usr/bin/python3 -m pip install -q cvat-sdk==2.82.0
+
+$ /usr/bin/python3 -c 'import onnx' 2>/dev/null || /usr/bin/python3 -m pip install -q onnx
+
+$ /usr/bin/python3 -c 'import onnxruntime' 2>/dev/null || /usr/bin/python3 -m pip install -q onnxruntime
+
+$ /usr/bin/python3 -c 'import onnxscript' 2>/dev/null || /usr/bin/python3 -m pip install -q onnxscript
+
+$ /usr/bin/python3 scripts/colab_train_heading_2d.py --data-dir /content/pkgc_clean --out-dir /content/runs/heading_size --backbone convnext_tiny --pretrained --with-size --epochs 18 --batch-size 256 --lr 2.5e-4 --workers 8
+Downloading: "https://download.pytorch.org/models/convnext_tiny-983f1562.pth" to /root/.cache/torch/hub/checkpoints/convnext_tiny-983f1562.pth
+
+  0%|          | 0.00/109M [00:00<?, ?B/s]
+  6%|▋         | 7.00M/109M [00:00<00:01, 73.2MB/s]
+ 23%|██▎       | 25.2M/109M [00:00<00:00, 142MB/s] 
+ 39%|███▉      | 43.0M/109M [00:00<00:00, 162MB/s]
+ 55%|█████▌    | 60.5M/109M [00:00<00:00, 170MB/s]
+ 71%|███████   | 77.4M/109M [00:00<00:00, 167MB/s]
+ 87%|████████▋ | 95.0M/109M [00:00<00:00, 173MB/s]
+100%|██████████| 109M/109M [00:00<00:00, 166MB/s] 
+LetterboxHeading2DNet (convnext_tiny, pretrained=True) | params=28,035,494 | device=cuda | train=321,669 | val=50,303
+Ep 01/18 (183.8s) | tr_loss=3.353 | pfront_acc=90.5% | Flip=9.4% | MAE=24.4° | car_flip=5.7% moto_flip=11.8% size_err=0.06680721044540405 ★
+Ep 02/18 (175.8s) | tr_loss=2.736 | pfront_acc=91.0% | Flip=8.9% | MAE=22.5° | car_flip=5.3% moto_flip=9.5% size_err=0.06331181526184082 ★
+Ep 03/18 (175.2s) | tr_loss=2.583 | pfront_acc=90.8% | Flip=9.0% | MAE=22.5° | car_flip=5.1% moto_flip=9.9% size_err=0.06121563911437988
+Ep 04/18 (175.6s) | tr_loss=2.492 | pfront_acc=91.2% | Flip=8.7% | MAE=21.7° | car_flip=5.0% moto_flip=12.2% size_err=0.059770822525024414 ★
+Ep 05/18 (175.5s) | tr_loss=2.436 | pfront_acc=91.5% | Flip=8.5% | MAE=20.9° | car_flip=4.7% moto_flip=9.6% size_err=0.05866837501525879 ★
+Ep 06/18 (175.3s) | tr_loss=2.385 | pfront_acc=91.8% | Flip=8.2% | MAE=20.5° | car_flip=4.6% moto_flip=10.7% size_err=0.05867624282836914 ★
+Ep 07/18 (175.1s) | tr_loss=2.346 | pfront_acc=91.8% | Flip=8.1% | MAE=20.1° | car_flip=4.2% moto_flip=10.3% size_err=0.057852089405059814 ★
+Ep 08/18 (175.6s) | tr_loss=2.312 | pfront_acc=92.2% | Flip=7.8% | MAE=19.6° | car_flip=4.2% moto_flip=9.5% size_err=0.05738365650177002 ★
+Ep 09/18 (175.6s) | tr_loss=2.280 | pfront_acc=91.8% | Flip=8.2% | MAE=20.2° | car_flip=4.6% moto_flip=10.0% size_err=0.05639082193374634
+Ep 10/18 (175.5s) | tr_loss=2.252 | pfront_acc=92.0% | Flip=7.9% | MAE=19.6° | car_flip=4.2% moto_flip=10.2% size_err=0.055951833724975586
+Ep 11/18 (175.5s) | tr_loss=2.225 | pfront_acc=92.2% | Flip=7.7% | MAE=19.2° | car_flip=4.1% moto_flip=9.3% size_err=0.05576324462890625 ★
+Ep 12/18 (175.4s) | tr_loss=2.204 | pfront_acc=92.2% | Flip=7.7% | MAE=19.2° | car_flip=4.0% moto_flip=8.6% size_err=0.055406928062438965 ★
+Ep 13/18 (175.6s) | tr_loss=2.185 | pfront_acc=92.5% | Flip=7.4% | MAE=18.8° | car_flip=3.8% moto_flip=8.4% size_err=0.05478769540786743 ★
+Ep 14/18 (175.2s) | tr_loss=2.169 | pfront_acc=92.4% | Flip=7.6% | MAE=18.8° | car_flip=3.7% moto_flip=9.1% size_err=0.0548933744430542
+Ep 15/18 (175.4s) | tr_loss=2.156 | pfront_acc=92.5% | Flip=7.4% | MAE=18.6° | car_flip=3.7% moto_flip=8.7% size_err=0.054554104804992676 ★
+Ep 16/18 (175.0s) | tr_loss=2.147 | pfront_acc=92.6% | Flip=7.3% | MAE=18.4° | car_flip=3.7% moto_flip=8.5% size_err=0.054222702980041504 ★
+Ep 17/18 (175.6s) | tr_loss=2.140 | pfront_acc=92.6% | Flip=7.3% | MAE=18.4° | car_flip=3.7% moto_flip=8.3% size_err=0.054238200187683105 ★
+Ep 18/18 (174.9s) | tr_loss=2.137 | pfront_acc=92.6% | Flip=7.3% | MAE=18.4° | car_flip=3.6% moto_flip=8.6% size_err=0.05412125587463379
+ONNX ready: /content/runs/heading_size/heading_2d_letterbox.onnx (107.03 MB, CPU latency: 11.66 ms/crop)
+=== STAGE_OK:heading ===
+=== ALL_DONE rc=0 box=0 heading=0 ===

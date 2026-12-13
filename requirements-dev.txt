@@ -1,0 +1,5 @@
+# Tests, training and export to ONNX. Serving needs only requirements.txt (onnxruntime runs the .onnx files).
+#   pip install -r requirements-dev.txt
+#   python -m unittest discover -s tests -t .
+-r requirements.txt
+onnx>=1.16

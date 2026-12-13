@@ -13,17 +13,28 @@ from app.modules.lidar_3d.optional_weights import (
     optional_weights_status,
 )
 
+BOX = "clean_1212/frustum_pointnet_lite.onnx"
+HEADING = "clean_1212/heading_2d_letterbox.onnx"
+
 
 class OptionalWeightsTests(unittest.TestCase):
     def test_status_counts_empty_files_as_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             weights = Path(tmp) / "weights"
-            weights.mkdir()
+            (weights / "clean_1212").mkdir(parents=True)
             (weights / "nuimages_det_yolov8s.pt").write_bytes(b"x")
-            (weights / "orient_anything_small_crop.pt").write_bytes(b"")
+            (weights / BOX).write_bytes(b"x")
+            (weights / HEADING).write_bytes(b"")
             self.assertEqual(optional_weights_status(tmp),
-                             {"nuimages_det_yolov8s.pt": True, "orient_anything_small_crop.pt": False})
-            self.assertEqual([w.file for w in missing_optional_weights(tmp)], ["orient_anything_small_crop.pt"])
+                             {"nuimages_det_yolov8s.pt": True, BOX: True, HEADING: False})
+            self.assertEqual([w.file for w in missing_optional_weights(tmp)], [HEADING])
+
+    def test_the_weights_the_config_names_are_checked(self) -> None:
+        from app.modules.lidar_3d.nuscenes_pipeline import load_tuned_config
+
+        cfg = load_tuned_config()
+        checked = {f"weights/{w.file}" for w in OPTIONAL_WEIGHTS}
+        self.assertLessEqual({cfg.frustum_pointnet_weights, cfg.camera_heading_weights}, checked)
 
     def test_preflight_warns_about_missing_weights_but_still_runs(self) -> None:
         from app.modules.lidar_3d.adapter import Lidar3DDetectionAdapter
