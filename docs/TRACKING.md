@@ -476,6 +476,8 @@ gom điểm nhiều frame để lấy kích thước.
   dao động 0,3–0,6 m cũng được bỏ phiếu.
 - Đã thử và bỏ: crop vuông (thêm ngữ cảnh hoặc viền xám), trung vị, đa số phiếu, margin khác 0,1, bỏ
   construction_vehicle khỏi camera. Số liệu: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần F.
+- **2026-12-12:** `heading_standing_quantile` là tỉ lệ hộp phải nằm trong mức 0,6 m đó. Mặc định 1,0 (mọi hộp, như cũ); 0,5 (trung vị) giữ được
+  xe đỗ có một hai frame đặt lệch. Bật (0,5) từ 2026-12-13. Số liệu: EXPERIMENT_LOG, K.11.
 - Xe máy đỗ vẫn lật (val 36,7%): Orient Anything cho ~0,5 với mọi crop xe máy, nên chưa có nguồn hướng nào cho chúng.
 
 ## 25. Sàn kích thước theo prior trên box cuối (2026-12-10)
@@ -487,6 +489,9 @@ gom điểm nhiều frame để lấy kích thước.
 - Đặt ở cuối để không đổi NMS, tracker, phiếu hướng, nối mảnh và che khuất: nâng sàn ngay trong bộ fit làm mAP giảm,
   ở bước khoá kích thước làm lật tăng, ngay sau bước hướng làm IDSW Bảng 2 tăng. Số liệu:
   [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần G.
+
+**Cập nhật 2026-12-12:** với `FrustumPointNetLite`, xe con chỉ còn sàn L (`[1.0, 0, 0]`), vì sàn W / H làm hỏng size model dự
+đoán. `prior_size_classes` (`vf_guideline`: barrier) gán thẳng prior. Bước này giữ roll / pitch của mặt đường.
 
 ## 26. Tối ưu nhánh `nuScenes` thuần (`nuscenes_native_overrides`, 2026-12-10)
 

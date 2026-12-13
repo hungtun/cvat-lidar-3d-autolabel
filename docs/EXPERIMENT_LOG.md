@@ -686,3 +686,483 @@ Báo cáo đầy đủ: `datasets/nuscenes_cvat/eval/n1_01b_pkgc_yolo26x_1280_{m
 - `bicycle`: **`AP 0,642`** (từ `0,446`), **`IoU 0,479`**, **`R@0.5 0,389`**, **`Flip 0,0%`**.
 - `traffic_cone`: `AP 0,650`, **`IoU 0,443`** (từ `0,181`), **`ATE 0,077 m`**.
 - Kiểm thử tự động: **365/365 unit tests OK** (`test_frustum_pointnet.py`, `test_heading_2d.py` + test round-trip cấu hình Gói C); Docker `cvat_autolabel` (Python 3.11 + `onnxruntime 1.32.0`) đã khởi động lại, `/autolabel/api/health` trả `ok`, xác nhận nạp và suy luận trực tiếp cả `frustum_pointnet_lite.onnx` và `heading_2d_letterbox.onnx` trên CPU trong container.
+
+## Phần K — Sau góp ý của mentor: chỉ số mới, ngưỡng gán nhãn, sàn bề rộng xe lớn (2026-12-12, 0 CU)
+
+Báo cáo trả lời mentor: [MENTOR_REPORT_2026-12-12.md](MENTOR_REPORT_2026-12-12.md). Số chính thức:
+`datasets/nuscenes_cvat/eval/n1_01b_labelset_yolo26x_1280_{mini_val,mini_train}.{json,md}`.
+
+### K.1 Đính chính: mini_train nằm trong dữ liệu train Gói C
+
+`_split_scenes` của `extract_nuscenes_frustum_dataset.py` chỉ bỏ scene-0103 và scene-0916; tính lại hash thì cả 8 scene
+mini_train vào **train**. "Zero leakage" ở Phần J chỉ đúng với mini_val. Số mini_train có Gói C, kể cả ablation J.3, là số
+lạc quan. Script báo cáo giờ tự ghi cảnh báo này.
+
+### K.2 Chỉ số mới (`guideline_eval.py`, `eval_n1_01b_report.py`)
+
+Hộp dùng được ngay (hai mức), phân bố sai số hướng, MOTA / IDF1, track sai hoàn toàn, kết quả theo khoảng cách / số điểm /
+ngày đêm mưa, và bảng "bộ nhãn đưa lên CVAT". Mọi chỉ số cũ khớp tuyệt đối với báo cáo Gói C trước khi đổi cấu hình.
+
+### K.3 Ngưỡng gán nhãn (`label_min_track_score`, `drop_low_score_tracks`)
+
+Điểm track = trung bình `calibrate_track_confidence`. Track dưới ngưỡng không ghi vào CVAT; mAP vẫn tính trên đủ hộp.
+Chọn trên mini_train (Bảng 2), lấy mức mà khoảng điểm bị bỏ chỉ đúng dưới ~25%:
+
+| Biến thể (mini_train) | Bỏ (track / hộp) | mAP | P / R | IDSW | IDF1 | Track sai |
+| --- | ---: | ---: | :---: | ---: | ---: | ---: |
+| Không lọc | 0 | 0,5602 | 0,735 / 0,802 | 260 | 0,720 | 611 / 1239 |
+| xe con 0,30, người 0,15 | 455 / 802 | 0,5606 | 0,798 / 0,792 | 200 | 0,753 | 228 / 784 |
+| **xe con 0,35, người 0,20 (chốt)** | 567 / 1157 | 0,5606 | 0,828 / 0,785 | 164 | 0,768 | 147 / 672 |
+| xe con 0,40, người 0,25 | 655 / 1567 | 0,5558 | 0,853 / 0,765 | 126 | 0,774 | 107 / 584 |
+| xe con 0,45, người 0,30 | 756 / 2253 | 0,5402 | 0,895 / 0,726 | 79 | 0,775 | 62 / 483 |
+
+Chốt thêm: construction_vehicle 0,3, barrier 0,2, traffic_cone 0,25. Xe đạp không đặt ngưỡng (hộp điểm 0,15–0,2 trên
+mini_train đúng 36/46). mini_val: P 0,809 → 0,895, R 0,876 → 0,860, IDSW 114 → 80, track sai 278 → 46.
+
+### K.4 Sàn bề rộng xe tải / xe buýt ở `vf_guideline`
+
+Bề rộng thường dừng ở 0,88 × prior nên size đạt 0%. Thêm sàn W 1,0 (profile `nuscenes_native` đã có):
+
+| Split | IoU xe tải | IoU xe buýt | Size đạt | R@IoU0.5 |
+| --- | :---: | :---: | :---: | :---: |
+| mini_train | 0,649 → 0,674 | 0,611 → 0,629 | 17,0% → 17,1% | 0,5699 → 0,5714 |
+| mini_val | 0,697 → 0,707 | 0,758 → 0,803 | 13,2% → 14,1% | 0,6044 → 0,6041 |
+
+Thêm cả sàn H cho xe tải thì IoU xe tải mini_train kém hơn (0,667), nên không chọn. Xe buýt mini_val chỉ có 1 track.
+
+### K.5 Đổi ID: các hướng đã thử và không chốt (mini_train)
+
+- Nới điều kiện nối mảnh track (cổng khoảng cách, tỉ lệ size, độ mơ hồ, trục): IDSW 264 → 253–265 (replay không có fit
+  ground). Mức tốt nhất phải bỏ hẳn kiểm tra trục của hộp, dễ nối nhầm.
+- Ghép người đi bộ (giảm vận tốc, khớp vận tốc tuyến tính, đổi cổng 1,0–2,0 m, đổi trọng số IoU): IDSW 108 → 108–138.
+- Sau ngưỡng gán nhãn, khi ghép với GT theo khoảng cách, khoảng một nửa số lần đổi ID là hai track tồn tại cùng lúc,
+  phần lớn là người đi bộ gần nhau. Muốn giảm tiếp cần đặc trưng ngoại hình từ ảnh.
+
+### K.6 Trần của các chỉ số còn yếu
+
+- **Size:** một kích thước cố định tốt nhất cho xe con chỉ đạt 19% (mini_val) / 15% (mini_train).
+- **Đáy:** theo ước lượng nhanh từ điểm quanh vật (xe con, người, ≤ 30 m), đáy GT cách mặt đường ≤ 10 cm chỉ ở 58% /
+  50% hộp.
+- **Lật:** 127/138 hộp lật trên mini_val là vật đứng yên.
+
+### K.7 Tắt / bật hai model Gói C trên mini_val (0 CU)
+
+Cùng cấu hình K.3 + K.4, chỉ đổi `enable_frustum_pointnet` và `camera_heading_backend` (tắt model hướng = `orient_anything`;
+tắt FPN thì trả `barrier_radial_shift_m` về 0,10). Không chọn ngưỡng nào từ kết quả này. Báo cáo:
+`n1_01b_ablation_{models_off,heading_only,frustum_only}_yolo26x_1280_mini_val.{json,md}`.
+
+| Cấu hình | T1 mAP / NDS | T1 R@0.5 | T1 mATE | T1 Yaw / Flip | T2 IDSW | T2 R@0.5 vật 1–5 điểm |
+| --- | :---: | ---: | ---: | :---: | ---: | ---: |
+| Tắt cả hai (khớp Paper A/B) | 0,7003 / 0,6495 | 0,517 | 0,359 | 34,36° / 10,0% | 154 | 0,248 |
+| Chỉ model hướng | 0,7003 / 0,6695 | 0,517 | 0,359 | 26,45° / 5,9% | 154 | 0,248 |
+| Chỉ FPN | 0,7609 / 0,7259 | 0,592 | 0,271 | 25,26° / 7,7% | 114 | 0,405 |
+| Cả hai (hiện tại) | 0,7609 / 0,7481 | 0,592 | 0,271 | 20,13° / 4,7% | 114 | 0,405 |
+
+Vật trên 100 điểm: R@0.5 0,973 → 0,970, tức FPN chỉ có lợi khi thiếu điểm.
+
+### K.8 Luật size mới: xe con chỉ sàn chiều dài, barrier lấy prior (2026-12-12, 0 CU)
+
+Sàn kích thước xe con (Phần G, H) chỉnh cho bộ fit hình học. Với FPN, gộp size của model theo track đã đạt khoảng 21% trên
+mini_val, nhưng sàn W / H kéo về 11%. Chọn trên mini_train (Bảng 2), rồi xác nhận trên mini_val:
+
+| Biến thể (Bảng 2) | mini_train size / IoU | mini_val size / IoU | Quyết định |
+| --- | :---: | :---: | --- |
+| Sàn cũ [1,0; 0,95; 1,0] | 17,1% / 0,5803 | 14,1% / 0,5667 | Nền |
+| Bỏ hết sàn xe con | 17,1% / 0,5808 | 19,6% / 0,5707 | Kém trên train |
+| Chỉ sàn W 0,95 | 17,1% / 0,5811 | 20,0% / 0,5706 | Kém trên train |
+| **Chỉ sàn L 1,0** | **18,0% / 0,5808** | **20,0% / 0,5690** | **Chốt (cả hai profile)** |
+| Barrier = prior (`prior_size_classes`) | 19,9% / 0,5832 | không có barrier | **Chốt, chỉ `vf_guideline`** (Bảng 1 R@0.5 0,596 → 0,591) |
+| Kéo size track về prior theo số điểm (xe con, người) | 21,5% (so với 20,8%) | 18,9% (so với 20,0%) | Loại: prior lấy từ mini_train nên tập đó thiên vị |
+
+Kết quả chính thức `n1_01b_size2_yolo26x_1280_*`: mini_val size 14,1% → 20,0%, duyệt luôn 5,9% → 8,8%, chỉnh nhẹ 26,3% →
+27,7%; mini_train 17,1% → 20,8%, 5,8% → 8,3%, 31,9% → 36,5%. mAP, yaw, IDSW không đổi. R@0.5 mini_val 0,6041 → 0,6033;
+"chỉnh nhẹ" cảnh đêm mini_train 28,9% → 25,3%. `floor_box_sizes` giờ giữ roll / pitch của bước fit mặt đất.
+
+Thử nhanh đoán size từ ảnh: ridge trên đặc trưng đông cứng của model hướng, giữ riêng từng scene, 358 xe: size đạt 8%
+(prior) → 10–11%, thêm hình học hộp 2D thì 13–16% (hộp 2D lấy từ GT nên hơi lạc quan). Có tín hiệu nhưng yếu, nên đưa vào
+lần train sạch dưới dạng đầu ra phụ (`--with-size`).
+
+### K.9 Rò rỉ còn lại và chuẩn bị train sạch
+
+- Gói C train trên các scene cùng chuyến xe với scene-0103 và scene-0916.
+- `class_priors` lấy từ mini_train; prior trailer trùng đúng kích thước của chiếc trailer chiếm gần hết GT.
+- `--holdout-scenes-file` chia theo chuyến xe. Quy trình: [DEPLOYMENT.md](DEPLOYMENT.md), mục 7.5.
+
+### K.10 Góp ý mentor lần 2: thống kê theo vật, nút lật cả track, đo thời gian (2026-12-12, 0 CU)
+
+- `GuidelineScore.by_object` và `pedestrian_heading`: kết quả trong MENTOR_REPORT, mục 7.3 và 7.4. Không đổi số cũ nào.
+- CVAT: nút "Flip the whole track 180°" (`src/vf-tools/flip-track.ts`), một bước hoàn tác. Đã thử trên task đo giờ, không lưu.
+- Review log thêm hai loại `draw` và `work`. Entry cũ không có `kind` được hiểu là `box`.
+- QC thêm luật `points_outside` (EVALUATION, mục 4).
+- `scripts/timing_study.py`: 9 task (#101–#109) theo ô vuông Latin. Bán kính 20 m bị loại trước khi đo vì hai bộ nhãn gần như
+  ngang nhau ở đó (hộp đúng 138 so với 132 trên 179 GT, thuật toán nhỉnh hơn); chốt 30 m (234 so với 256 trên 350).
+- Ảnh giao diện trước đó giữ ở tag `sual/cvat-ui:v2.85.0-autolabel-before-flip-track`.
+
+### K.11 Train sạch Gói C, luật đứng yên mới, hướng người từ ảnh (2026-12-12, khoảng 54 CU gồm hai lần hỏng)
+
+Trọng số `weights/clean_1212/`, đưa vào `nuscenes_tuned_config.json` ngày 2026-12-13 (dòng `final`). Báo cáo `n1_01b_clean1212_<cấu hình>_yolo26x_1280_<split>`. Bảng 1:
+
+| Cấu hình | val mAP | val R@2m | val R@0.5 | val yaw | val lật | train mAP | train R@0.5 | train yaw | train lật |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chỉ thuật toán (`algo`) | 0,7003 | 0,829 | 0,517 | 34,4° | 278 | 0,5781 | 0,495 | 18,2° | 223 |
+| Chỉ thuật toán + luật mới (`algo_q50`) | 0,7003 | 0,829 | 0,517 | 31,3° | 233 | 0,5781 | 0,495 | 17,7° | 211 |
+| Trọng số 11/12 (dùng tới 12/12) | 0,7609 | 0,880 | 0,592 | 20,1° | 138 | 0,6338 (đã thấy) | 0,597 | 10,6° | 89 |
+| Trọng số 11/12 + luật mới (`old_q50`) | 0,7609 | 0,880 | 0,592 | 17,6° | 96 | — | — | — | — |
+| Chỉ thay model hướng (`head`) | 0,7609 | 0,880 | 0,592 | 18,7° | 115 | — | — | — | — |
+| Chỉ thay model hộp (`box`) | 0,7535 | 0,858 | 0,596 | 21,0° | 114 | — | — | — | — |
+| Thay cả hai (`both`) | 0,7535 | 0,858 | 0,596 | 18,5° | 75 | 0,6303 | 0,583 | 17,9° | 307 |
+| **Thay cả hai + luật mới + người từ ảnh (`final`)** | **0,7535** | **0,858** | **0,596** | **15,7°** | **48** | **0,6303** | **0,583** | **14,6°** | **192** |
+| `final`, `frustum_pointnet_min_iou` 0,10 | 0,7513 | 0,854 | 0,591 | 15,8° | 45 | 0,6234 | 0,579 | 14,5° | 190 |
+
+Dòng `algo` của val lấy từ `n1_01b_byobject_model_off`.
+
+**Với YOLO26m (2D mặc định của Docker CPU), mini_val, Bảng 1** (`n1_01b_{before_swap1212,live1212}_yolo26m_1280_mini_val`):
+
+| Cấu hình | mAP | R@2m | R@0.5 | yaw | lật |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Trọng số 11/12 | 0,7199 | 0,867 | 0,598 | 20,5° | 157 |
+| `final` (dùng từ 13/12) | 0,7176 | 0,852 | 0,586 | 14,0° | 50 |
+
+Cùng xu hướng với YOLO26x, trừ R@0.5: ở đây giảm 0,012 thay vì giữ nguyên. Chưa đo trên mini_train với YOLO26m.
+
+- **Luật đứng yên mới** (`heading_standing_quantile` 0,5; mặc định 1,0 = như cũ): 5 xe đỗ ở mini_train bị lật dù model đọc đúng ở gần như mọi
+  ảnh, vì một frame lệch quá 0,6 m loại cả track khỏi bước hướng. Chọn trên mini_train giữa 1,0 / 0,75 / 0,5 và 0,6 / 1,0 m.
+- **Người từ ảnh:** thêm `pedestrian` vào `camera_heading_classes`. Chỉ có tác dụng rõ khi đi cùng luật mới, và chỉ dùng được với trọng số mới.
+- **Size từ ảnh (đầu ra `size_res`): không dùng.** Trộn với size của pipeline ở mức 0,5 và 1,0, có và không có sàn, cho xe con, người, hai bánh,
+  xe lớn: không mức nào hơn rõ trên mini_val (size đạt 23,7% → 17,8–23,7%) hay
+  mini_train (17,9% → 15,2–18,5%, phần tăng chỉ ở xe lớn và không lặp lại trên mini_val).
+- Xe công trình lật 73 hộp trên mini_train, gần hết thuộc 2 xe. Ở một xe, model hướng sai ở cả 38 ảnh.
+- Trên tập dừng sớm, model hướng đúng đầu / đuôi 96,4% ở xe con, 73,2% ở xe công trình, 58,0% ở trailer, 87,4% ở người.
+
+### K.12 Chấm trên 50 scene val chính thức (2026-12-13, khoảng 2,3 CU)
+
+Tập `bigval50`: 50 scene chọn ngẫu nhiên, cố định từ trước trong 150 scene val chính thức (`weights/clean_1212/eval_subset.txt`), 2.014 frame, 12.084 ảnh.
+Không trùng chuyến xe với dữ liệu train Gói C hay với nuImages (dữ liệu train detector 2D). **Chỉ chấm, không chỉnh tham số theo tập này.**
+Trọng số 11/12 không được chấm ở đây vì đã thấy phần lớn các scene này khi train. 2D: YOLO26x-seg 1280 px.
+Báo cáo `n1_01b_bigval50_{live1212,algo,noclamp}_yolo26x_1280`.
+
+| Chỉ số | Tắt kẹp (`noclamp`) | Chỉ thuật toán (`algo`) | **Đang dùng (`live1212`)** |
+| --- | ---: | ---: | ---: |
+| mAP (Bảng 1) | 0,413 | 0,520 | **0,605** |
+| NDS_proxy | 0,364 | 0,508 | **0,618** |
+| Recall / Precision @ 2 m | 0,684 / 0,585 | 0,760 / 0,678 | **0,822 / 0,694** |
+| IoU 3D trung bình | 0,222 | 0,513 | **0,565** |
+| R@IoU0.5 | 0,069 | 0,437 | **0,549** |
+| Yaw trung bình | 34,6° | 21,2° | **12,1°** |
+| mAP (Bảng 2, mô phỏng) | 0,321 | 0,451 | **0,527** |
+| Hộp lật (Bảng 2) | 6,9% | 6,3% | **1,9%** |
+| Hộp đạt size (Bảng 2) | 0,0% | 9,0% | **15,7%** |
+| Vật tìm thấy / 2.856 | 2.127 | 2.284 | **2.467** |
+| Vật "duyệt luôn" / vật tìm thấy | 0,0% | 2,5% | **4,2%** |
+| Vật "chỉnh nhẹ" / vật tìm thấy | 0,3% | 17,5% | **24,2%** |
+| ID switch | 1.976 | 1.439 | **978** |
+| Track sai hoàn toàn (trước ngưỡng gán nhãn) | 3.040 | **2.603** | 3.517 |
+
+Chênh lệch `live1212` − `algo`, khoảng tin cậy 95% (bootstrap 5.000 lần theo scene): recall +4,8 đến +7,6 điểm; duyệt luôn +0,7 đến +2,7;
+chỉnh nhẹ +4,8 đến +8,7; vật đạt size +3,7 đến +7,2; vật lật −7,1 đến −3,1; precision −0,8 đến +3,7 (chưa chắc có khác).
+mAP theo từng scene: `live1212` cao hơn ở 45/50 scene.
+
+- **Thấp hơn mini_val (0,754) nhiều, gần mini_train (0,630).** mini_val chỉ 2 scene ban ngày, 7/10 class, nên quá lạc quan.
+- **Không phải class nào cũng tăng:** AP trailer 0,273 → 0,244, bus 0,459 → 0,454, truck gần như không đổi (0,418 → 0,420).
+  Tăng rõ ở xe con (0,616 → 0,731), xe công trình, hai bánh, cọc tiêu, barrier.
+- **Xe công trình vẫn ngược 36,5% hộp** (thuật toán 45,9%; Bảng 1). Trailer chỉ tìm được 45%.
+- **Mưa ban ngày kém hơn ngày khô:** hộp duyệt luôn 3,5% so với 7,0%, hộp lật 2,4% so với 1,8%. Ban đêm chỉ có 628 hộp GT, chưa kết luận được.
+- **`live1212` và `algo` khác nhau cả model lẫn vài luật size** (barrier và sàn kích thước), nên chênh lệch là của cả cấu hình, không riêng model.
+- **`noclamp` là đối chứng thô:** hộp lấy đúng phần điểm LiDAR nhìn thấy, trừ vật 1–6 điểm vẫn dùng size chuẩn. Nó bỏ cả kẹp lẫn phần bù
+  kích thước bị khuất, nên chênh lệch 0,413 → 0,520 là tác dụng của toàn bộ kiến thức kích thước, không riêng bước kẹp.
+  Bản này chạy từ một bản sao code tạm; bản vá và config lưu cạnh báo cáo: `n1_01b_bigval50_noclamp.patch`, `n1_01b_bigval50_{noclamp,algo}_config.json`.
+
+**Tạo lại nhãn "có model" cho task đo thời gian (13/12).** Trước khi ghi, kiểm tra 9 job (#98–#106, CVAT local): trạng thái `new`, không có
+người được giao, review log rỗng, nhãn y như lúc tạo. Chỉ thay nhãn của 3 job "có model" (task #103, #105, #107) bằng nhãn của cấu hình đang
+dùng (`timing_study/config_model_clean1212.json`, `prelabels_clean1212.pkl`); `prelabels.pkl` (11/12) giữ nguyên. Số track 35/30/30 →
+34/31/29. Trên 3 đoạn, hộp đúng (IoU ≥ 0,5) / GT: thuật toán 234, model 11/12 256, model sạch 262 / 350. Recall từng đoạn A/B/C:
+0,943/0,908/0,912 → 0,943/0,853/0,882; size đạt 35,3/34,3/24,2% → 38,4/37,6/26,7%.
+
+### K.13 Tập riêng để chỉnh `dev30` (2026-12-13, khoảng 1,3 CU)
+
+Từ nay mọi phân tích lỗi và chỉnh tham số làm trên `dev30` (và mini_train); `bigval50` chỉ chấm lại một lần ở cuối.
+
+- **Cách chọn** (`datasets/nuscenes_cvat/dev30/pick_dev30.py`, chạy trên Colab với metadata đầy đủ): một scene được nhận khi chuyến xe của nó
+  không nằm trong nuImages train và không là chuyến xe của 50 scene `bigval50`. Ưu tiên scene val chính thức chưa chấm (thứ tự ngẫu nhiên cố định,
+  seed 1): trong 96 scene còn lại **chỉ 5 scene đạt**, vì 50 scene đã chấm phủ 16 chuyến xe. 25 scene còn lại lấy từ 92 scene dùng để dừng sớm
+  khi train Gói C sạch (cùng seed): model chưa học trên các chuyến xe này, chúng chỉ dùng để chọn epoch.
+- 30 scene, 7 chuyến xe, 1.195 frame, 24.538 hộp GT (Bảng 1), 4 scene đêm, không có scene mưa. Nguồn từng scene: `dev30/dev30_source.json`.
+- Colab cũng xác nhận 50 scene `bigval50` không có chuyến xe nào trong nuImages train.
+
+| Bảng 1 | `bigval50` thuật toán | `bigval50` đang dùng | `dev30` thuật toán | `dev30` đang dùng |
+| --- | ---: | ---: | ---: | ---: |
+| mAP | 0,520 | 0,605 | 0,475 | 0,524 |
+| Recall / Precision @ 2 m | 0,760 / 0,678 | 0,822 / 0,694 | 0,745 / 0,620 | 0,796 / 0,654 |
+| R@IoU0.5 | 0,437 | 0,549 | 0,407 | 0,486 |
+| Yaw mean | 21,2° | 12,1° | 21,8° | 14,3° |
+| Hộp lật | 6,8% | 2,0% | 6,7% | 2,8% |
+| Size đạt (Bảng 2) | 9,0% | 15,7% | 9,4% | 13,2% |
+
+`dev30` khó hơn `bigval50` nhưng cùng xu hướng: xe con, cọc tiêu, barrier tăng rõ; xe tải (0,428 → 0,405), xe buýt, trailer gần như không đổi;
+xe máy không tăng (0,709 → 0,704). Báo cáo `n1_01b_dev30_{live1212,algo}_yolo26x_1280`.
+
+### K.14 Xe lớn mất ở đâu (dev30, cấu hình đang dùng, 2026-12-13, 0 CU)
+
+Mỗi hộp GT hợp lệ (luật Bảng 1) được xếp vào bước đầu tiên hỏng: (0) không camera nào thấy rõ; (2) detector 2D: không có box nào chồng
+IoU ≥ 0,3 lên hộp GT chiếu vào ảnh / có nhưng sai class / đúng class nhưng dưới ngưỡng của pipeline; (3) 2D đúng nhưng không có hộp 3D cùng
+class trong 2 m (cách khớp như `nuscenes_eval`); (4) khớp nhưng IoU 3D < 0,5; (5) tốt. Script và kết quả: `eval/dev30_error_analysis/`.
+
+| Bước hỏng | xe tải (1.292 hộp, 90 vật) | xe buýt (440, 24) | rơ-moóc (311, 19) | xe công trình (589, 30) | xe con (10.399) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 không camera nào thấy rõ | 2,0% | 5,2% | 3,2% | 1,4% | 0,9% |
+| 2 detector 2D: không thấy | 13,5% | 15,9% | 6,1% | 35,3% | 10,4% |
+| 2 detector 2D: sai class | 9,0% (6,1% thành xe con) | 12,7% (8,4% thành xe con) | 6,4% (thành xe tải) | 9,7% (7,8% thành xe tải) | 1,1% |
+| 2 detector 2D: dưới ngưỡng | 6,7% | 6,1% | 7,7% | 5,4% | 4,6% |
+| 3 không có hộp 3D | 13,5% | 10,7% | **32,8%** | 11,2% | 8,5% |
+| 4 khớp, IoU < 0,5 | 18,9% | 4,5% | 27,0% | 18,0% | 14,3% |
+| 5 tốt | 36,3% | 44,8% | 16,7% | 19,0% | 60,2% |
+
+- **Rơ-moóc hỏng ở bước 3D, không phải 2D:** 60% ca "không có hộp 3D" có hộp rơ-moóc lệch tâm 2–8 m (vật dài 16,7 m trên dev30). Hộp khớp thì
+  rộng chỉ bằng 0,68–0,78 GT. Kích thước chuẩn đang dùng lấy từ mini_train (một chiếc): 14,0 × 2,33 × 3,9 m, kẹp tối đa 1,15 lần.
+- **Xe tải hỏng rải đều:** 29% ở 2D (231/378 hộp là vật bị che trên 60%, khó tránh), 14% không có hộp 3D (85/149 có hộp xe tải lệch 2–4 m),
+  19% IoU < 0,5 chủ yếu do rộng / cao lệch trên 20% hoặc tâm lệch trên 1 m.
+- **Xe buýt:** 35% hỏng ở 2D nhưng 91/153 hộp thuộc 3 chiếc nhìn rõ (vis 80–100%), detector gắn nhãn "xe con" lên một phần thân xe hoặc bỏ sót.
+- **Xe công trình:** số "2D không thấy" bị đếm cao vì hộp GT của xe có cần cẩu / gầu chiếu ra rộng hơn thân xe nhiều (box 2D đúng class nhưng
+  IoU chỉ 0,1–0,3). Khi khớp, sai số hướng trục median 33° ở hộp IoU < 0,5.
+- **Hộp dư:** xe công trình 180/273 là đúng vật nhưng tâm lệch 2–5 m (bị tính cả sót lẫn dư); xe tải 101/341 như vậy, 80/341 là xe con / xe
+  công trình gán nhầm thành xe tải, 117/341 không có GT trong 5 m.
+- IoU 2D giữa hộp GT chiếu và box 2D tốt nhất, ở các hộp đã khớp 3D: median 0,65, p10 0,43, nên ngưỡng 0,3 hợp lý trừ xe công trình.
+- Số vật ít (19 rơ-moóc, 24 xe buýt, 30 xe công trình), nên mọi kết luận theo class xe lớn trên dev30 còn nhiễu.
+
+**Thử ngay: kích thước chuẩn xe lớn lấy từ dữ liệu train sạch** (`weights/clean_1212/priors.txt`; báo cáo `n1_01b_dev30_trainpriors_*`):
+mAP 0,524 → 0,521. Rơ-moóc R@IoU0.5 0,193 → **0,373**, IoU 3D 0,535 → 0,600; xe buýt AP 0,389 → 0,417; nhưng xe công trình R@IoU0.5
+0,214 → 0,051 (model hộp xử lý class này) và yaw xe tải 3,3° → 9,3°. **Không dùng nguyên gói.** Nếu thử tiếp thì chỉ rơ-moóc và xe buýt,
+và phải kiểm lại trên mini_train.
+
+### K.15 Nhóm phổ biến: xe con, hai bánh, người đi bộ (dev30, cấu hình đang dùng, 2026-12-13, 0 CU)
+
+Người dùng chọn tập trung vào nhóm phổ biến trên đường thay vì xe lớn. Cùng cách phân loại như K.14 (Bảng 1):
+
+| Bước hỏng | xe con (10.399 hộp, 764 vật) | xe máy (323, 32) | xe đạp (260, 24) | người đi bộ (4.386, 312) |
+| --- | ---: | ---: | ---: | ---: |
+| 0 không camera nào thấy rõ | 0,9% | 2,2% | 0% | 0,1% |
+| 2 detector 2D (không thấy / sai class / dưới ngưỡng) | 16,2% | 27,2% | 34,2% | 30,8% |
+| 3 không có hộp 3D | 8,5% | 0,9% | 10,4% | 5,4% |
+| 4 khớp, IoU < 0,5 | 14,3% | 24,1% | 39,2% | 25,3% |
+| 5 tốt | 60,2% | 45,5% | 16,2% | 38,3% |
+
+Người đi bộ lỗi 2D chủ yếu là người bị che trên 60% (692/1.210 hộp), median 3 điểm LiDAR. Xe con hợp lệ trên dev30: 65% có dưới 20 điểm LiDAR, 50% dưới 10 (median 9, 10.399 hộp GT; đo 13/12). Xe đạp: 8% hộp bị detector gọi là người.
+
+**Trên bộ nhãn đưa lên CVAT (Bảng 2, hộp đã khớp), mục nào chặn mức "Duyệt luôn":**
+
+| | Xe con (8.968 hộp) | Hai bánh (420) | Người (3.430) |
+| --- | ---: | ---: | ---: |
+| IoU ≥ 0,5 | 80% | 54% | 54% |
+| Yaw ≤ 5° | 64% | 45% | 30% |
+| Size trong dung sai (5% / 10%) | **14%** | **8%** | 16% |
+| Đáy ≤ 10 cm | 49% | 54% | 50% |
+| Duyệt luôn | 5,8% | 1,7% | 3,0% |
+| Chỉ trượt mỗi size | **25,7%** | 17,9% | 9,4% |
+| Dài / rộng / cao: dự đoán ÷ GT (median) | 1,02 / 1,00 / 0,98 | 1,06 / **1,10** / 1,04 | 1,02 / 1,05 / 1,01 |
+
+- **Xe con:** size sai không lệch về một phía (median gần 1,00) mà phân tán: mỗi chiều chỉ 43–55% trong ±5%, 50% hộp đạt ±10% mọi chiều.
+  Nếu size đúng, mức "Duyệt luôn" của xe con lên khoảng 31%. Đổi kích thước chuẩn không sửa được lỗi phân tán. Gộp điểm nhiều frame cho xe đứng
+  yên (Paper A tĩnh, Phần I) đã thử và bị loại vì làm hỏng size trên dữ liệu 1 sweep.
+- **Hai bánh: size lệch về một phía.** Hộp rộng hơn GT 10% (48% hộp thừa quá dung sai) và dài hơn 5,5%. Lỗi lệch một phía sửa được bằng hệ số
+  hiệu chỉnh theo class, chọn trên mini_train, kiểm trên dev30.
+- nuScenes (Boston, Singapore) có rất ít xe máy: dev30 chỉ 32 chiếc, bigval50 514 hộp. Số đo xe máy ở đây không đại diện cho đường Việt Nam.
+
+### K.16 Hiệu chỉnh kích thước xe hai bánh: không áp dụng (2026-12-13, 0 CU)
+
+Ý định (K.15): hộp xe hai bánh trên dev30 rộng hơn GT 10%, nên nhân kích thước với một hệ số theo class, chọn trên mini_train,
+kiểm trên dev30. Đo tỷ số dự đoán ÷ GT (median, dài / rộng / cao) trên các hộp Two_wheels đã khớp, cấu hình đang dùng:
+
+| | mini_train (chọn) | dev30 (kiểm) |
+| --- | --- | --- |
+| xe máy | 69 hộp: 1,05 / **0,89** / 1,02 | 271 hộp: 1,09 / **1,08** / 1,04 |
+| xe đạp | 47 hộp: 0,99 / 1,01 / 1,03 | 149 hộp: 1,00 / **1,17** / 1,02 |
+| GT xe máy, median (m) | 2,07 × 0,84 × 1,62 | 2,04 × 0,67 × 1,55 |
+| Dự đoán xe máy, median (m) | 2,15 × 0,75 × 1,52 | 2,19 × 0,79 × 1,60 |
+
+Hai tập lệch **ngược chiều**: trên mini_train hộp xe máy hẹp hơn GT, trên dev30 rộng hơn. Hệ số tốt nhất trên mini_train
+(rộng × 1,05) sẽ làm dev30 tệ thêm. Dự đoán gần như đứng yên quanh kích thước chuẩn (rộng 0,75–0,79 m), còn GT thay đổi theo tập
+(0,84 m so với 0,67 m), tức là loại xe ở mỗi nơi khác nhau. Một hệ số cố định không sửa được, nên không đưa vào cấu hình
+(code thử đã gỡ). Với xe máy Việt Nam, kích thước chuẩn phải lấy từ dữ liệu VinFast có nhãn.
+
+### K.17 Hướng người đi bộ đứng yên từ khung xương YOLO26-pose: không áp dụng (2026-12-13, 0 CU)
+
+**Hiện trạng.** Từ khi dùng model Package C ở chế độ `replace`, hộp và hướng của người đi bộ do FrustumPointNetLite (điểm LiDAR)
+quyết định. Khung xương 17 khớp (`PoseGuided3DBoxFitter`, keypoint YOLO26x-pose trong cache 2D) chỉ còn chạy cho người mà model
+bỏ qua. Sau đó tracker gộp một hướng cho cả track đứng yên (trục 2 lần góc + bỏ phiếu chiều), và model ảnh `heading_2d_letterbox`
+bỏ phiếu đầu/đuôi.
+
+**Đo từng frame, trước tracker** (cùng người, `ped_probe.py` / `ped_cmp.py`), lệch so với GT, median:
+
+| Người đứng yên | mini_train (28 người) | dev30 (105 người) |
+| --- | ---: | ---: |
+| model LiDAR, mỗi frame | 41° (lật 27%) | 60° (lật 34%) |
+| khung xương, khi có đường vai | **13°** (lật 6%) | 31° (lật 12%) |
+| model LiDAR trên cùng các hộp đó | 34° (lật 14%) | 42° (lật 24%) |
+| khung xương, nhìn ngang (`side_limb`) | 63° | 47° |
+| pose rút gọn (`vru_heading.py`) | 28° | 34° |
+| **Kết quả cuối của cấu hình đang dùng** | 24° (lật 8%) | **25° (lật 15%)** |
+
+Từng frame, khung xương tốt hơn model, nhất là khi thấy hai vai. Nhưng tracker và bước bỏ phiếu camera đã kéo kết quả cuối lên
+hơn hẳn từng frame.
+
+**Đưa vào pipeline** (tùy chọn thử `frustum_pointnet_pedestrian_pose_heading`: thay hướng model của người đi bộ bằng hướng pose
+khi pose quyết được). Chọn trên mini_train, kiểm trên dev30. Người đứng yên: median / tỷ lệ < 15° / tỷ lệ > 105°:
+
+| Biến thể | mini_train | dev30 | mAP dev30 |
+| --- | --- | --- | ---: |
+| đang dùng | 23,6° / 26% / 8% | 24,7° / 38% / 15% | 0,524 |
+| pose rút gọn | 23,5° / 31% / 7% | – | – |
+| chỉ đường vai | 19,7° / 32% / 4% | 27,3° / 32% / 20% | 0,524 |
+| **khung xương 17 khớp (chọn trên mini_train)** | 21,9° / **41%** / 5% | 33,9° / **27%** / 13% | 0,524 |
+
+Người đang đi không đổi (khoảng 7–8°, vì tracker lấy hướng theo quỹ đạo). Trên dev30 cả hai biến thể đều làm người đứng yên tệ hơn,
+nên không áp dụng, code thử đã gỡ. mini_train chỉ có 28 người đứng yên, dev30 có 105, nên tin dev30 hơn.
+
+Báo cáo: `eval/n1_01b_dev30_pose_{full,shoulder}_yolo26x_1280.*`; script, dữ liệu đo và báo cáo mini_train ở
+`eval/dev30_error_analysis/`.
+
+### K.18 Kích thước xe con: giới hạn nằm ở model từng frame, gộp theo track không cứu được (2026-12-13, 0 CU)
+
+Nhãn đưa lên CVAT, xe con đã khớp, tỷ lệ hộp có cả dài, rộng, cao trong ±5% của GT (dung sai Guideline):
+
+| | mini_train | dev30 |
+| --- | ---: | ---: |
+| Cấu hình đang dùng | 23,1% | 14,4% |
+| Một kích thước chung cho mọi xe (median GT) | 13,6% | 10,0% |
+| Xe nhiều điểm (GT > 200 điểm) | 16,6% | 19,4% |
+| Riêng bề rộng trong ±5% | 47% | 48% |
+
+Kích thước đã được chốt một giá trị cho cả track (dao động trong track = 0), nên lỗi là của cả xe chứ không phải nhiễu từng frame.
+Model chỉ hơn "một cỡ chung" 4–10 điểm, kể cả xe gần.
+
+**Gộp kích thước theo track** (`car_probe.py` ghi hộp model từng frame trước tracker, `car_agg.py` thử cách gộp, cùng một xe GT):
+
+| Cách gộp | mini_train (chọn) | dev30 (kiểm) |
+| --- | ---: | ---: |
+| model từng frame, chưa gộp | 15,2% | 11,0% |
+| đang dùng: trung vị có trọng số | 20,5% | 14,8% |
+| trung vị thường | 16,2% | 14,1% |
+| trọng số × số điểm (tốt nhất trên mini_train) | 21,7% | 13,1% |
+| 3 frame nhiều điểm nhất | 17,5% | 9,9% |
+| trung bình có trọng số | 19,6% | 16,6% |
+| lấy khoảng trải của điểm làm cận dưới (3 chiều / chỉ dài) | 21,2% / 21,0% | 11,6% / 14,9% |
+| chiều cao = đỉnh điểm − mặt đất | 12,4% | 5,0% |
+
+Không cách nào thắng trên cả hai tập, chênh lệch chỉ ±2 điểm. Đo trực tiếp từ điểm không dùng được: đám điểm rộng hơn GT
+(p90 bề rộng 1,17–1,22 × GT, có thể do gương hoặc điểm vật bên cạnh), còn chiều cao phụ thuộc mặt đất ước lượng (chỉ 11% trong ±5%
+trên dev30, model 47%). Kéo về "mẫu xe": 20 mẫu lấy từ mini_train chỉ phủ 54% xe dev30 trong ±5% ngay cả khi chọn đúng mẫu.
+Không đổi cấu hình.
+
+Hướng còn lại cần huấn luyện: một model kích thước theo cả track (gộp điểm mọi frame của xe về hệ tọa độ xe, kiểu offboard 3DAL),
+thay cho model từng frame. Việc này cần phiên Colab GPU.
+
+### K.19 Hai ý tưởng của người dùng cho xe con: phồng box quanh tâm, và mẫu điểm theo track (2026-12-13, 0 CU)
+
+**Ý tưởng 1: tìm tâm rồi phồng box đến khi phủ hết điểm của xe** (`grow_box.py`). Kích thước = 2 × khoảng cách xa nhất
+của điểm tới tâm theo mỗi trục (lấy điểm trong hộp nới 0,15–0,6 m, phân vị 0,95–1,0). Chiều cao giữ của model. Tỷ lệ hộp có
+cả 3 chiều trong ±5%:
+
+| | mini_train | dev30 |
+| --- | ---: | ---: |
+| đang dùng | 20,5% (rộng 47%) | 14,8% (rộng 49%) |
+| phồng quanh tâm model, tốt nhất | 14,1% (rộng 35%) | 9,2% (rộng 37%) |
+| phồng quanh tâm **GT** (tâm và hướng đúng), tốt nhất | 23,0% (dài 69%, rộng 46%) | 16,2% (dài 70%, rộng 41%) |
+
+Kém hơn model. Kể cả khi biết tâm và hướng đúng, bề rộng đo từ điểm chỉ đúng ±5% ở 34–35% frame dày (≥ 100 điểm). Tỷ số
+2 × xa nhất ÷ GT có p10–p90 là 0,88–1,14: điểm LiDAR (gương, nhiễu đo, điểm vật sát bên) không trùng mép hộp GT ở mức 10 cm.
+Chiều dài thì có tiềm năng (55% → 70% khi tâm đúng), nhưng chỉ khi tâm đúng, mà tâm của model chưa đủ chính xác. Không áp dụng.
+
+**Ý tưởng 2: lấy một frame chuẩn của track, nhớ điểm của nó, khớp vào frame thiếu** (`template_track.py`). Mẫu = điểm trong
+hộp (hệ tọa độ xe) của các frame thật. Khớp bằng tương quan lưới BEV 0,1 m, dịch ±1 m, xoay ±6°.
+
+Trần lợi ích trước (`gap_ceiling.py`, xe con trên nhãn CVAT): hộp thiếu **giữa** track chỉ 1,3% GT (dev30), phần lớn dưới 10
+điểm. Tracker đã nội suy 1.150 hộp, IoU ≥ 0,5 ở 70% (hộp thật 81%). Thiếu ở **hai đầu** track 9,5% GT, phần lớn 1–9 điểm. 14% xe
+GT bị chia làm ≥ 2 track.
+
+| Thử trên mini_train | kết quả |
+| --- | --- |
+| Tự kiểm tra: dịch hộp thật ±0,6 m, ±4°, khớp lại bằng mẫu của chính frame đó | về đúng chỗ, lệch tâm median 5 cm (IoU 0,58 → 0,77) |
+| (a) Chỉnh hộp nội suy, mẫu từ 3 frame nhiều điểm nhất | IoU ≥ 0,5: 75% → 55%; 66% hộp xấu đi |
+| (a) như trên, mẫu từ 2 frame thật gần nhất | 80% → 71%; 57% hộp xấu đi |
+| (b) Nối dài track 1–3 frame ở hai đầu | 81 hộp mới (≥ 10 điểm): 15 đúng, 66 sai; không ngưỡng nào cho đúng > sai |
+
+Phần khớp mẫu chạy đúng. Cái hỏng là mẫu lấy từ frame khác: góc nhìn đổi nên phần xe thấy được đổi. Trong frame thiếu điểm
+thường ít, nên mẫu khớp vào chỗ khác. Hộp nối dài sai phần lớn rơi vào chỗ không có xe GT (40/66) hoặc trùng xe đã có hộp
+(14/66). Không áp dụng. Chưa thử: dùng mẫu để nối hai mảnh track của cùng một xe (14% xe bị chia).
+
+### K.20 Nối mảnh track xe con bị đứt: luật vị trí giúp, mẫu điểm không giúp (2026-12-13, 0 CU)
+
+ID switch của xe con trên nhãn CVAT, dev30 (124 lần; mini_train 51), theo kiểu (`frag.py`):
+
+| Kiểu | dev30 | mini_train |
+| --- | ---: | ---: |
+| Track A hết, B bắt đầu ngay frame sau (đứt 0 frame) | 40% | 27% |
+| A vẫn sống sau đó (nhảy sang vật khác, hoặc hai hộp trùng) | 32% | 35% |
+| Đứt 1–6 frame | 14% | 16% |
+| B bắt đầu khi A chưa hết | 10% | 20% |
+| Đứt > 6 frame (Guideline cho id mới) | 4% | 2% |
+
+Bước nối có sẵn (`track_occlusion.stitch_track_pieces`) từ chối các cặp đứt 0–6 frame của cùng một xe vì (dev30, 67 cặp):
+**trục hai mảnh lệch > 35°** 45%, vận tốc khác 24%, vị trí ngoài cổng 18%, mơ hồ 12%. Một mảnh có trục sai, thường là xe xa
+chỉ thấy một đầu.
+
+**Thử nối bằng mẫu điểm** (`link_pairs.py`: điểm 2 hộp cuối của A, khớp vào frame đầu của B theo hướng của A): điểm khớp
+không tách được cặp cùng xe với cặp khác xe. Thêm điều kiện mẫu điểm làm mất gần hết cặp đúng (dev30: 2 cặp còn lại thay vì 21).
+
+**Luật vị trí** (`link_rules.py`, chọn trên mini_train theo đúng − 2 × sai): nối cặp bước có sẵn từ chối khi đứt ≤ 1 frame,
+đầu B cách chỗ A đang đi tới ≤ 2,5 m, kích thước lệch ≤ 1,15 lần, bỏ qua trục và vận tốc, không có ứng viên khác gần
+(< 1,5 × khoảng cách + 0,3 m). Offline: mini_train 5 đúng / 0 sai; dev30 28 đúng / 3 sai / 4 không rõ (một đầu không khớp GT).
+
+Đưa vào code: `OcclusionConfig.rescue_*`, cấu hình `stitch_rescue_classes` (mặc định rỗng = tắt). Chấm đầy đủ với
+`["car"]` (`eval/n1_01b_dev30_rescue_yolo26x_1280.*`), mọi class:
+
+| | mini_train đang dùng → nối thêm | dev30 đang dùng → nối thêm |
+| --- | --- | --- |
+| ID switch | 273 → 266 | 630 → **601** |
+| id dự đoán phủ nhiều track GT | 67 → 68 | 123 → 128 |
+| IDF1 | 0,719 → 0,720 | 0,689 → **0,694** |
+| MOTA | 0,4846 → 0,4844 | 0,4003 → 0,4012 |
+| mAP / recall / "Duyệt luôn" | không đổi | không đổi (0,524 / 0,796 / 4,7%) |
+
+Giúp ít nhưng cùng chiều trên cả hai tập. Người dùng quyết định chưa bật (2026-12-13): code giữ lại, mặc định tắt.
+
+### K.21 Ngưỡng 2D theo class cho nhóm phổ biến: không còn gì để lấy (2026-12-13, 0 CU)
+
+Ngưỡng `conf_thresholds` được chọn từ trước Package C (Phần G). Thử hạ lại cho xe con, người, hai bánh với model sạch;
+bộ lọc ngưỡng gán nhãn theo track (K.3) vẫn giữ. Bảng 1 và nhãn CVAT (Bảng 2) theo class, AP / recall / precision:
+
+| Biến thể | T1 mAP | Xe con | Người | Hai bánh |
+| --- | ---: | --- | --- | --- |
+| mini_train, đang dùng | 0,6303 | 0,737 / 0,841 / 0,869 | 0,673 / 0,766 / 0,859 | 0,276 / 0,410 / 0,725 |
+| A: xe con 0,45 → 0,35 | 0,6324 | 0,738 / 0,848 / 0,860 | như trên | như trên |
+| B: xe con 0,25 | 0,6307 | 0,737 / 0,846 / 0,849 | như trên | như trên |
+| C: người 0,08, xe máy 0,25, xe đạp 0,15 | 0,6267 | như trên | 0,669 / 0,762 / 0,845 | 0,281 / 0,413 / 0,705 |
+| D: người 0,06, xe máy 0,18, xe đạp 0,10 | 0,6284 | như trên | 0,677 / 0,771 / 0,850 | 0,290 / 0,420 / 0,704 |
+| dev30, đang dùng | 0,5242 | 0,646 / 0,791 / 0,842 | 0,620 / 0,726 / 0,755 | 0,517 / 0,641 / 0,736 |
+| dev30, A (chọn trên mini_train) | 0,5224 | 0,648 / 0,794 / 0,844 | như trên | như trên |
+
+Mọi thay đổi chỉ trong khoảng ±1 điểm. Hạ ngưỡng xe con từ 0,35 xuống 0,25 không thêm recall, nên hộp dưới ngưỡng không phải
+nguồn mất chính; phần lớn chỗ detector 2D bỏ sót (K.15) là không có hộp nào (chưa đo riêng hộp dưới ngưỡng đi đâu). Không đổi cấu hình. Lấy lại recall ở bước 2D cần
+detector khác hoặc huấn luyện thêm.
+
+### K.22 Đo thời gian thử: gán tay và dùng hệ thống trên 10 frame (2026-12-13)
+
+scene-0103 frame 000–009 (model và ngưỡng chưa từng thấy scene này), 315 hộp GT (70 xe con, 245 người đi bộ), chấm theo
+Bảng 2. Mỗi cách một người. Gán tay: bạn trong nhóm, tự bấm giờ. Hệ thống: task #111, Auto Label trên Colab T4 qua
+container `cvat_det2d_bridge`, rồi người duyệt và sửa; thời gian lấy từ log của job #108. Script và số liệu:
+`datasets/nuscenes_cvat/timing_study/task111/`.
+
+| | Gán tay | Nhãn máy (chưa sửa) | Hệ thống (sau khi sửa) |
+| --- | ---: | ---: | ---: |
+| Thời gian | 95 phút (đồng hồ) | máy 4,2 phút | 25,3 phút thao tác / 29,3 phút đồng hồ |
+| Hộp / hộp IoU ≥ 0,5 | 125 / 87 | 326 / 182 | 234 / 181 |
+| Recall / precision | 0,394 / 0,992 | 0,873 / 0,844 | 0,727 / 0,979 |
+| IoU 3D trung bình | 0,578 | 0,543 | 0,594 |
+| Size đạt | 8,9% | 24,7% | 28,8% |
+| Chỉnh nhẹ (trên hộp khớp) | 29,8% | 26,9% | 33,6% |
+| Giây / hộp đúng (đồng hồ) | 65,5 | — | 9,7 |
+
+- Theo giây trên mỗi hộp đúng, hệ thống nhanh hơn khoảng 85%. Đây là số đo thử, chưa phải kết luận: mỗi cách chỉ có
+  một người nên còn lẫn khác biệt giữa người, và gán tay bấm giờ bằng đồng hồ còn hệ thống lấy từ log.
+- Hai cách không ra cùng một sản phẩm. Gán tay chỉ được 39% số hộp GT (21 track, frame 000 có 4 hộp). Khi duyệt, người
+  dùng hệ thống xóa 92 hộp; khoảng một nửa khớp GT, phần lớn là người đi bộ (recall người 0,86 → 0,68).

@@ -21,10 +21,11 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
    - Legacy 2D path (used when `AUTOLABEL_DET2D_UNIFIED_MODEL` is not set, as on the Azure deploy):
      `yolov8s-worldv2.pt`, `nuimages_det_yolov8s.pt`.
    - Optional, but auto label is clearly worse without it (`app/modules/lidar_3d/optional_weights.py`):
-     `orient_anything_small_crop.pt`, Orient Anything (CC-BY-4.0), heading of standing vehicles from the camera. It is
-     the published checkpoint `cropsmallEx03/dino_weight.pt` of
-     [Viglong/Orient-Anything](https://huggingface.co/Viglong/Orient-Anything), renamed. Without it heading comes from
-     the LiDAR only: mini_val 180° flips 9.6 % → 13.7 %.
+     `clean_1212/frustum_pointnet_lite.onnx` (3D boxes) and `clean_1212/heading_2d_letterbox.onnx` (heading of standing
+     objects from the camera), both trained by this project.
+   - Only for `camera_heading_backend` = `auto` or `orient_anything`: `orient_anything_small_crop.pt`, Orient Anything
+     (CC-BY-4.0). It is the published checkpoint `cropsmallEx03/dino_weight.pt` of
+     [Viglong/Orient-Anything](https://huggingface.co/Viglong/Orient-Anything), renamed.
    - `GET /api/health` lists which optional weights are present, and the dashboard warns before a run when one is
      missing.
    - Choose the 2D preset in `.env` (CPU ONNX default, faster CPU, GPU bridge, CUDA): see `.env.example` and
@@ -84,7 +85,7 @@ GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-ima
 - **nuScenes only (LIDAR_TOP + 6 cameras):** every frame needs its calibration and the six camera images; a frame missing either stops the run with an error (no KITTI profile, no LiDAR-only fallback). Geometry primitives come from `pose_frustum/` (RANSAC ground, frustum DBSCAN, L-Shape, pose-guided fitter, LQS).
 - **2D detection:** one 10-class nuImages instance-segmentation model, YOLO26x-seg on GPU (box mAP50 0.79) or YOLO26m-seg ONNX on CPU (the Docker default), plus a pose model. A GPU bridge (`scripts/colab_gpu_bridge.py`: Colab, Mac MPS or a CUDA server) runs a whole task in one batch and falls back to local CPU. Without a unified model the legacy path runs (YOLOv8s-seg + YOLO-World + a nuImages YOLOv8s for barrier / construction vehicle). CLIP (`clip/ViT-B-32.pt`) drops fences from barriers.
 - **3D per frame:** RANSAC ground, LiDAR-first vehicle clusters, mask-cut frustum clusters with SLF adaptive grow and occlusion-aware Mask Dice, L-shape / pose-guided fitting, LQS confidence. N1-01B Pilot vs the old 2D on mini_val: mAP 0.547 → 0.621, NDS 0.576 → 0.614 ([docs/EVALUATION.md](docs/EVALUATION.md)).
-- **Tracking and sequence clean-up:** static-first tracking in world coordinates, anchor-frame size lock, weak-track filter, overlap clean-up, static fill of missed frames, rider absorption, barrier clean-up, and heading of standing vehicles from shape and from the camera (Orient Anything, `weights/orient_anything_small_crop.pt`, CC-BY-4.0). Details and measurements in [docs/TRACKING.md](docs/TRACKING.md).
+- **Tracking and sequence clean-up:** static-first tracking in world coordinates, anchor-frame size lock, weak-track filter, overlap clean-up, static fill of missed frames, rider absorption, barrier clean-up, and heading of standing vehicles from shape and from the camera (`weights/clean_1212/heading_2d_letterbox.onnx`). Details and measurements in [docs/TRACKING.md](docs/TRACKING.md).
 - **Annotation guideline output (`app/modules/lidar_3d/guideline.py`):** the 8 classes of `3D_Cuboid_Annotation_Guideline_V1` (Car, Truck, Trailer, Bus, Construction_vehicle, Pedestrian, Two_wheels, Barrier; no traffic cones), the class ranges (vehicles 50 m, pedestrians and two-wheelers 40 m, barriers 30 m), and only CVAT's own `occluded` / `outside`. An object hidden for at most 6 frames keeps its track ID with interpolated, occluded boxes; a longer gap starts a new ID (`track_occlusion.py`).
 - **Non-Destructive CVAT Merger:** Chunked `PATCH ?action=create`, 3D BEV IoU deduplication, manual-work preservation (`replace_auto_only` keeps manual and semi-auto tracks), pre-upload snapshots, and one-click Surgical Receipt Undo.
 - **Auto QC (`POST /api/qc/run`, dashboard):** read-only rules on the job's current annotations, each issue tagged with the guideline's reviewer criterion (Taxonomy & Completeness, Cuboid Accuracy, Heading & Yaw, Size Consistency, Track ID & Interpolation) and, where it applies, its issue type (UNCERTAIN_CLASS, UNCERTAIN_SCOPE, ATTRIBUTE_CHECK, UNCERTAIN_TRACK, LOW_VISIBILITY). Rules: size against the guideline size table and the class bounds, track size lock (5 %), floating / sunk (a box off its track's neighbouring frames, or a whole track off the road where the road is seen), duplicates, 180° flips inside a track, class names, range, hidden-then-same-ID gaps, occluded flag against the LiDAR points. What auto label itself was unsure about is kept with the run (never uploaded) and listed as "Check first" on untouched prelabels. The **QC overview** card counts issues per criterion plus CheckID pairs. Code: `app/modules/lidar_3d/qc_rules.py`.
@@ -92,19 +93,48 @@ GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-ima
 - **Review tools (CVAT UI, `review-tools.patch`):** the camera that sees the selected cuboid best is highlighted; a review timing log records how long each cuboid stays selected and whether it was edited (`GET /api/review-log/{job_id}/summary`, CSV export).
 - **3D Point Cloud Appearance Controls:** brightness, point size, colormap (`Original`, `Distance`, `Height`, `Intensity`), distance and height range filters, camera cuboid projection, distance to ego and range rings.
 
+## Results (submitted version)
+
+Numbers to quote come from **50 scenes of the official nuScenes val split** (2,014 frames, 40,162 GT boxes), scored once
+and never used to tune anything. No scene or drive of this set was used to train the self-trained models or the 2D
+detector. Full reports: [docs/results/](docs/results/); how they were made: [docs/EVALUATION.md](docs/EVALUATION.md).
+
+| Table 1: nuScenes, 10 classes | Geometry only, no size priors | Algorithm only | **Submitted (algorithm + self-trained models)** |
+| --- | ---: | ---: | ---: |
+| mAP | 0.413 | 0.520 | **0.605** |
+| NDS_proxy | 0.364 | 0.508 | **0.618** |
+| Recall / precision @ 2 m | 0.684 / 0.585 | 0.760 / 0.678 | **0.822 / 0.694** |
+| Mean 3D IoU | 0.222 | 0.513 | **0.565** |
+| Mean yaw error / boxes flipped 180° | 34.6° / 7.3% | 21.2° / 6.8% | **12.1° / 2.0%** |
+
+Table 2 (guideline classes and reviewer criteria, **simulated on nuScenes data, not real VinFast data**): mAP 0.321 →
+0.451 → **0.527**. Objects found that a reviewer could accept as they are: **4.2%**; after a small fix: **24.2%**. The
+labels are drafts for a person to review, not finished labels.
+
+**Labelling time (pilot, one person per way):** on 10 frames of scene-0103, hand labelling took 95 min for 87 correct
+boxes (3D IoU ≥ 0.5, recall 0.39); auto label then review took 29.3 min for 181 correct boxes (recall 0.73): 65.5 →
+9.7 s per correct box, about 85% less. Limits and the full table: [docs/results/timing_scene-0103_f000-009.md](docs/results/timing_scene-0103_f000-009.md).
+
+**Known limits:** on the 30-scene dev set, the 2D detector loses 16% of cars, 31% of pedestrians and 34% of bicycles
+before 3D starts. Sizes within the guideline's ±5% stay low (15.7% of boxes on the 50 val scenes), mostly because the
+32-beam LiDAR of nuScenes is sparse: 65% of the cars of the dev set have fewer than 20 points (median 9). There is no
+labelled VinFast data to measure on yet.
+
 ## Documentation
+
+Read first: the mentor report, then EVALUATION. The rest is reference.
 
 | Document | Content |
 | --- | --- |
+| [docs/MENTOR_REPORT_2026-12-12.md](docs/MENTOR_REPORT_2026-12-12.md) | Answers to the mentor's reviews, clean retrain, 50-scene scoring, timing pilot |
+| [docs/EVALUATION.md](docs/EVALUATION.md) | How everything is scored, current scores (two tables, tools, Auto QC), demo script and how to measure again |
+| [docs/results/](docs/results/) | Reports of the submitted version: 50 val scenes (submitted, algorithm only, no size priors) and the labelling-time pilot |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Weights, Docker, `.env` 2D presets, GPU bridge (Colab service), 2D caches, Azure, retraining the self-trained models |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, configuration switches, project layout |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Weights, Docker, `.env` 2D presets, GPU bridge, 2D caches, Azure |
-| [docs/EVALUATION.md](docs/EVALUATION.md) | Current scores: N1-01B two tables (nuScenes native / guideline simulated), tools, Auto QC |
-| [docs/EXPERIMENT_LOG.md](docs/EXPERIMENT_LOG.md) | Every milestone from the first tune to the Pilot, 2D training, speed, rejected experiments |
 | [docs/TRACKING.md](docs/TRACKING.md) | Pipeline after per-frame fitting, and every fix with its effect (sections are referenced from code) |
-| [docs/DEMO.md](docs/DEMO.md) | Demo script and how to measure |
 | [docs/VINFAST_TOOLS_PLAN.md](docs/VINFAST_TOOLS_PLAN.md) | Plan and status of the VinFast-style tools |
-| [docs/UI_REBUILD_PLAN.md](docs/UI_REBUILD_PLAN.md), [docs/UI_REVIEW.md](docs/UI_REVIEW.md) | CVAT UI rebuild and its review |
-| [docs/archive/](docs/archive/) | Hand-off notes kept for reference |
+| [docs/EXPERIMENT_LOG.md](docs/EXPERIMENT_LOG.md) | Every milestone from the first tune to the Pilot, 2D training, speed, rejected experiments |
+| [docs/archive/](docs/archive/) | Finished plans kept for reference: CVAT UI rebuild and its review, dual guideline plan, 2D upgrade hand-off |
 
 ## Testing
 

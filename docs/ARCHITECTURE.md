@@ -51,7 +51,7 @@ refinement; both were measured and not used (EXPERIMENT_LOG, part D).
 ## 2. 3D per frame (`nuscenes_pipeline.py`, `frustum_pointnet.py`, `frustum_geometry.py`, `pose_frustum/`)
 
 1. Ground: RANSAC per cell (`ground_mode=ransac`).
-2. **Package C Pillar 1 (`frustum_pointnet.py`, §28):** Batched `FrustumPointNetLite` (`weights/frustum_pointnet_lite.onnx`,
+2. **Package C Pillar 1 (`frustum_pointnet.py`, §28):** Batched `FrustumPointNetLite` (`weights/clean_1212/frustum_pointnet_lite.onnx`,
    5.2 MB CPU ONNX, ~25 ms/30 boxes) handles the 7 single-camera classes (`car`, `construction_vehicle`, `pedestrian`,
    `motorcycle`, `bicycle`, `traffic_cone`, `barrier`) in `replace` mode with per-class 2D-to-3D projection envelope
    expansion (`frustum_pointnet_box_expand`, `use_mask=false`) and learned 3D IoU confidence blending. If weights are
@@ -69,8 +69,8 @@ refinement; both were measured and not used (EXPERIMENT_LOG, part D).
 
 Tracker (`nuscenes_tracker.py`, static-first in world frame, TRACKING §2) → anchor-frame refine → end-of-sequence
 clean-up (§4) → static fill (§11) → clean barriers (§14) → heading of standing vehicles from shape and camera
-(**Package C Pillar 2 `LetterboxHeading2DNet` ConvNeXt-Tiny** `weights/heading_2d_letterbox.onnx`, 160×160
-aspect-preserving letterbox crops, auto-fallback to Orient Anything, §16–17, §28) → joint analytical L-BFGS-B track
+(**Package C Pillar 2 `LetterboxHeading2DNet` ConvNeXt-Tiny** `weights/clean_1212/heading_2d_letterbox.onnx`, 160×160
+aspect-preserving letterbox crops, standing pedestrians included, skipped when the file is missing, §16–17, §28) → joint analytical L-BFGS-B track
 refiner (`joint_track_refiner.py`, §27, moving heavy flat-walled vehicles `truck`/`bus`/`trailer`, enabled for **both**
 profiles) → size floor (`size_floor.py`, §25).
 
@@ -122,7 +122,7 @@ with `load_tuned_config(guideline_profile="nuscenes_native")` (TRACKING §26). E
 | Tracking | `enable_temporal_tracking` (per-frame EMA) + `enable_sequence_tracking` (global tracker), `tracker_static_first`, `max_track_age` 3, `single_frame_min_conf` 0.34 | on; first target of the next 3D round |
 | Post-process | `static_fill_classes` (10), `fit_ground`, `occlusion_rule` (≤ 6 frames), `barrier_size_mode=prior`, `barrier_fence_margin` 0.5, `rider_absorb_margin_m` 0.3, `shape_heading_classes` [car], `camera_heading_classes` (7) | on |
 | Paper A / B / Hermite (§27) | `enable_joint_track_refiner=true` (`joint_refiner_classes=[truck,bus,trailer]`, `optimize_moving=true`, `optimize_static=false`, `optimize_size=false`, `use_free_space_verify=true`); `lshape_criterion=variance`, `free_space_ray_weight=0.0`, `enable_hermite_interp=false` (Auto-Label); `SnapConfig(yaw_criterion=min_occlusion, free_space_weight=0.35)` (single-frame Snap) & `SnapConfig(yaw_criterion=variance, free_space_weight=0.35)` (`snap_sequence`) | Paper A on for both profiles; B1+B2 on for Snap tools; B1/B2/Hermite off for Auto-Label |
-| Package C (§28, [PACKAGE_C_TRAINING_PLAN.md](PACKAGE_C_TRAINING_PLAN.md)) | `enable_frustum_pointnet=true`, `frustum_pointnet_mode=replace`, 7 single-camera classes (`car`, `construction_vehicle`, `pedestrian`, `motorcycle`, `bicycle`, `traffic_cone`, `barrier`), `min_pts=2`, `min_iou=0.18`, `iou_blend=0.35`, `use_mask=false`, `ego_heading=[construction_vehicle]`, per-class `frustum_pointnet_box_expand` (`weights/frustum_pointnet_lite.onnx`); `camera_heading_backend=auto` (`weights/heading_2d_letterbox.onnx` ConvNeXt-Tiny → fallback `orient_anything_small_crop.pt`) | **On for both profiles** (`truck`/`bus`/`trailer` stay on 360° LiDAR-first + Paper A) |
+| Package C (§28, [DEPLOYMENT.md](DEPLOYMENT.md) mục 7) | `enable_frustum_pointnet=true`, `frustum_pointnet_mode=replace`, 7 single-camera classes (`car`, `construction_vehicle`, `pedestrian`, `motorcycle`, `bicycle`, `traffic_cone`, `barrier`), `min_pts=2`, `min_iou=0.18`, `iou_blend=0.35`, `use_mask=false`, `ego_heading=[construction_vehicle]`, per-class `frustum_pointnet_box_expand` (`weights/clean_1212/frustum_pointnet_lite.onnx`); `camera_heading_backend=letterbox_2d` (`weights/clean_1212/heading_2d_letterbox.onnx` ConvNeXt-Tiny), `heading_standing_quantile=0.5` | **On for both profiles** (`truck`/`bus`/`trailer` stay on 360° LiDAR-first + Paper A) |
 | Dormant | `sweep_min_key_pts` (only with merged sweeps, which CVAT PCDs cannot carry) | inactive |
 
 Dashboard parameters of `det_lidar_3d`: `guideline_profile` (`vf_guideline` | `nuscenes_native`), `output_mode`,

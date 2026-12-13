@@ -1,6 +1,6 @@
 # Vendored design skills
 
-Project-level Claude Code skills for the CVAT UI rebuild ([docs/UI_REBUILD_PLAN.md](../../docs/UI_REBUILD_PLAN.md)).
+Project-level Claude Code skills for the CVAT UI rebuild ([docs/archive/UI_REBUILD_PLAN.md](../../docs/archive/UI_REBUILD_PLAN.md)).
 Markdown only: no scripts, hooks or agents were copied. Each folder keeps its upstream LICENSE.
 Fetched 2026-12-03.
 

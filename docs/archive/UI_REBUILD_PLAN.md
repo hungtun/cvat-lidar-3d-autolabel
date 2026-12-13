@@ -4,7 +4,7 @@
 
 Tài liệu này là kế hoạch dựng lại giao diện CVAT (cvat-ui v2.74.1, build qua `cvat-ui-integration/`).
 Dashboard Auto Label trong drawer không thuộc phạm vi này. Việc chia làm ba giai đoạn, mỗi giai đoạn dùng một
-nhóm skill đã cài sẵn ở `.claude/skills/` (nguồn ghi trong [.claude/skills/SOURCES.md](../.claude/skills/SOURCES.md)).
+nhóm skill đã cài sẵn ở `.claude/skills/` (nguồn ghi trong [.claude/skills/SOURCES.md](../../.claude/skills/SOURCES.md)).
 
 | Giai đoạn | Skill | Kết quả |
 | --- | --- | --- |
@@ -179,7 +179,7 @@ Bản kính cũ nằm ở commit `42efb8a`. Xem bằng lệnh `git show 42efb8a:
 ## Giai đoạn 1: Dựng khung và giao diện (`apple-design`, `adapt`)
 
 **Đầu vào:**
-- Chụp ảnh hiện trạng, lưu vào `docs/ui-baseline/`, cho:
+- Chụp ảnh hiện trạng, lưu vào `docs/archive/ui-baseline/`, cho:
   - màn P0 ở cửa sổ 1920, 1440, 1280 và 1024px,
   - màn P1 ở 1440 và 768px,
   - trang đăng nhập ở 375px.
@@ -363,7 +363,7 @@ rồi gộp kết quả thành một bảng, tối đa 15 phát hiện, xếp HI
 
 **Xong khi:**
 
-- Lưu báo cáo ở `docs/UI_REVIEW.md`.
+- Lưu báo cáo ở `docs/archive/UI_REVIEW.md`.
 - Sửa hết lỗi HIGH và MEDIUM, chạy lại review với kết quả `Approve`.
 - Đi hết luồng annotation chỉ bằng bàn phím (trừ thao tác trên canvas 3D). Phím tắt CVAT vẫn chạy đúng.
 

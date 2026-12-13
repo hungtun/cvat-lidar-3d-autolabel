@@ -54,7 +54,9 @@ Lệnh (0 CU, chạy trên cache 2D có sẵn):
   YOLO26m-seg 1280 với cùng cấu hình 3D (chế độ mặc định của Docker; xem [DEPLOYMENT.md](DEPLOYMENT.md)).
 - Báo cáo đầy đủ theo class: `datasets/nuscenes_cvat/eval/n1_01b_pkgc_yolo26x_1280_<split>.md` (**hiện tại — Gói C**),
   `n1_01b_paper_ab_yolo26x_1280_<split>.md`, `n1_01b_nuscenes_v2_yolo26x_1280_<split>.md`,
-  `n1_01b_pilot_yolo26x_1280_<split>.md` và `n1_01b_cpu_yolo26m_1280_tuned_<split>.md`.
+  `n1_01b_pilot_yolo26x_1280_<split>.md` và `n1_01b_cpu_yolo26m_1280_tuned_<split>.md`. Thư mục `datasets/` không nằm trong git;
+  báo cáo của bản nộp được chép vào [results/](results/): ba cấu hình trên 50 scene val (`n1_01b_bigval50_{live1212,algo,noclamp}`)
+  và đo thời gian thử. Nội dung giữ nguyên, chỉ rút gọn đường dẫn tuyệt đối.
 
 ### Bảng 1 — `nuScenes` thuần (10 class), mini_val
 
@@ -148,7 +150,29 @@ Lệnh (0 CU, chạy trên cache 2D có sẵn):
   - **Bảng 1 (`nuScenes` 10 class):** `mAP` **0,7003 → 0,7609 (+0,0606)**, `NDS_proxy` **0,6495 → 0,7481 (+0,0986)**, `IoU 3D` **0,533 / 0,585 → 0,563 / 0,595**, `R@IoU0.5` **0,517 → 0,592 (+0,075)**, `mATE` **0,359 → 0,271 m (−8,8 cm)**, `Yaw` **34,36° → 20,13° (−14,23°)**, `Flip` **10,0% → 4,7%** (riêng `motorcycle` trên `mini_val`: `AP 0,860`, `IoU 0,427`, `R@0.5 0,245`, `Flip 14,4%`).
   - **Bảng 2 (`vf_guideline` 8 class):** `mAP` **0,7287 → 0,7695 (+0,0408)**, `IoU 3D` **0,535 / 0,588 → 0,566 / 0,603**, `R@IoU0.5` **0,515 → 0,604 (+0,089)**, `Yaw` **32,41° → 21,26°**, `Flip` **9,0% → 5,3%**, `Size OK` **11,4% → 13,2%**, `ID switches` **154 → 114 (−26%)**.
   - Lưu ý minh bạch: số track dự đoán Bảng 2 trên `mini_val` tăng `447 → 542` do bắt thêm nhiều TP ở xa (`Recall 0,815 → 0,876`), và `Đáy ≤10 cm` giảm nhẹ `56,5% → 53,9%` vì các hộp mới ở xa nằm ngoài vùng mặt đường dày. Chi tiết đầy đủ: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần J.
-- "Thời gian / cuboid" chưa đo (cần một phiên sửa tay trên CVAT với Review timing log).
+- **Sau góp ý của mentor (12/12):** mAP, NDS, yaw không đổi; thêm sàn bề rộng xe tải / xe buýt và ngưỡng gán nhãn. Bộ nhãn
+  ghi vào CVAT trên mini_val: Precision 80,9% → **89,5%**, Recall 87,6% → 86,0%, ID switch 114 → **80**, track sai hoàn
+  toàn 278 → **46**. Hộp "duyệt luôn" 5,9%, "chỉnh nhẹ" 26,3%. Chi tiết: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), Phần K, và
+  [MENTOR_REPORT_2026-12-12.md](MENTOR_REPORT_2026-12-12.md).
+- **Luật size mới (12/12):** xe con chỉ còn sàn chiều dài, barrier lấy kích thước chuẩn (Bảng 2). mini_val: size đạt 14,1% →
+  **20,0%**, "duyệt luôn" 5,9% → **8,8%**, "chỉnh nhẹ" 26,3% → 27,7%; mAP không đổi. Báo cáo `n1_01b_size2_yolo26x_1280_*`,
+  chi tiết ở Phần K.8.
+- **Đếm theo vật (12/12):** mini_val có 166 hộp lật nhưng chỉ ở 22 vật, 12 vật ngược ở đa số frame (thuật toán: 261 hộp, 16
+  vật). Người đứng yên lệch hướng trung vị 29,8°, người đang đi 6,5°. Báo cáo `n1_01b_byobject_model_{on,off}_*`.
+- **Đính chính:** cả 8 scene mini_train nằm trong dữ liệu train Gói C, nên các dòng "+ Gói C" trên mini_train là số lạc
+  quan. Chỉ mini_val được giữ riêng.
+- **Gói C train sạch (tối 12/12, trọng số `weights/clean_1212/`, pipeline dùng từ 13/12):** không dùng scene val, scene mini hay scene cùng
+  chuyến xe. mini_train chưa thấy khi train: mAP 0,578 (thuật toán) → **0,630**, R@IoU0.5 0,495 → **0,583**. mini_val: mAP **0,754**
+  (bản 11/12: 0,761), recall **0,858** (0,880), yaw **15,7°** (20,1°), hộp lật **48** (138). Trên mini_train, xe con không bớt lật so với
+  thuật toán. Bảng đầy đủ: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), K.11.
+- **50 scene val chính thức (13/12, 2.014 frame, chỉ chấm, không chỉnh theo tập này):** mAP tắt kẹp 0,413 → thuật toán 0,520 → **đang dùng
+  0,605**; recall **0,822**, IoU 3D **0,565**, yaw **12,1°**, hộp lật **1,9%**, hộp đạt size **15,7%**; vật "duyệt luôn" **4,2%**, "chỉnh nhẹ"
+  **24,2%** (Bảng 2, mô phỏng). Đây là số nên trích dẫn; mini_val (0,754) chỉ có 2 scene ban ngày nên lạc quan. Báo cáo
+  `n1_01b_bigval50_*` ([results/](results/)), chi tiết ở [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), K.12.
+- **Thời gian gán nhãn (13/12, đo thử, mỗi cách một người):** scene-0103 frame 000–009. Gán tay 95 phút được 87 hộp đúng
+  (IoU ≥ 0,5), recall 0,39; dùng hệ thống (Auto Label rồi duyệt, sửa) 29,3 phút được 181 hộp đúng, recall 0,73. Giây trên
+  mỗi hộp đúng **65,5 → 9,7**, nhanh hơn khoảng 85%. Chưa tách được khác biệt giữa người, và gán tay chưa xong hết các vật;
+  bảng và giới hạn đầy đủ: [results/timing_scene-0103_f000-009.md](results/timing_scene-0103_f000-009.md), K.22.
 
 ## 3. Tool VinFast
 
@@ -230,7 +254,108 @@ Fit ground lệch đáy GT trên 0,3 m ở 4% box gần (dưới 20 m, nguồn L
 - Một track giữ một kích thước nên chỉ báo một lần cho mỗi kích thước khác nhau, không báo lại ở mọi frame.
 - `size_table` không báo lại vật mà `size_abnormal` đã báo.
 
+**Luật `points_outside` (12/12):** nhiều điểm của vật nằm ngay ngoài hộp (vành 0,3 m, bỏ 35% chiều cao dưới cùng, từ 20 điểm,
+tỉ lệ ngoài hộp ≥ 30%). Track sai ở đa số frame chỉ báo một lần. Đo offline trên GT guideline, mỗi hộp một lỗi giả:
+
+| | Báo nhầm trên GT | Hộp nhỏ hơn 25–40% | Hộp lệch ngang 0,4–0,7 bề rộng |
+| --- | ---: | ---: | ---: |
+| mini_train (chọn ngưỡng, 1889 / 6938 hộp đủ điểm) | 0,43% | 61% | 15% |
+| mini_val (xác nhận, 856 / 3577 hộp đủ điểm) | 0,42% | 64% | 21% |
+
+Cột lỗi chỉ tính hộp đủ điểm. Trên GT mini_val, luật báo 6 mục trong danh sách QC.
+
 ## 5. Lịch sử
 
 Các mốc trên GT nuScenes gốc (02/12–08/12), bảng 5 tiêu chí ngày 08/12 với 2D cũ, các biến thể 2D và mọi thử nghiệm đã
 bỏ: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md).
+
+## 6. Kịch bản demo và cách đo lại
+
+Tài liệu cho buổi trình bày. Phần demo đi qua một vòng **dựng → duyệt → soát → nộp** trong CVAT. Phần đo lấy các số
+mentor yêu cầu:
+
+- giây mỗi cuboid;
+- tỉ lệ chấp nhận không sửa;
+- điểm theo 5 tiêu chí reviewer của guideline;
+- độ chính xác của Auto QC.
+
+
+### Chuẩn bị
+
+- CVAT đã deploy bằng `./cvat-ui-integration/build-and-deploy.sh` (có Auto Label, review tools, VinFast tools, theme).
+  Kiểm tra bằng `curl -s http://localhost:8080/autolabel/api/health`.
+- Sau khi sửa code Python, khởi động lại sidecar (`docker restart cvat_autolabel`) để code mới có hiệu lực. Sau khi
+  sửa `.env`, chạy lại `./cvat-ui-integration/build-and-deploy.sh --backend-only --dev` (`docker restart` không nạp lại
+  `.env`).
+- Chọn preset 2D trong `.env` ([DEPLOYMENT.md](DEPLOYMENT.md)): mặc định YOLO26m-seg ONNX trên CPU (~15 phút cho 40
+  frame); muốn giống Pilot và nhanh thì bật GPU bridge (YOLO26x-seg).
+- Máy chạy demo nên có hai file `.onnx` trong `weights/clean_1212/`: thiếu thì auto label vẫn chạy nhưng hộp kém khít và xe
+  đứng yên lật hướng nhiều hơn. Kiểm tra bằng
+  `curl -s http://localhost:8080/autolabel/api/health` (trường `optional_weights`); dashboard cũng cảnh báo trước khi chạy.
+- Hỗ trợ cả 2 cách tạo task CVAT 3D:
+  - Tạo sẵn bằng `scripts/nuscenes_prepare_cvat_task.py --create-task` (nhúng `# NUSCENES_*` trong `.pcd`, hoặc dùng thêm `--plain-pcd --include-calib nuscenes_meta` để tạo ZIP `.pcd` thuần).
+  - Hoặc tạo task thủ công trên CVAT từ file ZIP bình thường (`.pcd` thuần không sửa header + `related_images/` + thư mục `calib/*.json`, bộ JSON `v1.0-mini/*.json`, hoặc sidecar `.jpg.json` chuẩn CVAT/Supervisely): backend tự đọc trực tiếp từ `cvat_data` (chỉ đọc), nên Auto-label, chiếu hộp 3D→2D, Best-View Camera, Global Map và toàn bộ Mi-CVAT tools đều chạy bình thường.
+  - Với task `.pcd` thuần không có ảnh camera/calib: toàn bộ tool LiDAR (Fit ground, Snap, Track, CheckID, Global Map) vẫn chạy mượt bằng `identity` / ước lượng ego-motion ICP.
+- Ngay trong drawer **Auto Label**, có thể chọn trực tiếp chuẩn **Annotation guideline** trên cùng 1 task: `VF Guideline (mô phỏng)` (8 class, pitch/roll theo đường) hoặc `nuScenes standard` (đủ 10 class gồm `traffic_cone`, hộp đứng thẳng `pitch=roll=0`).
+- Project **12 "nuScenes-mini — guideline GT"** (task 80–89) chứa GT đã viết lại theo guideline cho cả 10 scene. Dùng
+  project này để xem một bản gán nhãn đúng guideline trông thế nào, và để so với prelabel.
+  - Task 80–81 là mini_val, task 82–89 là mini_train.
+  - GT nằm ở nguồn `manual`, nên nếu chạy Auto Label lên các task này, box mới sẽ nằm chồng lên GT. Muốn demo dựng
+    tự động thì tạo task mới.
+
+### Kịch bản demo (khoảng 6 phút)
+
+1. **Vấn đề (1 phút).** Mở một frame trống và vẽ tay một cuboid cho một chiếc xe: kéo hộp, chỉnh ở 3 view
+   Top / Side / Front, mở từng ảnh camera để xác nhận class. Bấm giờ để người xem thấy vì sao chậm.
+2. **Dựng tự động (1 phút).** Bấm **Auto Label** trên header → chọn task → *Start Auto-Labeling* →
+   *Upload to Original CVAT Task* → *Reload CVAT*.
+   - Prelabel xuất hiện cho cả chuỗi frame, có track và đúng 8 class của guideline.
+   - Vật bị che tối đa 6 frame giữ ID, box nội suy có `occluded` bật.
+3. **Duyệt (2 phút).** Bấm vào một chiếc truck: các camera thấy nó tự dồn lên đầu ("best view"), hộp được chiếu lên
+   ảnh để đối chiếu. Sửa nhanh một hộp sai bằng tool Auto ▸ (Snap, Fit ground, Snap the sequence), chấp nhận các hộp
+   đúng. Thời gian duyệt được ghi tự động.
+4. **Soát (1 phút).** Mở lại Auto Label → **Auto QC** → *Run Auto QC*.
+   - Lỗi xếp POOR trước. Mỗi lỗi ghi tiêu chí reviewer (Taxonomy & Completeness, Cuboid Accuracy, Heading & Yaw, Size
+     Consistency, Track ID & Interpolation; hiện khi rê chuột) và loại vấn đề của guideline (UNCERTAIN_CLASS,
+     LOW_VISIBILITY…).
+   - Mục "Check first" là prelabel chưa ai sửa mà pipeline không chắc.
+   - Bấm một lỗi: CVAT nhảy tới đúng frame và chọn sẵn hộp.
+   - Thẻ **QC overview** đếm lỗi theo 5 tiêu chí, cộng số cặp CheckID nghi đổi ID.
+5. **Kết quả (1 phút).** Mục **Review timing** cho giây mỗi hộp và tỉ lệ chấp nhận không sửa, tách prelabel
+   (`auto`) với hộp vẽ tay (`manual`). Đặt cạnh số vẽ tay ở bước 1 và bảng điểm trong
+   [EVALUATION.md](EVALUATION.md).
+
+### Đo baseline vẽ tay so với duyệt prelabel
+
+> Nhóm đã đo thử theo cách đơn giản hơn (một người gán tay, một người dùng hệ thống, 10 frame): kết quả ở
+> [results/timing_scene-0103_f000-009.md](results/timing_scene-0103_f000-009.md). Thiết kế chín task dưới đây vẫn sẵn trên CVAT local.
+
+Chín task đã tạo sẵn trong project "N1-01B đo thời gian gán nhãn" trên CVAT ở máy (`scripts/timing_study.py`).
+
+**Người làm:**
+1. Mỗi người đăng nhập bằng tài khoản riêng và làm 3 task mang số của mình ("Người 1 · bài 1", "bài 2", "bài 3"), đúng thứ
+   tự. Chỉ có một người thì làm 3 task của Người 1; kết quả khi đó còn lẫn khác biệt giữa các đoạn.
+2. Trước khi tính giờ, tập vài phút trên một task khác.
+3. Gán mọi vật nhìn thấy trong point cloud (đã cắt ở 30 m) trên cả 5 frame, theo guideline, vẽ bằng **Track**. Bài "Duyệt
+   nhãn máy" thì kiểm tra hết, sửa hộp sai, xoá hộp thừa, thêm vật sót.
+4. Cả ba bài được dùng mọi tool như nhau (Snap, Fit ground, Apply to all, lật cả track). Không bấm Auto Label.
+5. Làm một mạch, rồi bấm Save. Dừng tay quá 20 giây thì đồng hồ tự bỏ qua.
+
+**Lấy kết quả:** `python scripts/timing_study.py report` (lưu ở `datasets/nuscenes_cvat/timing_study/report.md`).
+
+- So bằng **giây / hộp đúng**, kèm recall và precision sau khi sửa.
+- Mục Review timing trên dashboard vẫn cho giây mỗi hộp của từng job. Số đó chỉ tính lúc hộp được chọn, nên không dùng để
+  so với vẽ tay.
+
+### Số đo chất lượng
+
+| Câu hỏi | Lệnh | Kết quả lưu ở |
+| --- | --- | --- |
+| Viết lại GT nuScenes theo guideline | `python scripts/guideline_gt_eval.py --stage convert` | `datasets/nuscenes_cvat/guideline_gt/` |
+| N1-01B hai bảng (nuScenes thuần / mô phỏng guideline) | `python scripts/eval_n1_01b_report.py --split mini_val --cache-dir datasets/nuscenes_cvat/cache/det2d_yolo26x_seg_1280 --cache-only` | `datasets/nuscenes_cvat/eval/n1_01b_report_<split>.md` |
+| Prelabel đạt bao nhiêu theo 5 tiêu chí | `python scripts/guideline_gt_eval.py --stage score --split mini_val` (và `mini_train`) | `datasets/nuscenes_cvat/eval/guideline_score_<split>.md` |
+| Tool VinFast sửa được bao nhiêu | `python scripts/eval_tools.py {ground,snap,track,checkid,checkid-real} --gt guideline` | `--json <file>` |
+| Auto QC bắt được bao nhiêu lỗi | `python scripts/qc_tune.py --job-id <id>` (job có GT, ví dụ job 73 / 74) | `--json <file>` |
+
+Cần bộ nuScenes v1.0-mini tại `datasets/nuscenes` (`https://www.nuscenes.org/data/v1.0-mini.tgz`, 4,2 GB, giấy phép
+CC BY-NC-SA 4.0, chỉ dùng phi thương mại).

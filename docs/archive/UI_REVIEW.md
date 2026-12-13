@@ -16,7 +16,7 @@ Organization, Models, Requests, tạo task) chỉ được kiểm qua SCSS, chư
 - `app/ui/*` ở 320 / 375 / 760 / 960 / 1180 px và zoom 200%, sáng và tối, ba tone aurora / ocean / sunset.
 - Lớp theme CVAT (`liquid-glass.scss`, `antd-theme.ts`, `theme-toggle.tsx`, `auto-label-button.tsx`).
 
-Ảnh trước / sau nằm ở `docs/ui-baseline/`.
+Ảnh trước / sau nằm ở `docs/archive/ui-baseline/`.
 
 | Mức | Miền | Lỗi | Cách sửa |
 | --- | --- | --- | --- |
