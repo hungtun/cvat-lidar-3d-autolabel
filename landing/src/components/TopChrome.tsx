@@ -13,7 +13,6 @@ const CHAPTERS = [
   { idx: 2, id: 'ch-multiframe', num: '03', label: 'Multi-F' },
   { idx: 3, id: 'ch-bev', num: '04', label: '360°' },
   { idx: 4, id: 'ch-qc', num: '05', label: 'Ground' },
-  { idx: 5, id: 'ch-deploy', num: '06', label: 'Data' },
 ];
 
 interface TopChromeProps {
@@ -110,7 +109,7 @@ export const TopChrome: React.FC<TopChromeProps> = ({
         </div>
       </header>
 
-      {/* Right-Edge Vertical Optical Index Rail (Swiss Vernier Scale 01—06) */}
+      {/* Right-Edge Vertical Optical Index Rail (Swiss Vernier Scale 01—05) */}
       <nav
         aria-label="Chapter navigation"
         data-interactive="true"

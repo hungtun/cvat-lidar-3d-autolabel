@@ -2,9 +2,6 @@ import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowDown,
-  ArrowUpRight,
-  Check,
-  Copy,
   GitMerge,
   Layers,
   Pause,
@@ -22,7 +19,6 @@ import {
   QC_METADATA,
   QcIssueId,
 } from '../engine/sceneData';
-import { BrandLogo } from './BrandLogo';
 import { MultiFrameTileCanvas, MultiFrameTileSpec } from './MultiFrameTileCanvas';
 import { ThemeMode, cn } from '../lib/utils';
 
@@ -362,7 +358,7 @@ export const GlobalMapChapter: React.FC<GlobalMapChapterProps> = ({
         </div>
 
         <div className="mt-5 font-mono-tech text-[11px] leading-relaxed text-[var(--ink-3)]">
-          CheckID · recall 93%, precision top 10 = 100% (166 chỗ cắt track GT, 10 scene)
+          CheckID đề xuất cặp track bị cắt · Merge giữ nguyên ID
         </div>
       </div>
     </section>
@@ -712,7 +708,7 @@ export const BestViewChapter: React.FC<BestViewChapterProps> = ({
 
         <div className="mt-5 font-mono-tech text-[11px] leading-relaxed text-[var(--ink-3)]">
           <div>YOLO26x-seg (nuImages) · Pose · CLIP</div>
-          <div>Đúng đầu/đuôi · xe con 96.3% · người 87.6%</div>
+          <div>Đầu/đuôi bỏ phiếu theo cả track</div>
         </div>
       </div>
     </section>
@@ -889,300 +885,6 @@ export const AutoQcChapter: React.FC<AutoQcChapterProps> = ({
           </span>
         </div>
       </div>
-    </section>
-  );
-};
-
-/* ───────────────────────────────────────────────────────────────────────────
-   CHAPTER 06 — SWISS BENCHMARKS (Top standalone strengths, zero deltas!)
-   ─────────────────────────────────────────────────────────────────────────── */
-type DataSlice = 'eval' | 'tracking' | 'qc';
-
-export const MetricsDeployChapter: React.FC = () => {
-  const [slice, setSlice] = useState<DataSlice>('eval');
-  const [deployMode, setDeployMode] = useState<'gpu' | 'local'>('gpu');
-  const [copied, setCopied] = useState(false);
-
-  const cmd =
-    deployMode === 'gpu'
-      ? './cvat-ui-integration/build-and-deploy.sh --pull --gpu'
-      : './cvat-ui-integration/build-and-deploy.sh';
-
-  const copyCmd = async () => {
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore restricted clipboard
-    }
-  };
-
-  return (
-    <section
-      id="ch-deploy"
-      data-interactive="true"
-      className="relative flex min-h-[100svh] flex-col justify-between px-6 pt-26 pb-10 sm:px-12 lg:px-20"
-    >
-      <div className="mx-auto w-full max-w-5xl">
-        {/* Eyebrow */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--hairline)] pb-4">
-          <span className="font-mono-tech text-[11.5px] font-medium uppercase tracking-[0.1em] text-[var(--ink-2)]">
-            06 / Đánh giá định lượng (Benchmark)
-          </span>
-          <span className="font-mono-tech text-[11px] text-[var(--ink-3)]">
-            50 scene val chính thức nuScenes · 2,014 frame · 40,162 hộp GT · chỉ chấm, không chỉnh tham số
-          </span>
-        </div>
-
-        {/* Giant Swiss Hairline Numerals — Standard research perception metrics */}
-        <div className="grid grid-cols-2 border-b border-[var(--hairline)] sm:grid-cols-4">
-          {[
-            { num: '0.605', unit: '', label: '3D mAP · nuScenes 10 class', sub: 'Guideline 8 class (mô phỏng): 0.527', accent: true },
-            { num: '82.2', unit: '%', label: 'Recall @ 2m', sub: 'Precision 69.4% · 82.3% sau ngưỡng ghi', accent: false },
-            { num: '12.1', unit: '°', label: 'Sai số yaw trung bình', sub: 'Hộp lật 180°: 2.0% · IoU 3D 0.565', accent: false },
-            { num: '85', unit: '%', label: 'Nhanh hơn gán tay', sub: '9.7 s so với 65.5 s / hộp đúng (đo thử)', accent: true },
-          ].map((stat, i) => (
-            <motion.div
-              key={stat.label}
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.3 }}
-              transition={{ duration: 0.65, delay: i * 0.08, ease: [0.22, 1, 0.36, 1] }}
-              className={cn(
-                'py-8 sm:py-10',
-                i % 2 === 1 && 'pl-6 border-l border-[var(--hairline)]',
-                i >= 2 && 'border-t border-[var(--hairline)] sm:border-t-0 sm:border-l sm:pl-8',
-                i === 1 && 'sm:pl-8'
-              )}
-            >
-              <div
-                className={cn(
-                  'font-serif-display text-5xl font-normal tracking-[-0.03em] sm:text-6xl lg:text-[64px] leading-none',
-                  stat.accent ? 'italic text-[var(--signal)]' : 'text-[var(--ink)]'
-                )}
-              >
-                {stat.num}
-                {stat.unit && (
-                  <span className={cn('not-italic text-2xl sm:text-3xl', stat.unit === 'm' && 'ml-1')}>
-                    {stat.unit}
-                  </span>
-                )}
-              </div>
-              <div className="font-mono-tech mt-3.5 text-[11.5px] font-medium text-[var(--ink-2)]">
-                {stat.label}
-              </div>
-              <div className="font-mono-tech mt-1 text-[10.5px] text-[var(--ink-3)]">
-                {stat.sub}
-              </div>
-            </motion.div>
-          ))}
-        </div>
-
-        {/* Aggregate research benchmark tabs (zero per-job IDs, zero before/after noise) */}
-        <div className="py-8 border-b border-[var(--hairline)]">
-          <div className="flex flex-wrap items-center gap-6 font-mono-tech text-[12px] font-medium uppercase tracking-[0.06em]">
-            {[
-              { id: 'eval' as const, label: 'AP theo class' },
-              { id: 'tracking' as const, label: 'Tracking & Công cụ 3D' },
-              { id: 'qc' as const, label: 'Auto QC tổng hợp' },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSlice(t.id)}
-                className={cn(
-                  'relative pb-2 transition-colors cursor-pointer',
-                  slice === t.id ? 'text-[var(--ink)]' : 'text-[var(--ink-3)] hover:text-[var(--ink)]'
-                )}
-              >
-                {t.label}
-                {slice === t.id && (
-                  <motion.span
-                    layoutId="slice-underline"
-                    className="absolute right-0 bottom-0 left-0 h-[2px] bg-[var(--signal)]"
-                  />
-                )}
-              </button>
-            ))}
-          </div>
-
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={slice}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.22 }}
-              className="mt-6"
-            >
-              <div className="grid grid-cols-1 gap-x-12 gap-y-4 sm:grid-cols-2">
-                {(slice === 'eval'
-                  ? [
-                      { k: 'Motorcycle · AP (recall 87.2%)', v: 81.9, text: '0.819', hi: true },
-                      { k: 'Pedestrian · AP (recall 81.4%)', v: 75.9, text: '0.759', hi: true },
-                      { k: 'Car · AP (recall 85.1%, lật 1.4%)', v: 73.1, text: '0.731', hi: true },
-                      { k: 'Barrier · AP (recall 82.1%)', v: 67.3, text: '0.673' },
-                      { k: 'Truck · AP (recall 68.2%)', v: 42.0, text: '0.420' },
-                      { k: 'Trailer · AP (recall 44.8%, điểm yếu)', v: 24.4, text: '0.244' },
-                    ]
-                  : slice === 'tracking'
-                  ? [
-                      { k: 'Fix 180° Flips · Precision / Recall (228 frame)', v: 100, text: '100%', hi: true },
-                      { k: 'Fit Ground · Đáy lệch < 10 cm so với GT (mục tiêu 90%)', v: 53.3, text: '53.3%' },
-                      { k: 'CheckID · Recall nối track đứt (P@10 = 100%)', v: 93, text: '93.0%', hi: true },
-                      { k: 'Snap Sequence · Tâm < 0.3 m (AOE 2.0° · ADE 0.27 m)', v: 71.3, text: '71.3%' },
-                    ]
-                  : [
-                      { k: 'Bất thường kích thước · Recall tổng hợp', v: 99.9, text: '99.9%', hi: true },
-                      { k: 'Lật hướng 180° · Recall tổng hợp', v: 98.0, text: '98.0%', hi: true },
-                      { k: 'Nổi / chìm mặt đất (Δz ≥ 0.40 m) · Recall', v: 97.5, text: '97.5%' },
-                      { k: 'Trùng lặp cuboid (IoU ≥ 0.30) · Recall', v: 96.3, text: '96.3%' },
-                    ]
-                ).map((row, idx) => (
-                  <div key={row.k} className="space-y-2">
-                    <div className="flex items-baseline justify-between gap-2 text-[13px]">
-                      <span className="font-medium text-[var(--ink-2)]">{row.k}</span>
-                      <span
-                        className={cn(
-                          'font-mono-tech shrink-0 text-[12.5px] font-semibold',
-                          row.hi ? 'text-[var(--signal)]' : 'text-[var(--ink)]'
-                        )}
-                      >
-                        {row.text}
-                      </span>
-                    </div>
-                    <div className="h-[3px] w-full bg-[var(--hairline)] overflow-hidden rounded-full">
-                      <motion.div
-                        initial={{ scaleX: 0 }}
-                        animate={{ scaleX: row.v / 100 }}
-                        transition={{ duration: 0.65, delay: idx * 0.06, ease: [0.22, 1, 0.36, 1] }}
-                        style={{
-                          transformOrigin: 'left',
-                          backgroundColor: row.hi ? 'var(--signal)' : 'var(--cobalt)',
-                        }}
-                        className="h-full w-full"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <p className="mt-5 font-mono-tech text-[11px] leading-relaxed text-[var(--ink-3)]">
-                {slice === 'eval'
-                  ? 'AP theo khoảng cách tâm 0.5 / 1 / 2 / 4 m như nuScenes · bản chốt hơn bản chỉ thuật toán ở 45/50 scene · đủ 10 class trong báo cáo hệ thống.'
-                  : slice === 'tracking'
-                  ? 'Làm nhiễu hộp GT rồi chạy công cụ · Fit Ground 10,748 box · Snap 214 track / 3,486 box · CheckID 166 chỗ cắt · Fit Ground và Snap chưa đạt mục tiêu 90%.'
-                  : 'Trung bình có trọng số trên 5,670 box GT (3 scene, tiêm lỗi ~8%/loại) · báo nhầm thêm TB 0.43% · quét 11–17 s / chuỗi.'}
-              </p>
-            </motion.div>
-          </AnimatePresence>
-        </div>
-
-        {/* Ecosystem capability strip */}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[var(--hairline)] py-4 font-mono-tech text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--ink-2)]">
-          <span>Cloud GPU · Colab T4</span>
-          <span className="text-[var(--ink-3)]">·</span>
-          <span>Batch Queue đa task</span>
-          <span className="text-[var(--ink-3)]">·</span>
-          <span>Hoàn tác 1 bước</span>
-          <span className="text-[var(--ink-3)]">·</span>
-          <span>Log thời gian duyệt</span>
-          <span className="text-[var(--ink-3)]">·</span>
-          <span>QC 5 tiêu chí</span>
-          <span className="text-[var(--ink-3)]">·</span>
-          <span>nuScenes 10 class / Guideline 8 class</span>
-        </div>
-
-        {/* Single-line deploy strip */}
-        <div className="pt-9 pb-6 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <div className="font-serif-display text-3xl font-normal tracking-[-0.02em] text-[var(--ink)] sm:text-4xl">
-              Một lệnh, <span className="italic">chạy ngay</span>
-              <span className="text-[var(--signal)]">.</span>
-            </div>
-            <div className="mt-2.5 flex items-center gap-4 font-mono-tech text-[11px] font-medium uppercase tracking-[0.08em]">
-              <button
-                type="button"
-                onClick={() => setDeployMode('gpu')}
-                className={cn(
-                  'cursor-pointer transition-colors',
-                  deployMode === 'gpu' ? 'text-[var(--signal)]' : 'text-[var(--ink-3)] hover:text-[var(--ink)]'
-                )}
-              >
-                [ GHCR + GPU ]
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeployMode('local')}
-                className={cn(
-                  'cursor-pointer transition-colors',
-                  deployMode === 'local' ? 'text-[var(--signal)]' : 'text-[var(--ink-3)] hover:text-[var(--ink)]'
-                )}
-              >
-                [ Local Build ]
-              </button>
-            </div>
-            <p className="mt-2.5 max-w-md text-[12.5px] leading-[1.55] text-[var(--ink-2)]">
-              Số liệu trên đo với detector 2D trên GPU: khi chạy Auto Label, chọn <strong className="font-semibold text-[var(--ink)]">Cloud GPU</strong> hoặc GPU của máy.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={copyCmd}
-            className="vellum group flex items-center justify-between gap-4 rounded-full px-5 py-3 text-left transition-all hover:border-[var(--signal)] cursor-pointer active:scale-[0.99] max-w-full overflow-hidden"
-          >
-            <code className="font-mono-tech truncate text-[12px] sm:text-[13px] font-medium text-[var(--ink)]">
-              <span className="mr-2 text-[var(--signal)]">$</span>
-              {cmd}
-            </code>
-            <span className="inline-flex shrink-0 items-center gap-1.5 font-mono-tech text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--ink-2)] group-hover:text-[var(--signal)]">
-              {copied ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[var(--sage)]" />
-                  <span className="text-[var(--sage)]">Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copy</span>
-                </>
-              )}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Architectural Drawing Sheet Title-Block Footer */}
-      <footer className="mx-auto mt-10 w-full max-w-5xl border-t border-[var(--hairline-strong)] pt-4 flex flex-wrap items-center justify-between gap-4 font-mono-tech text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--ink-2)]">
-        <div className="flex items-center gap-4 text-[var(--ink)]">
-          <BrandLogo height={12} />
-          <span className="text-[var(--ink-3)]">Scale 1:200 BEV</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-5">
-          <span>Bản nộp 13/12/2026</span>
-          <span>CVAT v2.85.0</span>
-          <a
-            href="https://github.com/hungtun/cvat-lidar-3d-autolabel/blob/submission/n1-01b-final/docs/BAO_CAO_HE_THONG.md"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[var(--ink)] hover:text-[var(--signal)] transition-colors"
-          >
-            <span>Báo cáo hệ thống</span>
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </a>
-          <a
-            href="https://github.com/hungtun/cvat-lidar-3d-autolabel"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[var(--ink)] hover:text-[var(--signal)] transition-colors"
-          >
-            <span>GitHub</span>
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </a>
-        </div>
-      </footer>
     </section>
   );
 };

@@ -419,21 +419,9 @@ export const PersistentLidarStage: React.FC<PersistentLidarStageProps> = ({
           tOffY = 0.04;
         }
         tExplode = 0;
-      } else if (st.activeChapter === 5) {
-        // Ch 06: Benchmarks & Deploy — Ultra-quiet top-down blueprint watermark
-        tYaw = -0.45 + ((t * 0.025) % (Math.PI * 2));
-        tPitch = 1.15;
-        tDist = 66;
-        tFx = 0;
-        tFy = 0;
-        tFz = 0;
-        tOffX = 0;
-        tOffY = 0;
-        tExplode = 0;
-        tOpacity = 0.1;
       }
 
-      const damp = st.activeChapter === 2 || st.activeChapter === 5 ? 0.92 : 1;
+      const damp = st.activeChapter === 2 ? 0.92 : 1;
       orbitRef.current.targetYawOffset *= damp;
       orbitRef.current.targetPitchOffset *= damp;
       orbitRef.current.yawOffset = lerp(orbitRef.current.yawOffset, orbitRef.current.targetYawOffset, Math.min(1, dt * 8));
@@ -1389,7 +1377,7 @@ export const PersistentLidarStage: React.FC<PersistentLidarStageProps> = ({
 
         // Collision-free screen-space labels (also show crisp object IDs on Global Map!)
         const showLabel =
-          st.activeChapter === 2 || st.activeChapter === 5
+          st.activeChapter === 2
             ? false
             : st.activeChapter === 1
             ? actor.id === 'truck-04' || actor.id === 'car-01' || actor.id === 'van-09' || actor.id === 'car-07'

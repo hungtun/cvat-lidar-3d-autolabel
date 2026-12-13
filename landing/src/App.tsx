@@ -10,11 +10,10 @@ import {
   BestViewChapter,
   GlobalMapChapter,
   HeroChapter,
-  MetricsDeployChapter,
   MultiFrameChapter,
 } from './components/Chapters';
 
-const CHAPTER_IDS = ['ch-hero', 'ch-global', 'ch-multiframe', 'ch-bev', 'ch-qc', 'ch-deploy'];
+const CHAPTER_IDS = ['ch-hero', 'ch-global', 'ch-multiframe', 'ch-bev', 'ch-qc'];
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>('paper');
@@ -402,8 +401,6 @@ export function App() {
           surgicalUndone={surgicalUndone}
           onToggleUndo={() => setSurgicalUndone((u) => !u)}
         />
-
-        <MetricsDeployChapter />
       </main>
     </div>
   );
