@@ -384,6 +384,73 @@ jobs:
             "${AZURE_USER}@${AZURE_HOST}" \
             "bash -c $(printf '%q' "${REMOTE_SCRIPT}") _ $(printf '%q' "${AZURE_DEPLOY_DIR:-cvat-lidar-3d-autolabel}")"
 
+      - name: Sync optional bridge & GPU .env secrets to Azure VM
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          AZURE_DEPLOY_DIR: ${{ secrets.AZURE_DEPLOY_DIR }}
+          AUTOLABEL_DET2D_REMOTE_TOKEN: ${{ secrets.AUTOLABEL_DET2D_REMOTE_TOKEN }}
+          AUTOLABEL_LOCAL_GPU_URL: ${{ secrets.AUTOLABEL_LOCAL_GPU_URL }}
+          AUTOLABEL_LOCAL_GPU_TOKEN: ${{ secrets.AUTOLABEL_LOCAL_GPU_TOKEN }}
+          AUTOLABEL_COLAB_GPU: ${{ secrets.AUTOLABEL_COLAB_GPU }}
+        run: |
+          # Only sends keys whose GitHub Secret is non-empty; passes values over stdin, never command-line args.
+          payload=""
+          for k in AUTOLABEL_DET2D_REMOTE_TOKEN AUTOLABEL_LOCAL_GPU_URL AUTOLABEL_LOCAL_GPU_TOKEN AUTOLABEL_COLAB_GPU; do
+            v="${!k:-}"
+            if [ -n "${v}" ]; then
+              payload+="${k}=${v}"$'\n'
+            fi
+          done
+          if [ -z "${payload}" ]; then
+            echo "No optional bridge/GPU .env secrets set; leaving .env on Azure VM unchanged."
+            exit 0
+          fi
+          REMOTE_DEPLOY_DIR="${AZURE_DEPLOY_DIR:-cvat-lidar-3d-autolabel}"
+          REMOTE_SCRIPT="$(cat <<'EOF'
+          set -euo pipefail
+          cd "$1"
+          python3 -c '
+          import os, pathlib, sys
+          env_path = pathlib.Path(".env")
+          lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.is_file() else []
+          updates = {}
+          for raw in sys.stdin.read().splitlines():
+              if "=" not in raw:
+                  continue
+              k, v = raw.split("=", 1)
+              k = k.strip()
+              if k:
+                  updates[k] = v.strip()
+          seen = set()
+          out = []
+          for line in lines:
+              s = line.strip()
+              if s and not s.startswith("#") and "=" in s:
+                  key = s.split("=", 1)[0].strip()
+                  if key in updates:
+                      out.append(f"{key}={updates[key]}")
+                      seen.add(key)
+                      continue
+              out.append(line)
+          for k, v in updates.items():
+              if k not in seen:
+                  out.append(f"{k}={v}")
+          env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+          os.chmod(env_path, 0o600)
+          print("  [ok] Updated .env keys:", ", ".join(sorted(updates.keys())))
+          '
+          EOF
+          )"
+          printf '%s' "${payload}" | ssh \
+            -i ~/.ssh/azure_deploy_key \
+            -p "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "${AZURE_USER}@${AZURE_HOST}" \
+            "bash -c $(printf '%q' "${REMOTE_SCRIPT}") _ $(printf '%q' "${REMOTE_DEPLOY_DIR}")"
+
       - name: Pull & deploy CVAT Core + AutoLabel on Azure VM
         env:
           AZURE_HOST: ${{ secrets.AZURE_HOST }}
@@ -395,13 +462,14 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DEPLOY_GPU: ${{ inputs.deploy_gpu == true && 'true' || 'false' }}
         run: |
+          REMOTE_DEPLOY_DIR="${AZURE_DEPLOY_DIR:-cvat-lidar-3d-autolabel}"
           ssh \
             -i ~/.ssh/azure_deploy_key \
             -p "${AZURE_SSH_PORT}" \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "${AZURE_USER}@${AZURE_HOST}" \
-            bash -s -- "${CVAT_HOST}" "${DOCKERHUB_USERNAME}" "${CVAT_VERSION}" "${AZURE_DEPLOY_DIR}" "${DEPLOY_GPU}" <<'EOF'
+            "bash -s -- $(printf '%q ' "${CVAT_HOST}" "${DOCKERHUB_USERNAME}" "${CVAT_VERSION}" "${REMOTE_DEPLOY_DIR}" "${DEPLOY_GPU}")" <<'EOF'
           set -euo pipefail
 
           CVAT_HOST="$1"
@@ -523,6 +591,65 @@ jobs:
           docker ps --filter "name=cvat_" --format "table {{.Names}}\t{{.Status}}"
           echo "Deploy to Azure VM succeeded (CVAT_HOST=${CVAT_HOST})."
           EOF
+
+      - name: Sync Colab OAuth token to cvat_det2d_bridge (optional)
+        env:
+          AZURE_HOST: ${{ secrets.AZURE_HOST }}
+          AZURE_USER: ${{ secrets.AZURE_USER }}
+          AZURE_SSH_PORT: ${{ secrets.AZURE_SSH_PORT || '22' }}
+          COLAB_OAUTH_TOKEN_JSON: ${{ secrets.COLAB_OAUTH_TOKEN_JSON }}
+        run: |
+          # Optional: set COLAB_OAUTH_TOKEN_JSON secret (exported from google-colab-cli keyring) so Cloud GPU works
+          # without running interactive `colab usage` over SSH. The token goes strictly over stdin, never on CLI args.
+          if [ -z "${COLAB_OAUTH_TOKEN_JSON}" ]; then
+            echo "COLAB_OAUTH_TOKEN_JSON is not set; keeping existing Colab sign-in inside cvat_det2d_bridge."
+            exit 0
+          fi
+          REMOTE_SCRIPT="$(cat <<'EOF'
+          set -euo pipefail
+          if ! docker ps --format '{{.Names}}' | grep -qx 'cvat_det2d_bridge'; then
+            echo "::warning::cvat_det2d_bridge is not running; skipping Colab OAuth token sync."
+            exit 0
+          fi
+          STATUS="$(docker exec -i cvat_det2d_bridge python -c '
+          import hashlib, json, os, pathlib, sys, keyring
+          raw = sys.stdin.read().strip()
+          data = json.loads(raw)
+          if not isinstance(data, dict) or not (data.get("refresh_token") or data.get("token")):
+              raise SystemExit("COLAB_OAUTH_TOKEN_JSON must be a Google OAuth JSON object with refresh_token/token.")
+          digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+          hash_path = pathlib.Path("/colab-auth/.oauth-secret.sha256")
+          prev = hash_path.read_text(encoding="utf-8").strip() if hash_path.is_file() else ""
+          existing = keyring.get_password("google-colab-cli", "oauth_token")
+          if existing and prev == digest:
+              print("UNCHANGED")
+          else:
+              keyring.set_password("google-colab-cli", "oauth_token", raw)
+              hash_path.write_text(digest + "\n", encoding="utf-8")
+              os.chmod(hash_path, 0o600)
+              print("UPDATED")
+          ')"
+          if [ "${STATUS}" = "UPDATED" ]; then
+            echo "  [ok] Synced COLAB_OAUTH_TOKEN_JSON into cvat_det2d_bridge keyring; restarting bridge..."
+            docker restart cvat_det2d_bridge >/dev/null
+            for i in $(seq 1 20); do
+              if [ "$(docker inspect -f '{{.State.Health.Status}}' cvat_det2d_bridge 2>/dev/null || true)" = "healthy" ]; then
+                break
+              fi
+              sleep 2
+            done
+          else
+            echo "  [skip] cvat_det2d_bridge Colab OAuth token already up to date."
+          fi
+          EOF
+          )"
+          printf '%s' "${COLAB_OAUTH_TOKEN_JSON}" | ssh \
+            -i ~/.ssh/azure_deploy_key \
+            -p "${AZURE_SSH_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "${AZURE_USER}@${AZURE_HOST}" \
+            "bash -c $(printf '%q' "${REMOTE_SCRIPT}")"
 
       - name: Cleanup SSH key
         if: always()
