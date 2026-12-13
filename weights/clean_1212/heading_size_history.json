@@ -1,0 +1,1950 @@
+{
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 3.35285454343079,
+      "val_loss": 2.8273858806203465,
+      "val_mae_deg": 24.420758290048106,
+      "val_flip_pct": 9.403017712661272,
+      "val_pfront_acc": 90.45782557700336,
+      "val_size_err": 0.06680721044540405,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 5.7,
+          "pfront_acc": 94.3,
+          "mae_deg": 15.2,
+          "size_err_median_lwh": [
+            0.049,
+            0.055,
+            0.067
+          ],
+          "size_ok_pct": 11.2
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 5.0,
+          "pfront_acc": 95.0,
+          "mae_deg": 14.5,
+          "size_err_median_lwh": [
+            0.096,
+            0.073,
+            0.087
+          ],
+          "size_ok_pct": 5.7
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 8.6,
+          "pfront_acc": 90.9,
+          "mae_deg": 20.4,
+          "size_err_median_lwh": [
+            0.073,
+            0.063,
+            0.073
+          ],
+          "size_ok_pct": 4.3
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 34.0,
+          "pfront_acc": 65.9,
+          "mae_deg": 65.0,
+          "size_err_median_lwh": [
+            0.14,
+            0.084,
+            0.081
+          ],
+          "size_ok_pct": 2.9
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 28.8,
+          "pfront_acc": 71.3,
+          "mae_deg": 57.9,
+          "size_err_median_lwh": [
+            0.22,
+            0.188,
+            0.13
+          ],
+          "size_ok_pct": 0.5
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 11.8,
+          "pfront_acc": 88.1,
+          "mae_deg": 31.6,
+          "size_err_median_lwh": [
+            0.083,
+            0.117,
+            0.079
+          ],
+          "size_ok_pct": 16.3
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 17.8,
+          "pfront_acc": 82.4,
+          "mae_deg": 42.8,
+          "size_err_median_lwh": [
+            0.091,
+            0.165,
+            0.095
+          ],
+          "size_ok_pct": 11.7
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 15.4,
+          "pfront_acc": 84.2,
+          "mae_deg": 42.3,
+          "size_err_median_lwh": [
+            0.117,
+            0.104,
+            0.049
+          ],
+          "size_ok_pct": 19.0
+        }
+      },
+      "lr": 0.0002481389497439955
+    },
+    {
+      "epoch": 2,
+      "train_loss": 2.735748134790712,
+      "val_loss": 2.7762771935632387,
+      "val_mae_deg": 22.481609053574,
+      "val_flip_pct": 8.908017414468322,
+      "val_pfront_acc": 91.03830785440232,
+      "val_size_err": 0.06331181526184082,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 5.3,
+          "pfront_acc": 94.6,
+          "mae_deg": 13.8,
+          "size_err_median_lwh": [
+            0.048,
+            0.054,
+            0.062
+          ],
+          "size_ok_pct": 12.9
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 4.3,
+          "pfront_acc": 95.7,
+          "mae_deg": 12.8,
+          "size_err_median_lwh": [
+            0.089,
+            0.071,
+            0.072
+          ],
+          "size_ok_pct": 7.6
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 10.5,
+          "pfront_acc": 89.3,
+          "mae_deg": 21.6,
+          "size_err_median_lwh": [
+            0.061,
+            0.056,
+            0.059
+          ],
+          "size_ok_pct": 9.4
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 44.4,
+          "pfront_acc": 56.4,
+          "mae_deg": 78.0,
+          "size_err_median_lwh": [
+            0.125,
+            0.088,
+            0.082
+          ],
+          "size_ok_pct": 5.1
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 25.2,
+          "pfront_acc": 75.0,
+          "mae_deg": 51.9,
+          "size_err_median_lwh": [
+            0.181,
+            0.154,
+            0.125
+          ],
+          "size_ok_pct": 0.9
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 9.5,
+          "pfront_acc": 90.1,
+          "mae_deg": 27.6,
+          "size_err_median_lwh": [
+            0.072,
+            0.114,
+            0.057
+          ],
+          "size_ok_pct": 23.5
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 19.5,
+          "pfront_acc": 80.2,
+          "mae_deg": 42.5,
+          "size_err_median_lwh": [
+            0.072,
+            0.157,
+            0.094
+          ],
+          "size_ok_pct": 17.8
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 13.8,
+          "pfront_acc": 86.1,
+          "mae_deg": 38.1,
+          "size_err_median_lwh": [
+            0.113,
+            0.104,
+            0.048
+          ],
+          "size_ok_pct": 19.2
+        }
+      },
+      "lr": 0.0002426123460462738
+    },
+    {
+      "epoch": 3,
+      "train_loss": 2.582711311852097,
+      "val_loss": 2.7929046129817285,
+      "val_mae_deg": 22.474581108962802,
+      "val_flip_pct": 9.041210265789317,
+      "val_pfront_acc": 90.81963302387531,
+      "val_size_err": 0.06121563911437988,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 5.1,
+          "pfront_acc": 94.8,
+          "mae_deg": 13.3,
+          "size_err_median_lwh": [
+            0.047,
+            0.053,
+            0.056
+          ],
+          "size_ok_pct": 14.9
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 4.2,
+          "pfront_acc": 95.9,
+          "mae_deg": 12.0,
+          "size_err_median_lwh": [
+            0.085,
+            0.069,
+            0.065
+          ],
+          "size_ok_pct": 9.2
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 11.6,
+          "pfront_acc": 88.3,
+          "mae_deg": 22.6,
+          "size_err_median_lwh": [
+            0.054,
+            0.063,
+            0.063
+          ],
+          "size_ok_pct": 10.2
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 46.7,
+          "pfront_acc": 54.1,
+          "mae_deg": 81.3,
+          "size_err_median_lwh": [
+            0.135,
+            0.068,
+            0.082
+          ],
+          "size_ok_pct": 3.8
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 28.4,
+          "pfront_acc": 70.9,
+          "mae_deg": 57.1,
+          "size_err_median_lwh": [
+            0.175,
+            0.161,
+            0.126
+          ],
+          "size_ok_pct": 1.2
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 9.9,
+          "pfront_acc": 89.6,
+          "mae_deg": 27.6,
+          "size_err_median_lwh": [
+            0.074,
+            0.131,
+            0.067
+          ],
+          "size_ok_pct": 21.1
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 18.5,
+          "pfront_acc": 81.7,
+          "mae_deg": 41.8,
+          "size_err_median_lwh": [
+            0.079,
+            0.166,
+            0.076
+          ],
+          "size_ok_pct": 17.3
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 14.3,
+          "pfront_acc": 85.3,
+          "mae_deg": 38.5,
+          "size_err_median_lwh": [
+            0.111,
+            0.1,
+            0.048
+          ],
+          "size_ok_pct": 20.7
+        }
+      },
+      "lr": 0.00023358811196359377
+    },
+    {
+      "epoch": 4,
+      "train_loss": 2.4920631164957765,
+      "val_loss": 2.7553648053086954,
+      "val_mae_deg": 21.65072414731502,
+      "val_flip_pct": 8.731089597041926,
+      "val_pfront_acc": 91.22915134286225,
+      "val_size_err": 0.059770822525024414,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 5.0,
+          "pfront_acc": 94.9,
+          "mae_deg": 12.7,
+          "size_err_median_lwh": [
+            0.046,
+            0.053,
+            0.053
+          ],
+          "size_ok_pct": 15.5
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.8,
+          "pfront_acc": 96.3,
+          "mae_deg": 11.0,
+          "size_err_median_lwh": [
+            0.088,
+            0.063,
+            0.063
+          ],
+          "size_ok_pct": 10.8
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 8.3,
+          "pfront_acc": 91.5,
+          "mae_deg": 18.1,
+          "size_err_median_lwh": [
+            0.052,
+            0.061,
+            0.07
+          ],
+          "size_ok_pct": 8.7
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 42.1,
+          "pfront_acc": 57.8,
+          "mae_deg": 75.7,
+          "size_err_median_lwh": [
+            0.112,
+            0.071,
+            0.065
+          ],
+          "size_ok_pct": 4.8
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 27.6,
+          "pfront_acc": 73.7,
+          "mae_deg": 53.0,
+          "size_err_median_lwh": [
+            0.178,
+            0.171,
+            0.122
+          ],
+          "size_ok_pct": 1.1
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 12.2,
+          "pfront_acc": 87.7,
+          "mae_deg": 29.7,
+          "size_err_median_lwh": [
+            0.075,
+            0.118,
+            0.062
+          ],
+          "size_ok_pct": 23.0
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 18.5,
+          "pfront_acc": 81.4,
+          "mae_deg": 42.1,
+          "size_err_median_lwh": [
+            0.074,
+            0.177,
+            0.085
+          ],
+          "size_ok_pct": 14.8
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 14.0,
+          "pfront_acc": 85.8,
+          "mae_deg": 38.0,
+          "size_err_median_lwh": [
+            0.11,
+            0.099,
+            0.047
+          ],
+          "size_ok_pct": 20.6
+        }
+      },
+      "lr": 0.0002213404442820748
+    },
+    {
+      "epoch": 5,
+      "train_loss": 2.4357066412640225,
+      "val_loss": 2.7505701483808798,
+      "val_mae_deg": 20.86302660500628,
+      "val_flip_pct": 8.482595471443055,
+      "val_pfront_acc": 91.54324791761923,
+      "val_size_err": 0.05866837501525879,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 4.7,
+          "pfront_acc": 95.3,
+          "mae_deg": 12.0,
+          "size_err_median_lwh": [
+            0.046,
+            0.051,
+            0.052
+          ],
+          "size_ok_pct": 16.0
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 4.3,
+          "pfront_acc": 95.7,
+          "mae_deg": 11.8,
+          "size_err_median_lwh": [
+            0.082,
+            0.067,
+            0.062
+          ],
+          "size_ok_pct": 10.1
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 7.2,
+          "pfront_acc": 92.6,
+          "mae_deg": 16.3,
+          "size_err_median_lwh": [
+            0.046,
+            0.061,
+            0.067
+          ],
+          "size_ok_pct": 11.7
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 39.4,
+          "pfront_acc": 61.4,
+          "mae_deg": 71.5,
+          "size_err_median_lwh": [
+            0.106,
+            0.068,
+            0.063
+          ],
+          "size_ok_pct": 4.2
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 28.5,
+          "pfront_acc": 71.6,
+          "mae_deg": 55.4,
+          "size_err_median_lwh": [
+            0.186,
+            0.172,
+            0.115
+          ],
+          "size_ok_pct": 1.3
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 9.6,
+          "pfront_acc": 90.4,
+          "mae_deg": 25.0,
+          "size_err_median_lwh": [
+            0.081,
+            0.116,
+            0.061
+          ],
+          "size_ok_pct": 24.4
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 16.6,
+          "pfront_acc": 82.7,
+          "mae_deg": 37.5,
+          "size_err_median_lwh": [
+            0.077,
+            0.162,
+            0.074
+          ],
+          "size_ok_pct": 19.6
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 14.1,
+          "pfront_acc": 86.0,
+          "mae_deg": 37.0,
+          "size_err_median_lwh": [
+            0.11,
+            0.097,
+            0.047
+          ],
+          "size_ok_pct": 21.1
+        }
+      },
+      "lr": 0.00020624148218660105
+    },
+    {
+      "epoch": 6,
+      "train_loss": 2.3852957041020604,
+      "val_loss": 2.7395232752495007,
+      "val_mae_deg": 20.45379445739143,
+      "val_flip_pct": 8.200306144762738,
+      "val_pfront_acc": 91.76589865415582,
+      "val_size_err": 0.05867624282836914,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 4.6,
+          "pfront_acc": 95.4,
+          "mae_deg": 11.6,
+          "size_err_median_lwh": [
+            0.045,
+            0.051,
+            0.052
+          ],
+          "size_ok_pct": 16.6
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.9,
+          "pfront_acc": 96.1,
+          "mae_deg": 11.1,
+          "size_err_median_lwh": [
+            0.086,
+            0.068,
+            0.061
+          ],
+          "size_ok_pct": 9.0
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 7.8,
+          "pfront_acc": 92.1,
+          "mae_deg": 17.0,
+          "size_err_median_lwh": [
+            0.044,
+            0.06,
+            0.069
+          ],
+          "size_ok_pct": 9.1
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 42.7,
+          "pfront_acc": 57.5,
+          "mae_deg": 77.1,
+          "size_err_median_lwh": [
+            0.135,
+            0.068,
+            0.063
+          ],
+          "size_ok_pct": 2.2
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 27.9,
+          "pfront_acc": 72.8,
+          "mae_deg": 53.8,
+          "size_err_median_lwh": [
+            0.197,
+            0.161,
+            0.119
+          ],
+          "size_ok_pct": 1.1
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 10.7,
+          "pfront_acc": 88.5,
+          "mae_deg": 26.9,
+          "size_err_median_lwh": [
+            0.072,
+            0.113,
+            0.059
+          ],
+          "size_ok_pct": 25.5
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 16.3,
+          "pfront_acc": 83.6,
+          "mae_deg": 36.9,
+          "size_err_median_lwh": [
+            0.084,
+            0.151,
+            0.073
+          ],
+          "size_ok_pct": 17.4
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 13.1,
+          "pfront_acc": 86.7,
+          "mae_deg": 36.1,
+          "size_err_median_lwh": [
+            0.109,
+            0.102,
+            0.047
+          ],
+          "size_ok_pct": 20.6
+        }
+      },
+      "lr": 0.00018874999999999998
+    },
+    {
+      "epoch": 7,
+      "train_loss": 2.345564625255621,
+      "val_loss": 2.7280565675745154,
+      "val_mae_deg": 20.149863497443736,
+      "val_flip_pct": 8.069101246446534,
+      "val_pfront_acc": 91.84740472735224,
+      "val_size_err": 0.057852089405059814,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 4.2,
+          "pfront_acc": 95.7,
+          "mae_deg": 11.0,
+          "size_err_median_lwh": [
+            0.046,
+            0.05,
+            0.051
+          ],
+          "size_ok_pct": 17.6
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 4.2,
+          "pfront_acc": 95.7,
+          "mae_deg": 11.6,
+          "size_err_median_lwh": [
+            0.081,
+            0.069,
+            0.063
+          ],
+          "size_ok_pct": 8.2
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.1,
+          "pfront_acc": 93.8,
+          "mae_deg": 13.9,
+          "size_err_median_lwh": [
+            0.049,
+            0.056,
+            0.057
+          ],
+          "size_ok_pct": 16.2
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 42.4,
+          "pfront_acc": 57.8,
+          "mae_deg": 75.9,
+          "size_err_median_lwh": [
+            0.108,
+            0.069,
+            0.066
+          ],
+          "size_ok_pct": 3.8
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 27.9,
+          "pfront_acc": 72.3,
+          "mae_deg": 54.0,
+          "size_err_median_lwh": [
+            0.176,
+            0.162,
+            0.117
+          ],
+          "size_ok_pct": 1.0
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 10.3,
+          "pfront_acc": 89.6,
+          "mae_deg": 26.5,
+          "size_err_median_lwh": [
+            0.079,
+            0.11,
+            0.054
+          ],
+          "size_ok_pct": 23.8
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 20.3,
+          "pfront_acc": 79.7,
+          "mae_deg": 44.0,
+          "size_err_median_lwh": [
+            0.075,
+            0.147,
+            0.071
+          ],
+          "size_ok_pct": 20.5
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 13.3,
+          "pfront_acc": 86.5,
+          "mae_deg": 36.3,
+          "size_err_median_lwh": [
+            0.109,
+            0.097,
+            0.047
+          ],
+          "size_ok_pct": 22.6
+        }
+      },
+      "lr": 0.00016939746755739442
+    },
+    {
+      "epoch": 8,
+      "train_loss": 2.311503292458832,
+      "val_loss": 2.7313378559151276,
+      "val_mae_deg": 19.63349805051985,
+      "val_flip_pct": 7.758980577699143,
+      "val_pfront_acc": 92.22312784525774,
+      "val_size_err": 0.05738365650177002,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 4.2,
+          "pfront_acc": 95.9,
+          "mae_deg": 10.7,
+          "size_err_median_lwh": [
+            0.046,
+            0.05,
+            0.05
+          ],
+          "size_ok_pct": 17.1
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 4.2,
+          "pfront_acc": 95.9,
+          "mae_deg": 11.0,
+          "size_err_median_lwh": [
+            0.078,
+            0.065,
+            0.059
+          ],
+          "size_ok_pct": 9.7
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.8,
+          "pfront_acc": 93.0,
+          "mae_deg": 14.9,
+          "size_err_median_lwh": [
+            0.047,
+            0.054,
+            0.058
+          ],
+          "size_ok_pct": 15.9
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 41.1,
+          "pfront_acc": 59.3,
+          "mae_deg": 75.4,
+          "size_err_median_lwh": [
+            0.103,
+            0.068,
+            0.065
+          ],
+          "size_ok_pct": 5.7
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 26.3,
+          "pfront_acc": 74.2,
+          "mae_deg": 52.4,
+          "size_err_median_lwh": [
+            0.175,
+            0.173,
+            0.107
+          ],
+          "size_ok_pct": 1.1
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 9.5,
+          "pfront_acc": 90.2,
+          "mae_deg": 24.8,
+          "size_err_median_lwh": [
+            0.07,
+            0.109,
+            0.055
+          ],
+          "size_ok_pct": 27.3
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 14.1,
+          "pfront_acc": 86.4,
+          "mae_deg": 34.5,
+          "size_err_median_lwh": [
+            0.096,
+            0.149,
+            0.076
+          ],
+          "size_ok_pct": 16.9
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 12.7,
+          "pfront_acc": 87.0,
+          "mae_deg": 35.6,
+          "size_err_median_lwh": [
+            0.11,
+            0.099,
+            0.047
+          ],
+          "size_ok_pct": 21.9
+        }
+      },
+      "lr": 0.00014877190176419897
+    },
+    {
+      "epoch": 9,
+      "train_loss": 2.2798981167328587,
+      "val_loss": 2.753194667361109,
+      "val_mae_deg": 20.16857159215033,
+      "val_flip_pct": 8.176450708705246,
+      "val_pfront_acc": 91.8155974792756,
+      "val_size_err": 0.05639082193374634,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 4.6,
+          "pfront_acc": 95.4,
+          "mae_deg": 11.5,
+          "size_err_median_lwh": [
+            0.044,
+            0.049,
+            0.05
+          ],
+          "size_ok_pct": 17.8
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.7,
+          "pfront_acc": 96.4,
+          "mae_deg": 10.5,
+          "size_err_median_lwh": [
+            0.081,
+            0.07,
+            0.058
+          ],
+          "size_ok_pct": 9.2
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 7.4,
+          "pfront_acc": 92.7,
+          "mae_deg": 16.2,
+          "size_err_median_lwh": [
+            0.037,
+            0.054,
+            0.06
+          ],
+          "size_ok_pct": 13.3
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 43.5,
+          "pfront_acc": 57.1,
+          "mae_deg": 77.9,
+          "size_err_median_lwh": [
+            0.101,
+            0.07,
+            0.061
+          ],
+          "size_ok_pct": 6.1
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 24.6,
+          "pfront_acc": 75.5,
+          "mae_deg": 50.8,
+          "size_err_median_lwh": [
+            0.174,
+            0.165,
+            0.104
+          ],
+          "size_ok_pct": 2.2
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 10.0,
+          "pfront_acc": 90.1,
+          "mae_deg": 25.7,
+          "size_err_median_lwh": [
+            0.067,
+            0.109,
+            0.054
+          ],
+          "size_ok_pct": 24.9
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 15.9,
+          "pfront_acc": 83.9,
+          "mae_deg": 37.4,
+          "size_err_median_lwh": [
+            0.074,
+            0.154,
+            0.071
+          ],
+          "size_ok_pct": 20.0
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 13.2,
+          "pfront_acc": 86.6,
+          "mae_deg": 35.7,
+          "size_err_median_lwh": [
+            0.108,
+            0.096,
+            0.045
+          ],
+          "size_ok_pct": 22.5
+        }
+      },
+      "lr": 0.00012749999999999998
+    },
+    {
+      "epoch": 10,
+      "train_loss": 2.2524112685091175,
+      "val_loss": 2.7484209561711035,
+      "val_mae_deg": 19.62562090127639,
+      "val_flip_pct": 7.882233663996183,
+      "val_pfront_acc": 91.9686698606445,
+      "val_size_err": 0.055951833724975586,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 4.2,
+          "pfront_acc": 95.8,
+          "mae_deg": 10.6,
+          "size_err_median_lwh": [
+            0.044,
+            0.049,
+            0.049
+          ],
+          "size_ok_pct": 18.4
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 4.1,
+          "pfront_acc": 95.9,
+          "mae_deg": 11.0,
+          "size_err_median_lwh": [
+            0.076,
+            0.069,
+            0.056
+          ],
+          "size_ok_pct": 10.1
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 5.8,
+          "pfront_acc": 93.9,
+          "mae_deg": 13.9,
+          "size_err_median_lwh": [
+            0.043,
+            0.055,
+            0.056
+          ],
+          "size_ok_pct": 13.9
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 43.2,
+          "pfront_acc": 56.7,
+          "mae_deg": 77.8,
+          "size_err_median_lwh": [
+            0.11,
+            0.071,
+            0.054
+          ],
+          "size_ok_pct": 5.8
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 26.2,
+          "pfront_acc": 73.8,
+          "mae_deg": 52.4,
+          "size_err_median_lwh": [
+            0.172,
+            0.154,
+            0.107
+          ],
+          "size_ok_pct": 1.5
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 10.2,
+          "pfront_acc": 89.7,
+          "mae_deg": 25.2,
+          "size_err_median_lwh": [
+            0.074,
+            0.109,
+            0.057
+          ],
+          "size_ok_pct": 26.3
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 15.9,
+          "pfront_acc": 83.7,
+          "mae_deg": 37.5,
+          "size_err_median_lwh": [
+            0.08,
+            0.156,
+            0.076
+          ],
+          "size_ok_pct": 17.4
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 13.0,
+          "pfront_acc": 86.6,
+          "mae_deg": 35.6,
+          "size_err_median_lwh": [
+            0.11,
+            0.099,
+            0.045
+          ],
+          "size_ok_pct": 21.7
+        }
+      },
+      "lr": 0.00010622809823580102
+    },
+    {
+      "epoch": 11,
+      "train_loss": 2.2251305113172837,
+      "val_loss": 2.7379194649342957,
+      "val_mae_deg": 19.217842736703105,
+      "val_flip_pct": 7.663558833469176,
+      "val_pfront_acc": 92.21517603323858,
+      "val_size_err": 0.05576324462890625,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 4.1,
+          "pfront_acc": 95.9,
+          "mae_deg": 10.4,
+          "size_err_median_lwh": [
+            0.044,
+            0.049,
+            0.048
+          ],
+          "size_ok_pct": 18.6
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.6,
+          "pfront_acc": 96.4,
+          "mae_deg": 10.3,
+          "size_err_median_lwh": [
+            0.079,
+            0.067,
+            0.053
+          ],
+          "size_ok_pct": 10.6
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.0,
+          "pfront_acc": 93.5,
+          "mae_deg": 14.2,
+          "size_err_median_lwh": [
+            0.046,
+            0.058,
+            0.055
+          ],
+          "size_ok_pct": 15.8
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 40.2,
+          "pfront_acc": 60.2,
+          "mae_deg": 74.0,
+          "size_err_median_lwh": [
+            0.107,
+            0.067,
+            0.055
+          ],
+          "size_ok_pct": 4.7
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 25.4,
+          "pfront_acc": 73.9,
+          "mae_deg": 52.4,
+          "size_err_median_lwh": [
+            0.175,
+            0.153,
+            0.112
+          ],
+          "size_ok_pct": 2.1
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 9.3,
+          "pfront_acc": 90.5,
+          "mae_deg": 24.5,
+          "size_err_median_lwh": [
+            0.063,
+            0.119,
+            0.056
+          ],
+          "size_ok_pct": 22.8
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 15.9,
+          "pfront_acc": 83.7,
+          "mae_deg": 36.9,
+          "size_err_median_lwh": [
+            0.08,
+            0.157,
+            0.074
+          ],
+          "size_ok_pct": 19.1
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 12.9,
+          "pfront_acc": 86.8,
+          "mae_deg": 35.1,
+          "size_err_median_lwh": [
+            0.107,
+            0.099,
+            0.046
+          ],
+          "size_ok_pct": 21.9
+        }
+      },
+      "lr": 8.56025324426056e-05
+    },
+    {
+      "epoch": 12,
+      "train_loss": 2.20378583441874,
+      "val_loss": 2.7467726584013343,
+      "val_mae_deg": 19.242700203191323,
+      "val_flip_pct": 7.67151064548834,
+      "val_pfront_acc": 92.20324831520983,
+      "val_size_err": 0.055406928062438965,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 4.0,
+          "pfront_acc": 95.9,
+          "mae_deg": 10.3,
+          "size_err_median_lwh": [
+            0.044,
+            0.049,
+            0.047
+          ],
+          "size_ok_pct": 19.1
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.6,
+          "pfront_acc": 96.3,
+          "mae_deg": 10.3,
+          "size_err_median_lwh": [
+            0.075,
+            0.064,
+            0.052
+          ],
+          "size_ok_pct": 11.2
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.2,
+          "pfront_acc": 93.7,
+          "mae_deg": 13.9,
+          "size_err_median_lwh": [
+            0.048,
+            0.059,
+            0.049
+          ],
+          "size_ok_pct": 17.2
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 42.9,
+          "pfront_acc": 57.6,
+          "mae_deg": 76.5,
+          "size_err_median_lwh": [
+            0.099,
+            0.069,
+            0.055
+          ],
+          "size_ok_pct": 6.0
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 27.1,
+          "pfront_acc": 72.6,
+          "mae_deg": 55.1,
+          "size_err_median_lwh": [
+            0.172,
+            0.169,
+            0.113
+          ],
+          "size_ok_pct": 1.4
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 8.6,
+          "pfront_acc": 91.1,
+          "mae_deg": 24.3,
+          "size_err_median_lwh": [
+            0.073,
+            0.113,
+            0.059
+          ],
+          "size_ok_pct": 24.1
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 16.3,
+          "pfront_acc": 83.6,
+          "mae_deg": 38.2,
+          "size_err_median_lwh": [
+            0.088,
+            0.161,
+            0.073
+          ],
+          "size_ok_pct": 17.6
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 12.7,
+          "pfront_acc": 87.0,
+          "mae_deg": 35.0,
+          "size_err_median_lwh": [
+            0.107,
+            0.098,
+            0.045
+          ],
+          "size_ok_pct": 23.4
+        }
+      },
+      "lr": 6.625000000000001e-05
+    },
+    {
+      "epoch": 13,
+      "train_loss": 2.1847905024981045,
+      "val_loss": 2.745454285955671,
+      "val_mae_deg": 18.80728599992243,
+      "val_flip_pct": 7.432956284913425,
+      "val_pfront_acc": 92.49746535991889,
+      "val_size_err": 0.05478769540786743,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 3.8,
+          "pfront_acc": 96.1,
+          "mae_deg": 9.8,
+          "size_err_median_lwh": [
+            0.043,
+            0.048,
+            0.047
+          ],
+          "size_ok_pct": 19.7
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.6,
+          "pfront_acc": 96.5,
+          "mae_deg": 10.0,
+          "size_err_median_lwh": [
+            0.074,
+            0.065,
+            0.051
+          ],
+          "size_ok_pct": 11.0
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.5,
+          "pfront_acc": 93.5,
+          "mae_deg": 14.4,
+          "size_err_median_lwh": [
+            0.041,
+            0.057,
+            0.051
+          ],
+          "size_ok_pct": 18.0
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 43.3,
+          "pfront_acc": 57.1,
+          "mae_deg": 78.3,
+          "size_err_median_lwh": [
+            0.101,
+            0.067,
+            0.055
+          ],
+          "size_ok_pct": 6.6
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 26.1,
+          "pfront_acc": 73.9,
+          "mae_deg": 52.8,
+          "size_err_median_lwh": [
+            0.164,
+            0.161,
+            0.107
+          ],
+          "size_ok_pct": 1.6
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 8.4,
+          "pfront_acc": 91.5,
+          "mae_deg": 23.0,
+          "size_err_median_lwh": [
+            0.071,
+            0.115,
+            0.054
+          ],
+          "size_ok_pct": 24.8
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 15.6,
+          "pfront_acc": 84.4,
+          "mae_deg": 37.0,
+          "size_err_median_lwh": [
+            0.078,
+            0.156,
+            0.077
+          ],
+          "size_ok_pct": 18.3
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 12.3,
+          "pfront_acc": 87.5,
+          "mae_deg": 34.4,
+          "size_err_median_lwh": [
+            0.109,
+            0.098,
+            0.045
+          ],
+          "size_ok_pct": 23.2
+        }
+      },
+      "lr": 4.875851781339891e-05
+    },
+    {
+      "epoch": 14,
+      "train_loss": 2.1691551529298163,
+      "val_loss": 2.75449427009234,
+      "val_mae_deg": 18.843917777980117,
+      "val_flip_pct": 7.5860286662823295,
+      "val_pfront_acc": 92.35234479056915,
+      "val_size_err": 0.0548933744430542,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 3.7,
+          "pfront_acc": 96.3,
+          "mae_deg": 9.5,
+          "size_err_median_lwh": [
+            0.043,
+            0.048,
+            0.047
+          ],
+          "size_ok_pct": 19.6
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.4,
+          "pfront_acc": 96.6,
+          "mae_deg": 9.8,
+          "size_err_median_lwh": [
+            0.074,
+            0.066,
+            0.052
+          ],
+          "size_ok_pct": 10.6
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.4,
+          "pfront_acc": 93.8,
+          "mae_deg": 14.0,
+          "size_err_median_lwh": [
+            0.044,
+            0.06,
+            0.054
+          ],
+          "size_ok_pct": 15.6
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 43.0,
+          "pfront_acc": 57.0,
+          "mae_deg": 77.7,
+          "size_err_median_lwh": [
+            0.097,
+            0.067,
+            0.06
+          ],
+          "size_ok_pct": 6.5
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 26.8,
+          "pfront_acc": 73.1,
+          "mae_deg": 52.4,
+          "size_err_median_lwh": [
+            0.169,
+            0.162,
+            0.105
+          ],
+          "size_ok_pct": 2.2
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 9.1,
+          "pfront_acc": 90.9,
+          "mae_deg": 23.9,
+          "size_err_median_lwh": [
+            0.071,
+            0.112,
+            0.055
+          ],
+          "size_ok_pct": 23.8
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 16.4,
+          "pfront_acc": 82.7,
+          "mae_deg": 38.2,
+          "size_err_median_lwh": [
+            0.08,
+            0.156,
+            0.072
+          ],
+          "size_ok_pct": 16.3
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 13.1,
+          "pfront_acc": 86.7,
+          "mae_deg": 35.3,
+          "size_err_median_lwh": [
+            0.107,
+            0.098,
+            0.046
+          ],
+          "size_ok_pct": 22.3
+        }
+      },
+      "lr": 3.36595557179252e-05
+    },
+    {
+      "epoch": 15,
+      "train_loss": 2.1560547961171266,
+      "val_loss": 2.7532936619017936,
+      "val_mae_deg": 18.6016478004172,
+      "val_flip_pct": 7.432956284913425,
+      "val_pfront_acc": 92.52132079597638,
+      "val_size_err": 0.054554104804992676,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 3.7,
+          "pfront_acc": 96.3,
+          "mae_deg": 9.4,
+          "size_err_median_lwh": [
+            0.043,
+            0.048,
+            0.046
+          ],
+          "size_ok_pct": 20.0
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.5,
+          "pfront_acc": 96.5,
+          "mae_deg": 9.8,
+          "size_err_median_lwh": [
+            0.077,
+            0.065,
+            0.052
+          ],
+          "size_ok_pct": 10.8
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.1,
+          "pfront_acc": 93.9,
+          "mae_deg": 13.6,
+          "size_err_median_lwh": [
+            0.044,
+            0.058,
+            0.056
+          ],
+          "size_ok_pct": 15.3
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 42.8,
+          "pfront_acc": 57.2,
+          "mae_deg": 77.6,
+          "size_err_median_lwh": [
+            0.109,
+            0.07,
+            0.056
+          ],
+          "size_ok_pct": 4.8
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 26.2,
+          "pfront_acc": 74.1,
+          "mae_deg": 52.7,
+          "size_err_median_lwh": [
+            0.181,
+            0.162,
+            0.107
+          ],
+          "size_ok_pct": 1.7
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 8.7,
+          "pfront_acc": 91.4,
+          "mae_deg": 23.3,
+          "size_err_median_lwh": [
+            0.073,
+            0.109,
+            0.056
+          ],
+          "size_ok_pct": 24.3
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 15.4,
+          "pfront_acc": 84.4,
+          "mae_deg": 36.0,
+          "size_err_median_lwh": [
+            0.079,
+            0.16,
+            0.071
+          ],
+          "size_ok_pct": 18.5
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 12.8,
+          "pfront_acc": 87.0,
+          "mae_deg": 34.8,
+          "size_err_median_lwh": [
+            0.107,
+            0.097,
+            0.045
+          ],
+          "size_ok_pct": 23.1
+        }
+      },
+      "lr": 2.141188803640628e-05
+    },
+    {
+      "epoch": 16,
+      "train_loss": 2.1465190876821043,
+      "val_loss": 2.750553150467461,
+      "val_mae_deg": 18.423848307796675,
+      "val_flip_pct": 7.343498399697832,
+      "val_pfront_acc": 92.59885096316323,
+      "val_size_err": 0.054222702980041504,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 3.7,
+          "pfront_acc": 96.3,
+          "mae_deg": 9.4,
+          "size_err_median_lwh": [
+            0.043,
+            0.048,
+            0.046
+          ],
+          "size_ok_pct": 20.3
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.4,
+          "pfront_acc": 96.7,
+          "mae_deg": 9.5,
+          "size_err_median_lwh": [
+            0.076,
+            0.066,
+            0.051
+          ],
+          "size_ok_pct": 11.2
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.3,
+          "pfront_acc": 93.8,
+          "mae_deg": 13.7,
+          "size_err_median_lwh": [
+            0.041,
+            0.06,
+            0.056
+          ],
+          "size_ok_pct": 15.7
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 42.7,
+          "pfront_acc": 58.7,
+          "mae_deg": 76.6,
+          "size_err_median_lwh": [
+            0.102,
+            0.066,
+            0.054
+          ],
+          "size_ok_pct": 7.2
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 26.8,
+          "pfront_acc": 73.2,
+          "mae_deg": 52.1,
+          "size_err_median_lwh": [
+            0.174,
+            0.167,
+            0.108
+          ],
+          "size_ok_pct": 1.4
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 8.5,
+          "pfront_acc": 91.2,
+          "mae_deg": 23.5,
+          "size_err_median_lwh": [
+            0.073,
+            0.114,
+            0.056
+          ],
+          "size_ok_pct": 23.9
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 16.8,
+          "pfront_acc": 83.7,
+          "mae_deg": 37.7,
+          "size_err_median_lwh": [
+            0.077,
+            0.163,
+            0.072
+          ],
+          "size_ok_pct": 18.6
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 12.2,
+          "pfront_acc": 87.5,
+          "mae_deg": 34.2,
+          "size_err_median_lwh": [
+            0.107,
+            0.097,
+            0.046
+          ],
+          "size_ok_pct": 22.7
+        }
+      },
+      "lr": 1.2387653953726228e-05
+    },
+    {
+      "epoch": 17,
+      "train_loss": 2.1401570967048595,
+      "val_loss": 2.759193804058327,
+      "val_mae_deg": 18.442751510204456,
+      "val_flip_pct": 7.32163091664513,
+      "val_pfront_acc": 92.63662207025426,
+      "val_size_err": 0.054238200187683105,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 3.7,
+          "pfront_acc": 96.3,
+          "mae_deg": 9.4,
+          "size_err_median_lwh": [
+            0.043,
+            0.047,
+            0.046
+          ],
+          "size_ok_pct": 20.5
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.2,
+          "pfront_acc": 96.7,
+          "mae_deg": 9.4,
+          "size_err_median_lwh": [
+            0.075,
+            0.066,
+            0.05
+          ],
+          "size_ok_pct": 11.6
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.0,
+          "pfront_acc": 94.0,
+          "mae_deg": 13.4,
+          "size_err_median_lwh": [
+            0.041,
+            0.059,
+            0.054
+          ],
+          "size_ok_pct": 15.6
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 44.1,
+          "pfront_acc": 56.8,
+          "mae_deg": 78.5,
+          "size_err_median_lwh": [
+            0.103,
+            0.066,
+            0.055
+          ],
+          "size_ok_pct": 6.7
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 26.5,
+          "pfront_acc": 73.3,
+          "mae_deg": 52.7,
+          "size_err_median_lwh": [
+            0.171,
+            0.164,
+            0.108
+          ],
+          "size_ok_pct": 1.6
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 8.3,
+          "pfront_acc": 91.5,
+          "mae_deg": 23.1,
+          "size_err_median_lwh": [
+            0.074,
+            0.112,
+            0.057
+          ],
+          "size_ok_pct": 22.6
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 15.8,
+          "pfront_acc": 84.4,
+          "mae_deg": 36.5,
+          "size_err_median_lwh": [
+            0.085,
+            0.155,
+            0.072
+          ],
+          "size_ok_pct": 16.9
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 12.3,
+          "pfront_acc": 87.6,
+          "mae_deg": 34.3,
+          "size_err_median_lwh": [
+            0.107,
+            0.097,
+            0.045
+          ],
+          "size_ok_pct": 22.7
+        }
+      },
+      "lr": 6.8610502560045175e-06
+    },
+    {
+      "epoch": 18,
+      "train_loss": 2.136568085403199,
+      "val_loss": 2.7522450086429036,
+      "val_mae_deg": 18.386672494525058,
+      "val_flip_pct": 7.313679104625967,
+      "val_pfront_acc": 92.6068027751824,
+      "val_size_err": 0.05412125587463379,
+      "per_class": {
+        "car": {
+          "n": 29573,
+          "flip_pct": 3.6,
+          "pfront_acc": 96.4,
+          "mae_deg": 9.3,
+          "size_err_median_lwh": [
+            0.043,
+            0.047,
+            0.046
+          ],
+          "size_ok_pct": 20.5
+        },
+        "truck": {
+          "n": 3872,
+          "flip_pct": 3.2,
+          "pfront_acc": 96.7,
+          "mae_deg": 9.4,
+          "size_err_median_lwh": [
+            0.074,
+            0.066,
+            0.05
+          ],
+          "size_ok_pct": 12.0
+        },
+        "bus": {
+          "n": 1032,
+          "flip_pct": 6.0,
+          "pfront_acc": 94.2,
+          "mae_deg": 13.5,
+          "size_err_median_lwh": [
+            0.041,
+            0.058,
+            0.054
+          ],
+          "size_ok_pct": 16.3
+        },
+        "trailer": {
+          "n": 1043,
+          "flip_pct": 42.7,
+          "pfront_acc": 58.0,
+          "mae_deg": 76.2,
+          "size_err_median_lwh": [
+            0.102,
+            0.066,
+            0.052
+          ],
+          "size_ok_pct": 6.6
+        },
+        "construction_vehicle": {
+          "n": 1110,
+          "flip_pct": 26.6,
+          "pfront_acc": 73.2,
+          "mae_deg": 52.8,
+          "size_err_median_lwh": [
+            0.175,
+            0.164,
+            0.106
+          ],
+          "size_ok_pct": 1.6
+        },
+        "motorcycle": {
+          "n": 940,
+          "flip_pct": 8.6,
+          "pfront_acc": 91.0,
+          "mae_deg": 23.7,
+          "size_err_median_lwh": [
+            0.075,
+            0.113,
+            0.056
+          ],
+          "size_ok_pct": 22.6
+        },
+        "bicycle": {
+          "n": 596,
+          "flip_pct": 16.3,
+          "pfront_acc": 83.7,
+          "mae_deg": 36.8,
+          "size_err_median_lwh": [
+            0.081,
+            0.153,
+            0.071
+          ],
+          "size_ok_pct": 18.0
+        },
+        "pedestrian": {
+          "n": 12137,
+          "flip_pct": 12.4,
+          "pfront_acc": 87.4,
+          "mae_deg": 34.4,
+          "size_err_median_lwh": [
+            0.106,
+            0.097,
+            0.045
+          ],
+          "size_ok_pct": 22.9
+        }
+      },
+      "lr": 5e-06
+    }
+  ],
+  "onnx_size_mb": 107.03,
+  "cpu_ms_per_crop": 11.661
+}

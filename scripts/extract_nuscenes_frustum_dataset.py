@@ -14,6 +14,9 @@ Produces two compact, leak-free datasets ready for Colab A100/T4 or local traini
 
 Strict zero-leakage guarantee:
 - ``MINI_VAL_SCENES`` (``scene-0103``, ``scene-0916``) are NEVER written to any ``train`` split.
+- ``--holdout-scenes-file`` (one scene name per line) keeps an evaluation set out of BOTH splits, together with every
+  other scene of the same drives (nuScenes logs): a parked car can show up again in the next scene of a drive. The
+  train / early-stopping split is then made by drive too. ``split_scenes.json`` records what went where.
 - Works seamlessly on partial ``v1.0-trainval`` downloads (``--skip-missing`` skips unloaded blobs).
 """
 
@@ -44,7 +47,7 @@ from app.modules.lidar_3d.frustum_pointnet import (
     lidar_to_frustum_box7,
 )
 from app.modules.lidar_3d.heading_2d_model import (
-    HEADING_CLASS_TO_IDX,
+    HEADING_SIZE_CLASS_TO_IDX,
     INPUT_SIZE,
     letterbox_rgb,
 )
@@ -160,6 +163,36 @@ def _split_scenes(ds: NuScenesMini, version: str, val_ratio: float) -> Tuple[Lis
     return tr, va
 
 
+def split_scenes_by_drive(
+    log_of_scene: Dict[str, str], holdout: Sequence[str], val_ratio: float
+) -> Tuple[List[str], List[str], List[str]]:
+    """``(train, val, left out)`` scene names, with whole drives (logs) kept together.
+
+    A drive with any ``holdout`` scene is left out of train and val. Raises on an unknown scene name, so that a typo
+    cannot silently let an evaluation scene into the training data.
+    """
+    unknown = sorted(set(holdout) - set(log_of_scene))
+    if unknown:
+        raise ValueError(f"Hold-out scenes not in this dataset: {unknown[:5]} ({len(unknown)} in total)")
+    held_logs = {log_of_scene[s] for s in holdout}
+    train: List[str] = []
+    val: List[str] = []
+    left_out: List[str] = []
+    for s in sorted(log_of_scene):
+        log = log_of_scene[s]
+        if log in held_logs:
+            left_out.append(s)
+            continue
+        h = int(hashlib.md5(log.encode("utf-8")).hexdigest()[:8], 16) / float(0xFFFFFFFF)
+        (val if h < val_ratio else train).append(s)
+    return train, val, left_out
+
+
+def _read_scene_list(path: str) -> List[str]:
+    names = [ln.split("#")[0].strip() for ln in Path(path).expanduser().read_text(encoding="utf-8").splitlines()]
+    return [n for n in names if n]
+
+
 class _ShardWriter:
     def __init__(self, out_dir: Path, prefix: str, shard_size: int = 8192, *, append: bool = False) -> None:
         self.out_dir = out_dir
@@ -260,7 +293,25 @@ def extract_dataset(args: argparse.Namespace) -> Dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     cache_dir = Path(args.det2d_cache_dir).expanduser().resolve() if args.det2d_cache_dir else None
 
-    train_scenes, val_scenes = _split_scenes(ds, args.version, args.val_ratio)
+    if args.holdout_scenes_file:
+        log_file = {
+            row["token"]: row["logfile"]
+            for row in json.loads((Path(args.dataroot) / args.version / "log.json").read_text(encoding="utf-8"))
+        }
+        log_of_scene = {name: log_file[row["log_token"]] for name, row in ds.scenes_by_name.items()}
+        holdout = sorted(set(_read_scene_list(args.holdout_scenes_file)) | (FORBIDDEN_TRAIN_SCENES & set(log_of_scene)))
+        train_scenes, val_scenes, left_out = split_scenes_by_drive(log_of_scene, holdout, args.val_ratio)
+        (out_dir / "split_scenes.json").write_text(
+            json.dumps({"holdout": holdout, "left_out": left_out, "train": train_scenes, "val": val_scenes}, indent=1),
+            encoding="utf-8",
+        )
+        print(
+            f"Split by drive: train {len(train_scenes)} / val {len(val_scenes)} scenes; "
+            f"{len(holdout)} held out, {len(left_out) - len(holdout)} more left out for sharing their drives",
+            flush=True,
+        )
+    else:
+        train_scenes, val_scenes = _split_scenes(ds, args.version, args.val_ratio)
     if args.max_scenes > 0:
         train_scenes = train_scenes[: args.max_scenes]
         val_scenes = val_scenes[: max(1, min(len(val_scenes), args.max_scenes))]
@@ -298,7 +349,7 @@ def extract_dataset(args: argparse.Namespace) -> Dict[str, Any]:
         h_crop_dir = out_dir / "heading_crops" / split_name
         h_manifest_path = out_dir / f"heading_{split_name}{wtag}.jsonl"
         h_records: List[Dict[str, Any]] = []
-        h_class_counts: Dict[str, int] = {c: 0 for c in HEADING_CLASS_TO_IDX}
+        h_class_counts: Dict[str, int] = {c: 0 for c in HEADING_SIZE_CLASS_TO_IDX}
         if args.extract_heading:
             h_crop_dir.mkdir(parents=True, exist_ok=True)
 
@@ -443,7 +494,7 @@ def extract_dataset(args: argparse.Namespace) -> Dict[str, Any]:
                 if args.extract_heading:
                     for g_i, gt in enumerate(gts):
                         cls_type = str(gt["category"])
-                        h_cls_idx = HEADING_CLASS_TO_IDX.get(cls_type, -1)
+                        h_cls_idx = HEADING_SIZE_CLASS_TO_IDX.get(cls_type, -1)
                         if h_cls_idx < 0:
                             continue
                         vis_tok = str(gt.get("visibility_token") or "")
@@ -480,6 +531,8 @@ def extract_dataset(args: argparse.Namespace) -> Dict[str, Any]:
                                 "cls_type": cls_type,
                                 "cls_idx": h_cls_idx,
                                 "alloc_rad": round(float(wrap_angle(alloc)), 6),
+                                "lwh": [round(float(v), 3) for v in box7[3:6]],
+                                "instance": str(gt.get("instance_token") or ""),
                                 "dist_m": round(dist_m, 2),
                                 "vis": round(float(vis), 3),
                             }
@@ -532,6 +585,10 @@ def main() -> None:
     p.add_argument("--out-dir", type=str, required=True)
     p.add_argument("--split", type=str, default="both", choices=["train", "val", "both"])
     p.add_argument("--val-ratio", type=float, default=0.10)
+    p.add_argument(
+        "--holdout-scenes-file", type=str, default="",
+        help="Scene names (one per line) to keep out of train and val, with every scene of the same drives.",
+    )
     p.add_argument("--n-sweeps", type=int, default=1, help="Keep 1 to match CVAT 1-sweep PCDs.")
     p.add_argument("--det2d-cache-dir", type=str, default="", help="Optional YOLO26x-seg cache dir for realistic masks/boxes.")
     p.add_argument("--jitter-copies", type=int, default=2, help="Number of jittered 2D projections per GT on train.")

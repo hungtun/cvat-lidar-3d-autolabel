@@ -7,6 +7,10 @@ appended to ``<workspaces>/review_logs/job_<id>.jsonl``.
 The summary answers the two numbers the project is judged on:
 seconds per cuboid, and the share of boxes accepted without an edit. Visits of the same
 box in the same frame are merged first, so a box selected twice counts once.
+
+Entries of kind ``draw`` (the cuboid draw mode was on) and ``work`` (the person was active in the job at all) carry
+no box. They are summed into ``draw_s`` and ``work_s``: hand drawing is only comparable with reviewing a prelabel on
+``work_s``, since most of its time passes before the box exists (``scripts/timing_study.py``).
 """
 
 from __future__ import annotations
@@ -23,8 +27,9 @@ _LOCK = threading.Lock()
 
 ENTRY_FIELDS = (
     "job_id", "task_id", "frame", "client_id", "server_id", "label", "source",
-    "user", "started_at", "duration_ms", "edits",
+    "user", "started_at", "duration_ms", "edits", "kind",
 )
+KINDS = ("box", "draw", "work")       # entries written before 2026-12-12 have no kind: they are box visits
 MAX_DURATION_MS = 10 * 60 * 1000  # a box left selected for longer is an idle screen, not work
 # CVAT activates objects on hover: boxes with less total time than this were only glanced at
 # and are reported separately instead of counting as reviewed (and "accepted without edit").
@@ -45,6 +50,7 @@ def _clean(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     out["frame"] = frame
     out["duration_ms"] = min(duration, MAX_DURATION_MS)
     out["edits"] = max(0, int(entry.get("edits") or 0))
+    out["kind"] = entry.get("kind") if entry.get("kind") in KINDS else "box"
     return out
 
 
@@ -114,6 +120,8 @@ def summarize(rows: List[Dict[str, Any]], min_reviewed_s: float = MIN_REVIEWED_S
 
     Boxes with less than ``min_reviewed_s`` in total and no edit count as glanced, not reviewed.
     """
+    other = {k: [r for r in rows if r.get("kind") == k] for k in ("draw", "work")}
+    rows = [r for r in rows if r.get("kind", "box") == "box"]
     boxes: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
     for row in rows:
         box = boxes.setdefault(_box_key(row), {
@@ -149,6 +157,9 @@ def summarize(rows: List[Dict[str, Any]], min_reviewed_s: float = MIN_REVIEWED_S
         "visits": len(rows),
         "glanced_boxes": len(boxes) - len(reviewed),
         "min_reviewed_s": min_reviewed_s,
+        "draws": len(other["draw"]),
+        "draw_s": round(sum(int(r["duration_ms"]) for r in other["draw"]) / 1000.0, 1),
+        "work_s": round(sum(int(r["duration_ms"]) for r in other["work"]) / 1000.0, 1),
         **group(reviewed),
         "by_source": by("source"),
         "by_label": by("label"),

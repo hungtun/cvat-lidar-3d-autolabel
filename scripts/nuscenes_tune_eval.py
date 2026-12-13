@@ -385,6 +385,7 @@ def postprocess_scene(
                 camera_margin=cfg.camera_heading_margin,
                 camera_weighted=cfg.camera_heading_weighted,
                 max_spread_m=cfg.heading_standing_spread_m,
+                spread_quantile=cfg.heading_standing_quantile,
             ),
             camera_classes=cfg.camera_heading_classes,
             camera_vote=camera_vote,
@@ -406,6 +407,7 @@ def postprocess_scene(
     if not nuscenes_native and cfg.occlusion_rule:
         occ_cfg = OcclusionConfig(
             max_occluded_frames=cfg.max_occluded_frames,
+            rescue_classes=tuple(cfg.stitch_rescue_classes),
             use_hermite=bool(getattr(cfg, "enable_hermite_interp", False)),
         )
         poses_g = {fidx: smp.calib.T_lidar_to_global for fidx, _tok, smp, _dets in items}
@@ -431,6 +433,7 @@ def postprocess_scene(
             cfg.class_priors,
             cfg.size_floor_factors,
             centre_classes=() if grounded else cfg.size_floor_centre_classes,
+            fixed_classes=cfg.prior_size_classes,
         )
     if bool(getattr(cfg, "enable_track_conf_calibration", False)):
         seq_out = calibrate_track_confidence(

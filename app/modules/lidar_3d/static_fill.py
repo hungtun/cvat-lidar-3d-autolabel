@@ -122,7 +122,8 @@ def _standing_tracks(
             [box_to_world(cvat_cuboid_to_box7(preds_by_frame[f][i].cuboid_points), poses[f]) for f, i in items]
         )
         med = np.median(world[:, :2], axis=0)
-        if float(np.max(np.linalg.norm(world[:, :2] - med, axis=1))) > cfg.max_spread_m:
+        spread = np.linalg.norm(world[:, :2] - med, axis=1)
+        if float(np.quantile(spread, getattr(cfg, "spread_quantile", 1.0))) > cfg.max_spread_m:
             continue
         out[key] = (sorted(items), world)
     return out
@@ -190,6 +191,9 @@ class ShapeHeadingConfig:
 
     min_frames: int = 2
     max_spread_m: float = 0.3
+    # Share of the boxes that must stay within ``max_spread_m``. With 1.0 a single badly placed box hides a parked
+    # car from both cues (docs/EXPERIMENT_LOG.md, K.11).
+    spread_quantile: float = 1.0
     margin_m: float = 0.1
     z_margin_m: float = 0.2
     min_pts: int = 30

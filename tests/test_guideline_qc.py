@@ -16,6 +16,7 @@ from app.modules.lidar_3d.prelabel_hints import track_hints
 from app.modules.lidar_3d.qc_rules import (
     QCConfig,
     QCCuboid,
+    check_points_outside,
     check_range,
     check_size_table,
     check_taxonomy,
@@ -104,6 +105,19 @@ class TestGuidelineRules(unittest.TestCase):
         boxes = [car(f, 10.0) for f in range(3)]
         issues = check_visibility(boxes, lambda f: car_points(10.0, n=2, seed=f), QCConfig())
         self.assertEqual([(i.rule, i.issue_type) for i in issues], [("sparse", gl.UNCERTAIN_SCOPE)])
+
+    def test_points_outside_a_box_that_is_too_small(self) -> None:
+        pts = {f: car_points(10.0, n=200, seed=f) for f in range(3)}
+        right = [car(f, 10.0) for f in range(3)]
+        self.assertEqual(check_points_outside(right, pts.get, QCConfig()), [])
+        small = [car(f, 10.0, l=3.0, w=1.1) for f in range(3)]
+        issues = check_points_outside(small, pts.get, QCConfig())
+        self.assertEqual([(i.rule, i.severity) for i in issues], [("points_outside", "REVIEW")])   # once per track
+        one = [right[0], small[1], right[2]]
+        self.assertEqual([i.frame for i in check_points_outside(one, pts.get, QCConfig())], [1])
+        # Points that belong to a second box are not "outside" the first one.
+        both = small + [car(f, 10.0, track_id=2) for f in range(3)]
+        self.assertFalse([i for i in check_points_outside(both, pts.get, QCConfig()) if i.track_id == 1])
 
     def test_size_table_once_per_object(self) -> None:
         boxes = [car(f, 10.0, label="Bus", l=11.0, w=2.9, h=3.3) for f in range(3)]

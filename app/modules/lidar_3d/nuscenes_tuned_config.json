@@ -186,18 +186,30 @@
     "trailer",
     "construction_vehicle",
     "motorcycle",
-    "bicycle"
+    "bicycle",
+    "pedestrian"
   ],
-  "camera_heading_backend": "auto",
+  "camera_heading_backend": "letterbox_2d",
+  "camera_heading_weights": "weights/clean_1212/heading_2d_letterbox.onnx",
   "camera_heading_margin": 0.1,
   "camera_heading_weighted": true,
   "heading_standing_spread_m": 0.6,
+  "heading_standing_quantile": 0.5,
   "size_floor_factors": {
-    "car": [1.0, 0.95, 1.0],
+    "car": [1.0, 0.0, 0.0],
     "pedestrian": [0.0, 0.0, 1.0],
-    "bus": [0.0, 0.0, 1.0]
+    "truck": [0.0, 1.0, 0.0],
+    "bus": [0.0, 1.0, 1.0]
   },
   "size_floor_centre_classes": ["car"],
+  "prior_size_classes": ["barrier"],
+  "label_min_track_score": {
+    "car": 0.35,
+    "pedestrian": 0.2,
+    "construction_vehicle": 0.3,
+    "traffic_cone": 0.25,
+    "barrier": 0.2
+  },
   "rider_absorb_margin_m": 0.3,
   "barrier_fence_margin": 0.5,
   "enable_adaptive_frustum_grow": true,
@@ -241,6 +253,7 @@
   "joint_refiner_min_total_pts": 20,
   "joint_refiner_use_free_space_verify": true,
   "enable_frustum_pointnet": true,
+  "frustum_pointnet_weights": "weights/clean_1212/frustum_pointnet_lite.onnx",
   "frustum_pointnet_mode": "replace",
   "frustum_pointnet_classes": [
     "car",
@@ -302,7 +315,7 @@
     "fit_ground": true,
     "fit_ground_tilt": false,
     "size_floor_factors": {
-      "car": [1.0, 0.98, 1.0],
+      "car": [1.0, 0.0, 0.0],
       "truck": [0.0, 1.0, 1.0],
       "bus": [0.0, 1.0, 1.0],
       "construction_vehicle": [0.0, 0.0, 1.0],
@@ -313,6 +326,7 @@
       "barrier": [0.0, 0.0, 1.0]
     },
     "size_floor_centre_classes": [],
+    "prior_size_classes": [],
     "barrier_radial_shift_m": 0.0,
     "enable_track_conf_calibration": true
   }

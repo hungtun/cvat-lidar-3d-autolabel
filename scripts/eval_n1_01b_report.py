@@ -31,8 +31,11 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import pickle
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -45,10 +48,11 @@ import guideline_gt_eval as gge  # noqa: E402
 import nuscenes_tune_eval as te  # noqa: E402
 
 from app.modules.lidar_3d import guideline as gl  # noqa: E402
-from app.modules.lidar_3d.guideline_eval import GuidelineScore  # noqa: E402
+from app.modules.lidar_3d.guideline_eval import YAW_BANDS, GuidelineScore  # noqa: E402
 from app.modules.lidar_3d.nuscenes_dataset import NuScenesMini  # noqa: E402
 from app.modules.lidar_3d.nuscenes_eval import evaluate_nuscenes, evaluate_temporal_and_overlap  # noqa: E402
 from app.modules.lidar_3d.nuscenes_pipeline import NuScenesFrustumPipeline, load_tuned_config  # noqa: E402
+from app.modules.lidar_3d.sequence_postprocess import drop_low_score_tracks  # noqa: E402
 
 
 def _fmt(v: Any, digits: int = 4, suffix: str = "") -> str:
@@ -62,6 +66,142 @@ def _delta(cur: Any, base: Any, digits: int = 4, suffix: str = "") -> str:
         return "—"
     d = float(cur) - float(base)
     return f"{d:+.{digits}f}{suffix}"
+
+
+# Package C weights of 2026-12-11 were trained on everything but scene-0103 and scene-0916. The clean_1212 weights saw no
+# mini scene, but thresholds and class sizes were still chosen on mini_train.
+OVERLAP_NOTE = (
+    "cả 8 scene mini_train nằm trong dữ liệu huấn luyện Gói C (FrustumPointNetLite, LetterboxHeading2DNet) và là nơi "
+    "chọn ngưỡng, nên số ở đây lạc quan. Chỉ mini_val (scene-0103, scene-0916) được giữ riêng."
+)
+TUNED_NOTE = (
+    "model 3D và model hướng chưa thấy 8 scene mini_train khi train, nhưng ngưỡng và kích thước chuẩn được chọn ở đó."
+)
+
+
+def scene_condition(description: str) -> str:
+    """Day / night / rain from a nuScenes scene description ("Night, after rain, many peds, ...")."""
+    words = description.lower()
+    parts = ["đêm" if "night" in words else "ngày"]
+    if "rain" in words:
+        parts.append("mưa")
+    return " + ".join(parts)
+
+
+def _pct(v: Any, digits: int = 1) -> str:
+    return "—" if v is None else f"{100.0 * float(v):.{digits}f}%"
+
+
+def _definitions(nusc: Dict[str, Any], sim: Dict[str, Any], det2d_source: str) -> List[str]:
+    cls_1 = [c for c, r in nusc["per_class"].items() if r["gt_count"]]
+    cls_2 = [c for c, r in sim[gl.TAXONOMY]["per_class"].items() if r["gt"]]
+    return [
+        "## Cách đọc số",
+        "",
+        f"- **Box 2D đầu vào:** {det2d_source}. Không dùng box chiếu từ GT.",
+        f"- **mAP trung bình trên các class có GT trong split này:** Bảng 1 là {len(cls_1)} class "
+        f"({', '.join(cls_1)}); Bảng 2 là {len(cls_2)} class ({', '.join(cls_2)}). mAP tính theo khoảng cách tâm "
+        "(0,5 / 1 / 2 / 4 m) nên không cho biết hộp có khít không; xem IoU 3D và mục \"Hộp dùng được ngay\".",
+        "- **mAOE và Yaw mean:** mAOE là trung bình của từng class; Yaw mean là trung bình trên mọi hộp khớp, nên class "
+        "đông (xe con, người đi bộ) nặng ký hơn.",
+        "- **Size trong dung sai:** cả dài, rộng, cao lệch GT không quá 5% (xe) hoặc 10% (class khác), cùng lúc.",
+        "- **Bảng 2 (8 class\\*):** \\* GT nuScenes quy đổi tự động sang 8 class của guideline, không phải dữ liệu VF thật.",
+        "- **ID switch:** số lần một vật GT đổi sang ID dự đoán khác; MOTA và IDF1 là bản đã chuẩn hoá.",
+        "",
+    ]
+
+
+def _work_left_sections(sim: Dict[str, Any], label_set: Optional[Dict[str, Any]]) -> List[str]:
+    """What is left for the annotator: usable boxes, heading tail, breakdowns, and the set written to CVAT."""
+    lines: List[str] = []
+    if label_set:
+        a_nusc, a_sim = label_set["nuscenes_native"], label_set["guideline_simulated"]
+        lines += [
+            "---", "", "## Bộ nhãn đưa lên CVAT (sau ngưỡng gán nhãn)", "",
+            "mAP muốn giữ mọi hộp dù điểm thấp, còn người gán nhãn phải xoá từng hộp thừa. Vì vậy các track điểm thấp "
+            "(`label_min_track_score`) vẫn được tính ở Bảng 1 và 2 nhưng không ghi vào CVAT.", "",
+            "| Bảng 2 (guideline) | Đầy đủ | Đưa lên CVAT |", "| :--- | ---: | ---: |",
+        ]
+        ft, at, fk, ak = sim[gl.TAXONOMY], a_sim[gl.TAXONOMY], sim[gl.TRACK], a_sim[gl.TRACK]
+        for name, x, y, pct in (
+            ("Precision", ft["precision"], at["precision"], True), ("Recall", ft["recall"], at["recall"], True),
+            ("mAP", ft["mAP"], at["mAP"], False),
+            ("Track sai hoàn toàn", fk["false_tracks"], ak["false_tracks"], None),
+            ("Track dự đoán", sim[gl.SIZE]["pred_tracks"], a_sim[gl.SIZE]["pred_tracks"], None),
+            ("ID switch", fk["id_switches"], ak["id_switches"], None),
+            ("MOTA", fk["MOTA"], ak["MOTA"], False), ("IDF1", fk["IDF1"], ak["IDF1"], False),
+        ):
+            f = (lambda v: str(v)) if pct is None else (_pct if pct else _fmt)
+            lines.append(f"| {name} | {f(x)} | {f(y)} |")
+        lines += ["", "| Precision / Recall theo class (Bảng 1) | Đầy đủ | Đưa lên CVAT |", "| :--- | ---: | ---: |"]
+        full_rows = label_set["nuscenes_full_per_class"]
+        for c, r in a_nusc["per_class"].items():
+            o = full_rows[c]
+            if o["gt_count"]:
+                lines.append(f"| `{c}` | {_fmt(o['precision_2m'], 3)} / {_fmt(o['recall_2m'], 3)} | "
+                             f"{_fmt(r['precision_2m'], 3)} / {_fmt(r['recall_2m'], 3)} |")
+        lines.append("")
+    if "usable_boxes" not in sim:
+        return lines
+    lines += [
+        "---", "", "## Hộp dùng được ngay (Bảng 2)", "",
+        "Tỉ lệ hộp đạt cùng lúc IoU, hướng, kích thước và đáy.", "",
+        "| Mức | Điều kiện | Trên hộp khớp | Trên mọi vật GT | IoU đạt | Yaw đạt | Size đạt | Đáy đạt |",
+        "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for name, key in (("Duyệt luôn", "strict"), ("Chỉnh nhẹ", "loose")):
+        u = sim["usable_boxes"][key]
+        tol = u["size_tolerance_x"]
+        cond = (f"IoU ≥ {u['min_iou']}, yaw ≤ {u['max_yaw_deg']:.0f}°, size ≤ {5 * tol:.0f}% (xe) / {10 * tol:.0f}%, "
+                f"đáy ≤ {100 * u['max_bottom_m']:.0f} cm")
+        lines.append(f"| {name} | {cond} | **{_pct(u['share_of_matched'])}** | {_pct(u['share_of_gt'])} | "
+                     f"{_pct(u['iou_ok'])} | {_pct(u['yaw_ok'])} | {_pct(u['size_ok'])} | {_pct(u['bottom_ok'])} |")
+    lines += ["", "Hộp có cả ba chiều lệch không quá: "
+              + ", ".join(f"{k} → {_pct(v)}" for k, v in sim["size_within"].items()) + "."]
+    bands = [b[0] for b in YAW_BANDS]
+    lines += ["", "## Phân bố sai số hướng (Bảng 2)", "", "| Class | Hộp khớp | " + " | ".join(f"{b}°" for b in bands) + " |",
+              "| :--- | ---: |" + " ---: |" * len(bands)]
+    for c, row in sim["yaw_distribution"].items():
+        lines.append(f"| {'Tất cả' if c == 'all' else f'`{c}`'} | {row['matched']} | "
+                     + " | ".join(_pct(row[b]) for b in bands) + " |")
+    if sim.get("by_object"):
+        lines += ["", "## Đếm theo vật (Bảng 2)", "",
+                  "Kích thước và hướng được sửa một lần cho cả track, nên một vật sai ở 27 frame chỉ là một lần sửa. "
+                  "Vật được tính theo đa số hộp khớp của nó.", "",
+                  "| Class | Vật GT | Tìm thấy | Vật bị lật | Hộp bị lật | Size đạt | Size lệch ≤ 2 lần dung sai | "
+                  "Duyệt luôn | Chỉnh nhẹ |", "| :--- |" + " ---: |" * 8]
+        for c, o in sim["by_object"].items():
+            n = o["found"]
+            lines.append(
+                f"| {'Tất cả' if c == 'all' else f'`{c}`'} | {o['objects']} | {n} | {o['flipped_objects']} | "
+                f"{o['flipped_boxes']} | " + " | ".join(
+                    f"{o[k]} ({_pct(o[k] / n if n else None)})" for k in
+                    ("size_ok_objects", "size_near_objects", "usable_strict_objects", "usable_loose_objects")) + " |")
+    if sim.get("pedestrian_heading"):
+        lines += ["", "## Hướng người đi bộ: đang đi và đứng yên (Bảng 2)", "",
+                  "| | Vật | Hộp khớp | Yaw median | " + " | ".join(f"{b}°" for b in bands) + " |",
+                  "| :--- |" + " ---: |" * (3 + len(bands))]
+        for k, row in sim["pedestrian_heading"].items():
+            lines.append(f"| {'Đang đi' if k == 'walking' else 'Đứng yên'} | {row['objects']} | {row['matched']} | "
+                         f"{row['yaw_err_median_deg']}° | " + " | ".join(_pct(row[b]) for b in bands) + " |")
+    for key, title, first in (("range", "Theo khoảng cách", "Khoảng cách"),
+                              ("points_in_gt_box", "Theo số điểm LiDAR trong hộp GT", "Số điểm"),
+                              ("condition", "Theo điều kiện", "Điều kiện")):
+        rows = sim["breakdown"].get(key) or {}
+        if not rows:
+            continue
+        lines += ["", f"## {title} (Bảng 2)", "",
+                  f"| {first} | GT | Recall | Precision | IoU 3D | R@IoU0.5 | Yaw median | Lật | Size đạt | Đáy ≤ 10 cm | "
+                  "Duyệt luôn | Chỉnh nhẹ |",
+                  "| :--- |" + " ---: |" * 11]
+        for name, r in rows.items():
+            lines.append(
+                f"| {name} | {r['gt']} | {_fmt(r['recall'], 3)} | {_fmt(r['precision'], 3)} | {_fmt(r['iou_3d_mean'], 3)} | "
+                f"{_fmt(r['recall_iou3d_050'], 3)} | {_fmt(r['yaw_err_median_deg'], 1, '°')} | {_pct(r['flipped_share'])} | "
+                f"{_pct(r['size_within_tolerance'])} | {_pct(r['bottom_within_10cm'])} | {_pct(r['usable_strict'])} | "
+                f"{_pct(r['usable_loose'])} |")
+    lines.append("")
+    return lines
 
 
 def render_report_markdown(
@@ -87,6 +227,8 @@ def render_report_markdown(
         f"- **Split:** `{report['split']}` ({nusc['frames']} frames) | **Cache:** `{report['cache_dir']}`",
         f"- **Thời gian chạy đánh giá:** {report['elapsed_s']:.1f}s",
     ]
+    if report.get("overlap_note"):
+        lines.append(f"- **Không phải tập độc lập:** {report['overlap_note']}")
     if baseline:
         lines.append(f"- **So sánh với baseline:** `{baseline.get('label', 'baseline')}`")
     lines += [
@@ -97,6 +239,7 @@ def render_report_markdown(
         "",
         "---",
         "",
+        *(_definitions(nusc, sim, report["det2d_source"]) if report.get("det2d_source") else []),
         "## Tóm tắt 3 chỉ số chính đề bài `N1-01B`",
         "",
     ]
@@ -192,7 +335,8 @@ def render_report_markdown(
         f"Yaw err **{_fmt(sim_h.get('heading_error_mean_deg'), 2, '°')}** (lật {_fmt(100 * (sim_h.get('flipped_share') or 0.0), 1, '%')}) · "
         f"Size OK {_fmt(100 * (sim_c.get('size_within_tolerance') or 0.0), 1, '%')} · "
         f"Bottom ≤10 cm {_fmt(100 * (sim_c.get('bottom_within_10cm') or 0.0), 1, '%')} · "
-        f"ID switches {sim_k['id_switches']} · Tracks >5% {_fmt(100 * (sim_s.get('tracks_over_5pct') or 0.0), 1, '%')}",
+        f"ID switches {sim_k['id_switches']} (MOTA {_fmt(sim_k.get('MOTA'), 3)}, IDF1 {_fmt(sim_k.get('IDF1'), 3)}, "
+        f"{sim_k['gt_tracks']} track GT) · Tracks >5% {_fmt(100 * (sim_s.get('tracks_over_5pct') or 0.0), 1, '%')}",
         "",
         "| Class (Guideline 8 cls) | GT | AP | Recall | Precision | IoU 3D | Size within tol |",
         "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -204,7 +348,118 @@ def render_report_markdown(
             f"{_fmt(row.get('size_within_tolerance'), 3)} |"
         )
     lines.append("")
+    lines += _work_left_sections(sim, report.get("label_set"))
     return "\n".join(lines)
+
+
+def _configs(config: Optional[Path]) -> tuple:
+    """The pipeline settings of Table 1 and Table 2."""
+    out = []
+    for profile in ("nuscenes_native", "vf_guideline"):
+        cfg = load_tuned_config(config, guideline_profile=profile) if config else load_tuned_config(guideline_profile=profile)
+        te._load_priors_into_cfg(cfg, te.EVAL_DIR)
+        out.append(cfg)
+    return tuple(out)
+
+
+class SceneRunner:
+    """Runs both profiles on one scene. Each worker process keeps one, so models load once."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.ds = NuScenesMini(dataroot=args.dataroot, version=args.ds_version)
+        self.cfg_nusc, self.cfg_vf = cfg_nusc, cfg_vf = _configs(args.config)
+        shared_frontend = (
+            cfg_nusc.use_mask_classes == cfg_vf.use_mask_classes
+            and cfg_nusc.dense_large_length_classes == cfg_vf.dense_large_length_classes
+            and cfg_nusc.enable_sparse_lidar_anchor == cfg_vf.enable_sparse_lidar_anchor
+            and cfg_nusc.tracker_move_lookahead_frames == cfg_vf.tracker_move_lookahead_frames
+            and cfg_nusc.conf_thresholds == cfg_vf.conf_thresholds
+            and cfg_nusc.barrier_size_mode == cfg_vf.barrier_size_mode
+            and cfg_nusc.enable_frustum_pointnet == cfg_vf.enable_frustum_pointnet
+            and cfg_nusc.frustum_pointnet_mode == cfg_vf.frustum_pointnet_mode
+            and cfg_nusc.frustum_pointnet_classes == cfg_vf.frustum_pointnet_classes
+            and cfg_nusc.frustum_pointnet_min_iou == cfg_vf.frustum_pointnet_min_iou
+            and cfg_nusc.frustum_pointnet_min_pts == cfg_vf.frustum_pointnet_min_pts
+            and cfg_nusc.frustum_pointnet_iou_blend == cfg_vf.frustum_pointnet_iou_blend
+            and cfg_nusc.frustum_pointnet_box_expand == cfg_vf.frustum_pointnet_box_expand
+            and cfg_nusc.frustum_pointnet_use_mask == cfg_vf.frustum_pointnet_use_mask
+            and cfg_nusc.frustum_pointnet_ego_heading_classes == cfg_vf.frustum_pointnet_ego_heading_classes
+            and cfg_nusc.frustum_pointnet_max_pts == cfg_vf.frustum_pointnet_max_pts
+        )
+        self.shared_frontend = shared_frontend
+        self.pipeline_nusc = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg_nusc)
+        self.pipeline_vf = self.pipeline_nusc if shared_frontend else NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg_vf)
+
+    def run(self, sname: str, first_index: int) -> Dict[str, Any]:
+        """Predictions of one scene; frame numbers start at ``first_index`` so that they stay unique in the split."""
+        ds, cfg_nusc, cfg_vf = self.ds, self.cfg_nusc, self.cfg_vf
+        ts = time.perf_counter()
+        pre = te._preload_cached_samples(
+            ds, ds.scene_sample_tokens(sname), self.args.cache_dir,
+            cache_version=self.args.cache_version, cache_only=self.args.cache_only,
+        )
+        items = [(first_index + f, tok, smp, dets) for f, tok, smp, dets, _gts in pre]
+        seq_input = [(f, s.points, s.calib, d) for f, _t, s, d in items]
+        raw_seq_nusc = self.pipeline_nusc.process_sequence(seq_input, global_confidence_floor=0.0)
+        # Branch 1: official nuScenes native profile (10 classes, upright boxes, no VF-only filters).
+        seq_native = te.postprocess_scene(
+            ds, cfg_nusc, items, copy.deepcopy(raw_seq_nusc) if self.shared_frontend else raw_seq_nusc,
+            nuscenes_native=True,
+        )
+        native_kept, _, _ = drop_low_score_tracks(
+            seq_native, cfg_nusc.label_min_track_score, calibrated=cfg_nusc.enable_track_conf_calibration
+        )
+        # Branch 2: simulated VF guideline profile on nuScenes (8 classes).
+        raw_seq_vf = (
+            raw_seq_nusc
+            if self.shared_frontend
+            else self.pipeline_vf.process_sequence(seq_input, global_confidence_floor=0.0)
+        )
+        seq_guideline = te.postprocess_scene(ds, cfg_vf, items, raw_seq_vf, nuscenes_native=False)
+        guideline_kept, _, _ = drop_low_score_tracks(
+            seq_guideline, cfg_vf.label_min_track_score, calibrated=cfg_vf.enable_track_conf_calibration
+        )
+        return {
+            "scene": sname,
+            "first_index": first_index,
+            "seconds": time.perf_counter() - ts,
+            "preds": {tok: te._preds_to_eval_dicts(seq_native.get(f, [])) for f, tok, _s, _d in items},
+            "kept": {tok: te._preds_to_eval_dicts(native_kept.get(f, [])) for f, tok, _s, _d in items},
+            "guideline": seq_guideline,
+            "guideline_kept": guideline_kept,
+        }
+
+
+_RUNNER: Optional[SceneRunner] = None
+
+
+def _run_scene(args: argparse.Namespace, sname: str, first_index: int) -> Dict[str, Any]:
+    """One scene, read from ``--work-dir`` when an interrupted run already finished it."""
+    global _RUNNER
+    saved = args.work_dir / f"{sname}.pkl" if args.work_dir else None
+    if saved is not None and saved.is_file():
+        out = pickle.loads(saved.read_bytes())
+        if out["first_index"] == first_index:
+            return out
+    if _RUNNER is None or _RUNNER.args != args:
+        _RUNNER = SceneRunner(args)
+    out = _RUNNER.run(sname, first_index)
+    if saved is not None:
+        tmp = saved.with_suffix(".tmp")
+        tmp.write_bytes(pickle.dumps(out, protocol=pickle.HIGHEST_PROTOCOL))
+        tmp.replace(saved)
+    return out
+
+
+def _check_work_dir(args: argparse.Namespace, cfgs: tuple) -> None:
+    """Refuse to mix scenes of two configurations in one ``--work-dir``."""
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    key = json.dumps([repr(c) for c in cfgs] + [str(args.cache_dir), str(args.dataroot)])
+    mark = args.work_dir / "config.json"
+    if mark.is_file() and mark.read_text(encoding="utf-8") != key:
+        raise SystemExit(f"{args.work_dir} holds scenes of another configuration; pick a new --work-dir.")
+    mark.write_text(key, encoding="utf-8")
 
 
 def main() -> int:
@@ -212,97 +467,86 @@ def main() -> int:
     ap.add_argument("--split", default="mini_val", choices=["mini_val", "mini_train", "all"])
     ap.add_argument("--label", default="Current Pipeline")
     ap.add_argument("--dataroot", type=Path, default=PROJECT_ROOT / "datasets" / "nuscenes")
+    ap.add_argument("--ds-version", default="v1.0-mini", help="metadata folder under --dataroot")
+    ap.add_argument("--scenes-file", type=Path, default=None, help="score these scenes instead of --split")
+    ap.add_argument("--split-name", default=None, help="name of the --scenes-file set, as written in the report")
+    ap.add_argument("--gt-dir", type=Path, default=gge.GT_DIR, help="guideline GT of the scenes")
+    ap.add_argument("--jobs", type=int, default=1, help="scenes scored at the same time")
+    ap.add_argument("--work-dir", type=Path, default=None, help="keep finished scenes here, to resume an interrupted run")
     ap.add_argument("--cache-dir", type=Path, default=te.CACHE_DIR)
     ap.add_argument("--cache-version", default=None)
     ap.add_argument("--cache-only", action="store_true")
     ap.add_argument("--config", type=Path, default=None)
     ap.add_argument("--compare", type=Path, default=None, help="optional baseline .json produced by this script")
     ap.add_argument("--out", type=Path, default=None, help="output path prefix (writes <out>.json and <out>.md)")
+    ap.add_argument(
+        "--det2d-source",
+        default="YOLO26x-seg 1280 (10 class, train trên nuImages, đã loại các chuyến xe của nuScenes-mini)",
+        help="where the 2D boxes in --cache-dir come from, as written in the report",
+    )
     ap.add_argument("--time-baseline-sec", type=float, default=None, help="measured manual sec/cuboid on CVAT")
     ap.add_argument("--time-pilot-sec", type=float, default=None, help="measured pilot sec/cuboid on CVAT")
     args = ap.parse_args()
 
     t0 = time.perf_counter()
-    ds = NuScenesMini(dataroot=args.dataroot, version="v1.0-mini")
-    gt_by_token = gge.load_gt_by_token()
+    ds = NuScenesMini(dataroot=args.dataroot, version=args.ds_version)
+    gt_by_token = gge.load_gt_by_token(args.gt_dir)
     if not gt_by_token:
         raise SystemExit("No guideline GT found. Run: .venv/bin/python scripts/guideline_gt_eval.py --stage convert")
 
-    cfg_nusc = (
-        load_tuned_config(args.config, guideline_profile="nuscenes_native")
-        if args.config is not None
-        else load_tuned_config(guideline_profile="nuscenes_native")
-    )
-    cfg_vf = (
-        load_tuned_config(args.config, guideline_profile="vf_guideline")
-        if args.config is not None
-        else load_tuned_config(guideline_profile="vf_guideline")
-    )
-    te._load_priors_into_cfg(cfg_nusc, te.EVAL_DIR)
-    te._load_priors_into_cfg(cfg_vf, te.EVAL_DIR)
-    tokens = ds.split_sample_tokens(args.split)
-    pre = te._preload_cached_samples(
-        ds,
-        tokens,
-        args.cache_dir,
-        cache_version=args.cache_version,
-        cache_only=args.cache_only,
-    )
+    cfg_nusc, cfg_vf = _configs(args.config)
+    if args.work_dir:
+        _check_work_dir(args, (cfg_nusc, cfg_vf))
+    names = args.scenes_file.read_text(encoding="utf-8").split() if args.scenes_file else []
+    if not names:
+        for tok in ds.split_sample_tokens(args.split):
+            name = ds.sample_meta(tok)["scene_name"]
+            if name not in names:
+                names.append(name)
+    tokens_of = {n: ds.scene_sample_tokens(n) for n in names}
+    missing = [tok for toks in tokens_of.values() for tok in toks if tok not in gt_by_token]
+    if missing:
+        raise SystemExit(f"No guideline GT for {len(missing)} samples in {args.gt_dir}; run guideline_gt_eval.py --stage convert.")
+    jobs, start = [], 0
+    for n in names:
+        jobs.append((n, start))
+        start += len(tokens_of[n])
 
-    scenes: Dict[str, list] = {}
     gts_nusc: Dict[str, List[Dict[str, Any]]] = {}
-    for fidx, tok, smp, dets, gts in pre:
-        scenes.setdefault(smp.scene_name, []).append((fidx, tok, smp, dets))
-        gts_nusc[tok] = gts
-
-    shared_frontend = (
-        cfg_nusc.use_mask_classes == cfg_vf.use_mask_classes
-        and cfg_nusc.dense_large_length_classes == cfg_vf.dense_large_length_classes
-        and cfg_nusc.enable_sparse_lidar_anchor == cfg_vf.enable_sparse_lidar_anchor
-        and cfg_nusc.tracker_move_lookahead_frames == cfg_vf.tracker_move_lookahead_frames
-        and cfg_nusc.conf_thresholds == cfg_vf.conf_thresholds
-        and cfg_nusc.barrier_size_mode == cfg_vf.barrier_size_mode
-        and cfg_nusc.enable_frustum_pointnet == cfg_vf.enable_frustum_pointnet
-        and cfg_nusc.frustum_pointnet_mode == cfg_vf.frustum_pointnet_mode
-        and cfg_nusc.frustum_pointnet_classes == cfg_vf.frustum_pointnet_classes
-        and cfg_nusc.frustum_pointnet_min_iou == cfg_vf.frustum_pointnet_min_iou
-        and cfg_nusc.frustum_pointnet_min_pts == cfg_vf.frustum_pointnet_min_pts
-        and cfg_nusc.frustum_pointnet_iou_blend == cfg_vf.frustum_pointnet_iou_blend
-        and cfg_nusc.frustum_pointnet_box_expand == cfg_vf.frustum_pointnet_box_expand
-        and cfg_nusc.frustum_pointnet_use_mask == cfg_vf.frustum_pointnet_use_mask
-        and cfg_nusc.frustum_pointnet_ego_heading_classes == cfg_vf.frustum_pointnet_ego_heading_classes
-        and cfg_nusc.frustum_pointnet_max_pts == cfg_vf.frustum_pointnet_max_pts
-    )
-    pipeline_nusc = NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg_nusc)
-    pipeline_vf = pipeline_nusc if shared_frontend else NuScenesFrustumPipeline(PROJECT_ROOT, config=cfg_vf)
     preds_nusc: Dict[str, List[Dict[str, Any]]] = {}
     ordered_preds: Dict[int, List[Dict[str, Any]]] = {}
     ordered_calibs: Dict[int, Any] = {}
     g_score = GuidelineScore()
+    # The same boxes without the low-score tracks, i.e. what the adapter writes to CVAT.
+    kept_nusc: Dict[str, List[Dict[str, Any]]] = {}
+    g_kept = GuidelineScore()
 
-    for sname, items in scenes.items():
-        ts = time.perf_counter()
-        seq_input = [(f, s.points, s.calib, d) for f, _t, s, d in items]
-        raw_seq_nusc = pipeline_nusc.process_sequence(seq_input, global_confidence_floor=0.0)
-        # Branch 1: official nuScenes native profile (10 classes, upright boxes, no VF-only filters).
-        seq_native = te.postprocess_scene(
-            ds, cfg_nusc, items, copy.deepcopy(raw_seq_nusc) if shared_frontend else raw_seq_nusc, nuscenes_native=True
-        )
-        for fidx, tok, smp, _dets in items:
-            p_dicts = te._preds_to_eval_dicts(seq_native.get(fidx, []))
-            preds_nusc[tok] = p_dicts
-            ordered_preds[fidx] = p_dicts
-            ordered_calibs[fidx] = smp.calib
-
-        # Branch 2: simulated VF guideline profile on nuScenes (8 classes).
-        raw_seq_vf = (
-            raw_seq_nusc
-            if shared_frontend
-            else pipeline_vf.process_sequence(seq_input, global_confidence_floor=0.0)
-        )
-        seq_guideline = te.postprocess_scene(ds, cfg_vf, items, raw_seq_vf, nuscenes_native=False)
-        g_score.add_scene(sname, seq_guideline, {f: gt_by_token[tok] for f, tok, _s, _d in items})
-        print(f"[eval] {sname}: {len(items)} frames ({time.perf_counter() - ts:.1f}s)", flush=True)
+    pool = ProcessPoolExecutor(args.jobs, mp_context=get_context("spawn")) if args.jobs > 1 else None
+    if pool is not None:
+        futures = [pool.submit(_run_scene, args, n, first) for n, first in jobs]
+        results = (f.result() for f in futures)
+    else:
+        results = (_run_scene(args, n, first) for n, first in jobs)
+    for done, out in enumerate(results, start=1):
+        sname, first = out["scene"], out["first_index"]
+        frames = {first + k: tok for k, tok in enumerate(tokens_of[sname])}
+        smps = {f: ds.load_sample(tok, load_images=False) for f, tok in frames.items()}
+        for f, tok in frames.items():
+            gts_nusc[tok] = ds.load_gt(tok)
+            preds_nusc[tok] = ordered_preds[f] = out["preds"][tok]
+            kept_nusc[tok] = out["kept"][tok]
+            ordered_calibs[f] = smps[f].calib
+        extra = {
+            "points_by_frame": {f: s.points for f, s in smps.items()},
+            "condition": scene_condition(str(ds.scenes_by_name[sname].get("description") or "")),
+            "poses_by_frame": {f: s.calib.T_lidar_to_global for f, s in smps.items()},
+        }
+        scene_gt = {f: gt_by_token[tok] for f, tok in frames.items()}
+        g_score.add_scene(sname, out["guideline"], scene_gt, **extra)
+        g_kept.add_scene(sname, out["guideline_kept"], scene_gt, **extra)
+        print(f"[eval] {done}/{len(jobs)} {sname}: {len(frames)} frames ({out['seconds']:.1f}s)", flush=True)
+    if pool is not None:
+        pool.shutdown()
 
     nusc_metrics = evaluate_nuscenes(preds_nusc, gts_nusc)
     nusc_metrics["temporal_and_overlap"] = evaluate_temporal_and_overlap(ordered_preds, ordered_calibs)
@@ -310,14 +554,25 @@ def main() -> int:
 
     report: Dict[str, Any] = {
         "label": args.label,
-        "split": args.split,
+        "split": (args.split_name or args.scenes_file.stem) if args.scenes_file else args.split,
         "cache_dir": str(args.cache_dir),
         "elapsed_s": round(time.perf_counter() - t0, 2),
         "time_baseline_sec": args.time_baseline_sec,
         "time_pilot_sec": args.time_pilot_sec,
         "nuscenes_native": nusc_metrics,
         "guideline_simulated": sim_metrics,
+        "det2d_source": args.det2d_source,
     }
+    if args.split != "mini_val" and not args.scenes_file:
+        clean = "clean_1212" in str(cfg_nusc.frustum_pointnet_weights)
+        if cfg_nusc.enable_frustum_pointnet:
+            report["overlap_note"] = TUNED_NOTE if clean else OVERLAP_NOTE
+    if any(cfg_nusc.label_min_track_score.values()) or any(cfg_vf.label_min_track_score.values()):
+        report["label_set"] = {
+            "nuscenes_native": evaluate_nuscenes(kept_nusc, gts_nusc),
+            "guideline_simulated": g_kept.report(),
+            "nuscenes_full_per_class": nusc_metrics["per_class"],
+        }
     baseline = json.loads(args.compare.read_text(encoding="utf-8")) if args.compare and args.compare.is_file() else None
     md = render_report_markdown(report, baseline=baseline)
 

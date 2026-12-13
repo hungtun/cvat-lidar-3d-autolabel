@@ -6,6 +6,9 @@ motorcycles: trains on aspect-preserving 160x160 letterbox RGB crops extracted b
 ``scripts/extract_nuscenes_frustum_dataset.py``, using exact mirror symmetry
 (horizontal flip <-> ``alloc -> -alloc``), night/rain photometric augs, class balancing,
 and exports verified ``heading_2d_letterbox.onnx`` for Docker CPU ``onnxruntime``.
+
+``--with-size`` also trains on pedestrians and adds a size output (log L/W/H against the class prior); it needs the
+``lwh`` field that the extraction script writes since 2026-12-12.
 """
 
 from __future__ import annotations
@@ -27,17 +30,25 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from app.modules.lidar_3d.frustum_pointnet import DEFAULT_PRIOR_LWH
 from app.modules.lidar_3d.heading_2d_model import (
     HEADING_2D_CLASSES,
+    HEADING_SIZE_CLASSES,
     INPUT_SIZE,
     alloc_from_letterbox_outputs,
     build_heading_2d_torch,
     compute_heading_2d_loss,
+    compute_size_res_loss,
     export_heading_2d_onnx,
     p_front_from_letterbox_probs,
     von_mises_soft_target,
 )
-from app.modules.lidar_3d.nuscenes_profile import wrap_angle
+from app.modules.lidar_3d.nuscenes_profile import NUSC_DET_CLASSES, wrap_angle
+
+# Log prior L/W/H in the order of HEADING_SIZE_CLASSES (same priors as the frustum model).
+LOG_PRIOR_LWH = np.log(
+    np.stack([DEFAULT_PRIOR_LWH[NUSC_DET_CLASSES.index(c)] for c in HEADING_SIZE_CLASSES]).astype(np.float64)
+)
 
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -46,8 +57,9 @@ _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 class HeadingCropDataset(Dataset):
     """Dataset of 160x160 letterbox RGB vehicle/two-wheeler crops + allocentric heading."""
 
-    def __init__(self, data_dir: Path, manifest_paths: List[Path], *, train: bool = True, seed: int = 42) -> None:
+    def __init__(self, data_dir: Path, manifest_paths: List[Path], *, train: bool = True, seed: int = 42, with_size: bool = False) -> None:
         self.data_dir = data_dir
+        self.classes = HEADING_SIZE_CLASSES if with_size else HEADING_2D_CLASSES
         self.train = train
         self._rng = np.random.default_rng(seed)
         self.records: List[Dict[str, Any]] = []
@@ -57,6 +69,9 @@ class HeadingCropDataset(Dataset):
                     line = line.strip()
                     if line:
                         self.records.append(json.loads(line))
+        self.records = [rec for rec in self.records if rec["cls_type"] in self.classes]
+        if with_size and any("lwh" not in rec for rec in self.records):
+            raise ValueError("--with-size needs the 'lwh' field: extract the crops again.")
         if not self.records:
             raise FileNotFoundError(f"Empty heading manifests: {manifest_paths}")
 
@@ -65,11 +80,11 @@ class HeadingCropDataset(Dataset):
 
     def class_sample_weights(self, power: float = 0.55) -> np.ndarray:
         cls_arr = np.array([int(r["cls_idx"]) for r in self.records], dtype=np.int64)
-        counts = np.bincount(cls_arr, minlength=len(HEADING_2D_CLASSES)).astype(np.float64)
+        counts = np.bincount(cls_arr, minlength=len(self.classes)).astype(np.float64)
         w_cls = np.where(counts > 0, (1.0 / np.maximum(counts, 1.0)) ** power, 0.0)
         return w_cls[cls_arr]
 
-    def __getitem__(self, idx: int) -> Tuple[np.ndarray, np.ndarray, np.float32, np.int64]:
+    def __getitem__(self, idx: int) -> Tuple[np.ndarray, np.ndarray, np.float32, np.int64, np.ndarray]:
         rec = self.records[idx]
         img_bgr = cv2.imread(str(self.data_dir / rec["rel_path"]), cv2.IMREAD_COLOR)
         if img_bgr is None or img_bgr.size == 0:
@@ -111,17 +126,22 @@ class HeadingCropDataset(Dataset):
 
         px = ((img_rgb.astype(np.float32) / 255.0 - _MEAN) / _STD).transpose(2, 0, 1)
         soft = von_mises_soft_target(alloc, kappa=12.0)
-        return np.ascontiguousarray(px), soft, np.float32(alloc), np.int64(cidx)
+        lwh = np.asarray(rec.get("lwh") or np.exp(LOG_PRIOR_LWH[cidx]), dtype=np.float64)
+        size_res = np.clip(np.log(np.maximum(lwh, 0.05)) - LOG_PRIOR_LWH[cidx], -0.9, 0.9).astype(np.float32)
+        return np.ascontiguousarray(px), soft, np.float32(alloc), np.int64(cidx), size_res
 
 
 @torch.no_grad()
 def evaluate(model, loader: DataLoader, device: torch.device) -> Dict[str, Any]:
     model.eval()
     loss_sum, n_b = 0.0, 0
-    errs_deg, pfront_ok, cls_ids = [], [], []
-    for px, soft, alloc, cidx in loader:
+    errs_deg, pfront_ok, cls_ids, size_errs = [], [], [], []
+    for px, soft, alloc, cidx, size_gt in loader:
         px, soft, alloc, cidx = px.to(device), soft.to(device), alloc.to(device), cidx.to(device)
-        bl, sc, aux = model.forward_train(px)
+        bl, sc, aux, *size = model.forward_train(px)
+        if size:
+            own = size[0][torch.arange(len(cidx), device=device), cidx].float().cpu().numpy()
+            size_errs.append(np.abs(np.exp(own - size_gt.numpy()) - 1.0))
         loss, _ = compute_heading_2d_loss(bl, sc, aux, soft_targets=soft, gt_alloc_rad=alloc, gt_cls_idx=cidx)
         loss_sum += float(loss.item())
         n_b += 1
@@ -139,8 +159,9 @@ def evaluate(model, loader: DataLoader, device: torch.device) -> Dict[str, Any]:
     e_arr = np.array(errs_deg, dtype=np.float64)
     pf_arr = np.array(pfront_ok, dtype=np.float64)
     c_arr = np.array(cls_ids, dtype=np.int64)
+    s_arr = np.concatenate(size_errs) if size_errs else None
     per_cls = {}
-    for ci, cname in enumerate(HEADING_2D_CLASSES):
+    for ci, cname in enumerate(HEADING_SIZE_CLASSES):
         m = c_arr == ci
         if np.any(m):
             per_cls[cname] = {
@@ -149,11 +170,16 @@ def evaluate(model, loader: DataLoader, device: torch.device) -> Dict[str, Any]:
                 "pfront_acc": round(float(100.0 * pf_arr[m].mean()), 1),
                 "mae_deg": round(float(e_arr[m].mean()), 1),
             }
+            if s_arr is not None:
+                tol = 0.10 if cname in ("pedestrian", "motorcycle", "bicycle") else 0.05
+                per_cls[cname]["size_err_median_lwh"] = [round(float(v), 3) for v in np.median(s_arr[m], axis=0)]
+                per_cls[cname]["size_ok_pct"] = round(float(100.0 * (s_arr[m].max(axis=1) <= tol).mean()), 1)
     return {
         "val_loss": loss_sum / max(1, n_b),
         "val_mae_deg": float(e_arr.mean()) if len(e_arr) else 180.0,
         "val_flip_pct": float(100.0 * (e_arr > 90.0).mean()) if len(e_arr) else 100.0,
         "val_pfront_acc": float(100.0 * pf_arr.mean()) if len(pf_arr) else 0.0,
+        "val_size_err": float(np.median(s_arr)) if s_arr is not None else None,
         "per_class": per_cls,
     }
 
@@ -172,6 +198,8 @@ def main() -> None:
     p.add_argument("--device", type=str, default="auto")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-class-balance", action="store_true")
+    p.add_argument("--with-size", action="store_true", help="Add the size output and train on pedestrians too.")
+    p.add_argument("--size-weight", type=float, default=2.0, help="Weight of the size loss (with --with-size).")
     args = p.parse_args()
 
     torch.manual_seed(args.seed)
@@ -196,8 +224,8 @@ def main() -> None:
     if not va_manifests:
         va_manifests = tr_manifests
 
-    ds_train = HeadingCropDataset(data_dir, tr_manifests, train=True, seed=args.seed)
-    ds_val = HeadingCropDataset(data_dir, va_manifests, train=False, seed=args.seed + 1)
+    ds_train = HeadingCropDataset(data_dir, tr_manifests, train=True, seed=args.seed, with_size=args.with_size)
+    ds_val = HeadingCropDataset(data_dir, va_manifests, train=False, seed=args.seed + 1, with_size=args.with_size)
 
     dl_kw = dict(num_workers=args.workers, pin_memory=(device.type == "cuda"), persistent_workers=(args.workers > 0))
     if not args.no_class_balance and len(ds_train) > 0:
@@ -208,7 +236,8 @@ def main() -> None:
         train_loader = DataLoader(ds_train, batch_size=args.batch_size, shuffle=True, drop_last=(len(ds_train) >= args.batch_size), **dl_kw)
     val_loader = DataLoader(ds_val, batch_size=args.batch_size, shuffle=False, **dl_kw)
 
-    model = build_heading_2d_torch(backbone=args.backbone, pretrained=args.pretrained).to(device)
+    net_kw = dict(num_aux_classes=len(ds_train.classes), with_size=args.with_size)
+    model = build_heading_2d_torch(backbone=args.backbone, pretrained=args.pretrained, **net_kw).to(device)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"LetterboxHeading2DNet ({args.backbone}, pretrained={args.pretrained}) | params={n_params:,} | device={device} | train={len(ds_train):,} | val={len(ds_val):,}", flush=True)
 
@@ -224,13 +253,15 @@ def main() -> None:
         t0 = time.perf_counter()
         model.train()
         tr_loss, n_b = 0.0, 0
-        for px, soft, alloc, cidx in train_loader:
+        for px, soft, alloc, cidx, size_gt in train_loader:
             px, soft = px.to(device, non_blocking=True), soft.to(device, non_blocking=True)
             alloc, cidx = alloc.to(device, non_blocking=True), cidx.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16):
-                bl, sc, aux = model.forward_train(px)
+                bl, sc, aux, *size = model.forward_train(px)
             loss, _ = compute_heading_2d_loss(bl.float(), sc.float(), aux.float(), soft_targets=soft, gt_alloc_rad=alloc, gt_cls_idx=cidx)
+            if size:
+                loss = loss + args.size_weight * compute_size_res_loss(size[0].float(), size_gt.to(device), cidx)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
             optimizer.step()
@@ -242,6 +273,8 @@ def main() -> None:
         rec = {"epoch": ep, "train_loss": tr_loss / max(1, n_b), **val_m, "lr": float(scheduler.get_last_lr()[0])}
         history.append(rec)
         score = val_m["val_pfront_acc"] - 0.1 * val_m["val_mae_deg"]
+        if val_m["val_size_err"] is not None:
+            score -= 100.0 * val_m["val_size_err"]
         star = ""
         if score >= best_acc:
             best_acc = score
@@ -251,6 +284,9 @@ def main() -> None:
                     "model_state_dict": model.state_dict(),
                     "backbone": args.backbone,
                     "input_size": INPUT_SIZE,
+                    "classes": list(ds_train.classes),
+                    "with_size": args.with_size,
+                    "log_prior_lwh": LOG_PRIOR_LWH[: len(ds_train.classes)].tolist(),
                     "epoch": ep,
                     "metrics": val_m,
                 },
@@ -261,12 +297,13 @@ def main() -> None:
         print(
             f"Ep {ep:02d}/{args.epochs} ({time.perf_counter()-t0:4.1f}s) | tr_loss={rec['train_loss']:.3f} | "
             f"pfront_acc={val_m['val_pfront_acc']:.1f}% | Flip={val_m['val_flip_pct']:.1f}% | MAE={val_m['val_mae_deg']:.1f}° | "
-            f"car_flip={car.get('flip_pct', '-')}% moto_flip={moto.get('flip_pct', '-')}%{star}",
+            f"car_flip={car.get('flip_pct', '-')}% moto_flip={moto.get('flip_pct', '-')}% "
+            f"size_err={val_m['val_size_err']}{star}",
             flush=True,
         )
 
     ckpt = torch.load(str(best_pt), map_location="cpu", weights_only=True)
-    model_cpu = build_heading_2d_torch(backbone=args.backbone, pretrained=False)
+    model_cpu = build_heading_2d_torch(backbone=args.backbone, pretrained=False, **net_kw)
     model_cpu.load_state_dict(ckpt["model_state_dict"], strict=True)
     onnx_path = export_heading_2d_onnx(model_cpu, out_dir / "heading_2d_letterbox.onnx")
 

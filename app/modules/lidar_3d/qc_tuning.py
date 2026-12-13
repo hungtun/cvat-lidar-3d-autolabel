@@ -23,6 +23,7 @@ import numpy as np
 from app.modules.lidar_3d.qc_rules import QCConfig, QCCuboid, QCIssue, run_qc
 
 ERROR_KINDS = ("size", "ground", "duplicate", "flip")
+EXTRA_KINDS = ("small",)   # not part of the sweep: a whole box 25-40 % too small, judged on the points
 
 Key = Tuple[int, Optional[int], Optional[int]]
 
@@ -89,6 +90,15 @@ def inject_errors(
                 cx, cy, cz, l, w, h, yaw = b.box
                 out[idx] = replace(b, box=(cx, cy, cz + shift, l, w, h, yaw))
                 errors.append(InjectedError(kind, _key(b), None, f"z {shift:+.2f} m"))
+            elif kind == "small":
+                idx = take(lambda b: b.label.lower() != "barrier")
+                if idx is None:
+                    break
+                b = out[idx]
+                factor = rng.uniform(0.60, 0.75)
+                cx, cy, cz, l, w, h, yaw = b.box
+                out[idx] = replace(b, box=(cx, cy, cz, l * factor, w * factor, h, yaw))
+                errors.append(InjectedError(kind, _key(b), None, f"length and width x{factor:.2f}"))
             elif kind == "duplicate":
                 idx = take(lambda b: True)
                 if idx is None:
@@ -123,6 +133,7 @@ _RULES_FOR_KIND = {
     "ground": ("floating_or_sunk",),
     "duplicate": ("duplicate",),
     "flip": ("track_flip",),
+    "small": ("points_outside",),
 }
 
 

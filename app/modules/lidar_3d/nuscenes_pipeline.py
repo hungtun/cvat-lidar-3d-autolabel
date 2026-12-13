@@ -242,6 +242,8 @@ class NuScenesPipelineConfig:
     # end the track (new id after it) at a longer gap. Off leaves the tracker's tracks, gaps and all.
     occlusion_rule: bool = True
     max_occluded_frames: int = 6
+    # Classes whose pieces the stitcher may also join when one piece had the wrong axis (OcclusionConfig.rescue_*).
+    stitch_rescue_classes: List[str] = field(default_factory=list)
     # Barrier box size: "fit" (half measured, half prior thickness; length from the points, at least 70 % of the
     # prior), "prior" (prior thickness, length max(prior, measured)) or "prior_shift" (same, centre pushed away from
     # the sensor by the thickness the scan cannot see). The scan sees one face, so "fit" made barriers 0.35 m thick.
@@ -266,11 +268,14 @@ class NuScenesPipelineConfig:
     # A track counts as standing for the heading vote when its world centres stay within this of their median
     # (the static fill keeps its own 0.3 m).
     heading_standing_spread_m: float = 0.3
+    heading_standing_quantile: float = 1.0  # share of the boxes that must stay within the spread
     # size_floor.floor_box_sizes, last step of the sequence: per class (l, w, h) factors of the prior below which
     # a final box is grown (0 = leave that dimension). Empty turns it off.
     size_floor_factors: Dict[str, List[float]] = field(default_factory=dict)
     # Classes whose height grows about the centre when the bottoms were not fitted to the road.
     size_floor_centre_classes: List[str] = field(default_factory=list)
+    # Classes whose final boxes take the prior size itself, in the same step (made to a standard size).
+    prior_size_classes: List[str] = field(default_factory=list)
     # sequence_postprocess.absorb_riders, after the static fill: a pedestrian whose centre is in a bicycle /
     # motorcycle footprint grown by this margin is the rider and goes into the cycle's box (<= -1 = off).
     rider_absorb_margin_m: float = -1.0
@@ -304,6 +309,9 @@ class NuScenesPipelineConfig:
     # Sequence post-processing options (used cleanly by nuscenes_native_overrides without altering vf_guideline).
     asymmetric_overlap_resolution: bool = False
     track_min_mean_conf: Dict[str, float] = field(default_factory=dict)
+    # Tracks scoring below this are not written to CVAT (sequence_postprocess.drop_low_score_tracks). mAP is computed
+    # without it: the 2D thresholds above are tuned for mAP, this one for the annotator's work.
+    label_min_track_score: Dict[str, float] = field(default_factory=dict)
     fit_ground_tilt: bool = True
     barrier_radial_shift_m: float = 0.0
     enable_track_conf_calibration: bool = False
@@ -451,6 +459,7 @@ class NuScenesPipelineConfig:
             "camera_heading_margin",
             "camera_heading_weighted",
             "heading_standing_spread_m",
+            "heading_standing_quantile",
             "rider_absorb_margin_m",
             "barrier_fence_margin",
             "enable_adaptive_frustum_grow",
@@ -518,6 +527,8 @@ class NuScenesPipelineConfig:
             cfg.sparse_anchor_exclude_classes = [str(c) for c in data["sparse_anchor_exclude_classes"]]
         if isinstance(data.get("track_min_mean_conf"), dict):
             cfg.track_min_mean_conf = {str(k): float(v) for k, v in data["track_min_mean_conf"].items()}
+        if isinstance(data.get("label_min_track_score"), dict):
+            cfg.label_min_track_score = {str(k): float(v) for k, v in data["label_min_track_score"].items()}
         if isinstance(data.get("camera_size_classes"), list):
             cfg.camera_size_classes = [str(c) for c in data["camera_size_classes"]]
         if isinstance(data.get("overhead_extra_classes"), list):
@@ -526,6 +537,8 @@ class NuScenesPipelineConfig:
             cfg.fit_ground = data["fit_ground"]
         if isinstance(data.get("occlusion_rule"), bool):
             cfg.occlusion_rule = data["occlusion_rule"]
+        if isinstance(data.get("stitch_rescue_classes"), list):
+            cfg.stitch_rescue_classes = [str(c) for c in data["stitch_rescue_classes"]]
         if isinstance(data.get("max_occluded_frames"), int) and not isinstance(data["max_occluded_frames"], bool):
             cfg.max_occluded_frames = max(0, int(data["max_occluded_frames"]))
         if isinstance(data.get("static_fill_classes"), list):
@@ -540,6 +553,8 @@ class NuScenesPipelineConfig:
             }
         if isinstance(data.get("size_floor_centre_classes"), list):
             cfg.size_floor_centre_classes = [str(c) for c in data["size_floor_centre_classes"]]
+        if isinstance(data.get("prior_size_classes"), list):
+            cfg.prior_size_classes = [str(c) for c in data["prior_size_classes"]]
         if isinstance(data.get("camera_heading_classes"), list):
             cfg.camera_heading_classes = [str(c) for c in data["camera_heading_classes"]]
         if isinstance(data.get("adaptive_grow_classes"), list):
@@ -591,7 +606,7 @@ def load_tuned_config(
                 overrides = payload.get("nuscenes_native_overrides")
                 if profile == "nuscenes_native" and isinstance(overrides, dict):
                     for k, v in overrides.items():
-                        if k in ("conf_thresholds", "class_priors", "size_bounds", "track_min_mean_conf") and isinstance(v, dict) and isinstance(merged.get(k), dict):
+                        if k in ("conf_thresholds", "class_priors", "size_bounds", "track_min_mean_conf", "label_min_track_score") and isinstance(v, dict) and isinstance(merged.get(k), dict):
                             sub = dict(merged[k])
                             sub.update(v)
                             merged[k] = sub

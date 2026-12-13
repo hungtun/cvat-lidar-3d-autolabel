@@ -236,6 +236,37 @@ class TestStitchTrackPieces(unittest.TestCase):
         self.assertEqual(joins, 0)
         self.assertEqual(list(by_track(out)), [1])
 
+    def test_a_rescue_class_joins_a_piece_with_the_wrong_axis(self) -> None:
+        # A parked car; the next piece has its axis turned by 90 degrees and its centre 1.8 m off.
+        preds = frames(6)
+        for f in range(3):
+            preds[f].append(pred(10.0, 5.0, 1))
+        for f in range(3, 6):
+            preds[f].append(pred(11.8, 5.0, 2, yaw=math.pi / 2))
+        _out, joins = stitch_track_pieces(preds, eye_poses(6))
+        self.assertEqual(joins, 0)
+        out, joins = stitch_track_pieces(preds, eye_poses(6), cfg=OcclusionConfig(rescue_classes=("car",)))
+        self.assertEqual(joins, 1)
+        self.assertEqual(len(by_track(out)), 1)
+
+    def test_a_rescue_link_with_a_rival_or_a_long_gap_is_not_taken(self) -> None:
+        cfg = OcclusionConfig(rescue_classes=("car",))
+        preds = frames(6)
+        for f in range(3):
+            preds[f].append(pred(10.0, 5.0, 1))
+        for f in range(3, 6):
+            preds[f].append(pred(11.8, 5.0, 2, yaw=math.pi / 2))
+            preds[f].append(pred(10.0, 3.0, 3, yaw=math.pi / 2))   # another car 2 m away: no clear winner
+        _out, joins = stitch_track_pieces(preds, eye_poses(6), cfg=cfg)
+        self.assertEqual(joins, 0)
+        preds = frames(8)
+        for f in range(3):
+            preds[f].append(pred(10.0, 5.0, 1))
+        for f in range(6, 8):                                          # 3 missing frames
+            preds[f].append(pred(11.8, 5.0, 2, yaw=math.pi / 2))
+        _out, joins = stitch_track_pieces(preds, eye_poses(8), cfg=cfg)
+        self.assertEqual(joins, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

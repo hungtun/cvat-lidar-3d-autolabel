@@ -1,8 +1,9 @@
 """Weights auto label runs without, but is worse without.
 
-Neither file is in git nor in the backend image: they go in ``weights/`` next to the four required ones. The Azure
-deploy workflow downloads Orient Anything from Hugging Face and the nuImages detector from the URL in the
-``NUIMAGES_DET_WEIGHTS_URL`` secret (README, Fast Server Deploy). ``/api/health`` lists which are present and the
+None of them is in git nor in the backend image: they go in ``weights/`` next to the four required ones. The two
+``clean_1212`` files are the ones ``nuscenes_tuned_config.json`` names; the Azure deploy workflow does not fetch them
+yet, only the nuImages detector, from the URL in the ``NUIMAGES_DET_WEIGHTS_URL`` secret (README, Fast Server Deploy),
+and Orient Anything, which this config no longer uses. ``/api/health`` lists which are present and the
 run preflight warns about the missing ones, so a server without them does not just label worse in silence.
 """
 
@@ -28,9 +29,14 @@ OPTIONAL_WEIGHTS = (
         "construction vehicle 0.15 -> 0)",
     ),
     OptionalWeight(
-        "orient_anything_small_crop.pt",
-        "Orient Anything, heading of standing vehicles from the camera",
-        "heading of standing vehicles comes from the LiDAR only (mini_val 180-degree flips 9.6% -> 13.7%)",
+        "clean_1212/frustum_pointnet_lite.onnx",
+        "Frustum-PointNet Lite, 3D box of seven classes",
+        "boxes come from the geometric fitter only (mini_val mAP 0.754 -> 0.700)",
+    ),
+    OptionalWeight(
+        "clean_1212/heading_2d_letterbox.onnx",
+        "letterbox heading model, heading of standing objects from the camera",
+        "heading of standing objects comes from the LiDAR only, with more 180-degree flips",
     ),
 )
 
