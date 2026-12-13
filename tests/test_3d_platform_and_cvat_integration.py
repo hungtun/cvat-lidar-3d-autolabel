@@ -18,6 +18,7 @@ from app.cvat.merger import AnnotationMerger
 from app.cvat.task_service import TaskService
 from app.server import PlatformContainer, create_app
 from tests.mock_cvat_server import MockCVATServer, MockCVATState
+from tests.placeholder_weights import placeholder_weight_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,7 +30,7 @@ def _cuboid16(cx: float, cy: float, cz: float, l: float = 4.2, w: float = 1.9, h
 class Test3DPlatformAndCVATIntegration(unittest.TestCase):
     def test_3d_only_adapters_model_catalog_and_embed_headers(self) -> None:
         settings = load_settings(root_dir=PROJECT_ROOT)
-        mgr = LocalModelManager(settings)
+        mgr = LocalModelManager(self.enterContext(placeholder_weight_settings()))
         catalog_ids = {m["id"] for m in mgr.list_models()}
         self.assertEqual(catalog_ids, {"pose_frustum_dual_branch", "yolov8s_worldv2"})
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import tempfile
 import unittest
@@ -29,6 +30,9 @@ from app.modules.lidar_3d.heading_2d_model import (
 from app.modules.lidar_3d.heading_camera import resolve_camera_heading_voter
 from app.modules.lidar_3d.nuscenes_profile import NuScenesCameraCalib, NuScenesFrameCalib, wrap_angle
 
+
+# The serving image has onnxruntime but not onnx, which only the export to ONNX needs.
+HAS_ONNX = importlib.util.find_spec("onnx") is not None
 
 class TestHeading2DModel(unittest.TestCase):
     def test_letterbox_preserves_full_vehicle_aspect_ratio(self) -> None:
@@ -58,6 +62,7 @@ class TestHeading2DModel(unittest.TestCase):
             dec = alloc_from_letterbox_outputs(probs[None, :])
             self.assertLess(abs(wrap_angle(float(dec[0]) - angle)), 0.05)
 
+    @unittest.skipUnless(HAS_ONNX, "onnx is only needed to train and export: pip install -r requirements-dev.txt")
     def test_size_output_starts_at_the_prior_and_the_voter_still_reads_the_model(self) -> None:
         torch.manual_seed(3)
         kw = dict(num_aux_classes=len(HEADING_SIZE_CLASSES), with_size=True)
@@ -83,6 +88,7 @@ class TestHeading2DModel(unittest.TestCase):
         self.assertEqual(a.shape, (1, NUM_AZ_BINS))
         np.testing.assert_allclose(a, b, atol=1e-3)
 
+    @unittest.skipUnless(HAS_ONNX, "onnx is only needed to train and export: pip install -r requirements-dev.txt")
     def test_train_step_onnx_export_and_voter_dropin(self) -> None:
         torch.manual_seed(3)
         model = build_heading_2d_torch(backbone="mobilenet_v3_large", pretrained=False)

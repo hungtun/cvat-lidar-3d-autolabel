@@ -8,13 +8,13 @@ có danh sách file cần sửa, cách kiểm thử và điều kiện xong.
 
 | Thành phần | Hiện trạng |
 | --- | --- |
-| CVAT | v2.85.0 (từ 10/12; trước đó v2.74.1), mã nguồn ở `~/cvat-day2`, chạy bằng docker compose |
+| CVAT | v2.85.0 (từ 10/12; trước đó v2.74.1), mã nguồn upstream ở `$CVAT_DIR`, chạy bằng docker compose |
 | Giao diện | Image `sual/cvat-ui:v2.85.0-autolabel`, build bằng `cvat-ui-integration/build-and-deploy.sh` |
 | Sidecar | Container `cvat_autolabel` (FastAPI, cổng 8766), đi qua traefik ở `/autolabel` |
 | Dữ liệu | nuScenes-mini trong `datasets/nuscenes`, GT để đánh giá trong `datasets/nuscenes_cvat` |
 | Pose | Header PCD có dòng `# NUSCENES_POSE:` (do `nuscenes_profile.py` ghi), nên đổi được sang toạ độ global |
 
-**Cách build giao diện.** Script chép `cvat-ui`, `cvat-core`, `cvat-canvas3d`... từ `~/cvat-day2` sang một thư mục
+**Cách build giao diện.** Script chép `cvat-ui`, `cvat-core`, `cvat-canvas3d`... từ `$CVAT_DIR` sang một thư mục
 tạm, rồi áp các patch theo thứ tự:
 
 1. `autolabel-ui.patch`
@@ -62,7 +62,7 @@ các spike và thời gian chạy.
 
 ### Ghi kết quả về CVAT: một lần Ctrl+Z cho cả lô
 
-Đã kiểm tra trong `~/cvat-day2/cvat-core`:
+Đã kiểm tra trong `$CVAT_DIR/cvat-core` (v2.85.0):
 
 | Cách | Ưu | Nhược |
 | --- | --- | --- |

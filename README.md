@@ -6,6 +6,9 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
 
 ## Quick Start (Build Locally on Team Machine / Server)
 
+Deploying this version on a server: start with the hand-over checklist, section 0 of [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+(weights to copy with checksums, `.env`, Colab sign-in, checks after deploy).
+
 1. Clone this repository and configure local CVAT credentials in `.env` (gitignored, never commit `.env`):
    ```bash
    git clone https://github.com/hungtun/cvat-lidar-3d-autolabel.git
@@ -45,6 +48,10 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
    ./cvat-ui-integration/build-and-deploy.sh --gpu
    ```
    - Routes `http://<cvat-host>:8080/autolabel/` to `cvat_autolabel` via Traefik ([docker-compose.autolabel.yml](cvat-ui-integration/docker-compose.autolabel.yml)).
+   - Also starts `cvat_det2d_bridge`, which runs the 2D detector on a Google Colab GPU when a labeller picks
+     **Cloud GPU** (`--no-bridge` to leave it out). Sign in to Google once per machine:
+     `docker exec -it cvat_det2d_bridge colab whoami`. Colab is used, and its compute units spent, only after someone
+     presses **Find a T4**; the session stops after 15 idle minutes ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), 4.0).
    - Open any CVAT 3D Task or Job at `http://localhost:8080` and click **Auto Label** in the top bar.
 
 4. Optional host dev mode (`http://127.0.0.1:8766`):
@@ -54,7 +61,7 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
 
 ## Fast Server Deploy with GHCR Pre-built Images
 
-GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-images.yml)) automatically builds and pushes `ghcr.io/<owner>/cvat-ui:v2.85.0-autolabel` and `ghcr.io/<owner>/cvat-lidar-3d-backend:latest` on every push to `main` (and `:gpu` via manual `workflow_dispatch` with `build_gpu=true`).
+GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-images.yml)) automatically builds and pushes `ghcr.io/<owner>/cvat-ui:v2.85.0-autolabel`, `ghcr.io/<owner>/cvat-lidar-3d-backend:latest` and `ghcr.io/<owner>/cvat-det2d-bridge:latest` on every push to `main` (and `:gpu` via manual `workflow_dispatch` with `build_gpu=true`).
 
 1. On the deploy server (first-time setup):
    - Ensure core CVAT `v2.85.0` containers (`cvat_server`, `cvat_db`, `traefik`, ...) are running.
@@ -139,5 +146,10 @@ Read first: the mentor report, then EVALUATION. The rest is reference.
 ## Testing
 
 ```bash
+python3.11 -m venv .venv
+./.venv/bin/pip install -r requirements-dev.txt
 ./.venv/bin/python -m unittest discover -s tests -t .
 ```
+
+The tests need no weights and no nuScenes data: tests that check model gating use 1-byte placeholder weights
+(`tests/placeholder_weights.py`). The backend image pins its packages in `constraints-docker.txt`.

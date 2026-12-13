@@ -4,6 +4,57 @@ Cách chạy `cvat_autolabel` trên máy local / server và chọn nơi chạy b
 [ARCHITECTURE.md](ARCHITECTURE.md); số đo tốc độ và độ chính xác của từng preset ở
 [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md) (C.3, C.6, C.7).
 
+## 0. Bàn giao cho devops (bản nộp 13/12, nhánh `submission/n1-01b-final`)
+
+Nhánh đã gộp `main` (CVAT v2.85.0, cấu hình HTTPS/CSRF). **Merge vào `main` là chạy CI và deploy lên VM Azure**, nên
+chỉ merge khi đã có đủ trọng số trên VM. Image và compose giống nhau ở local và server; khác nhau chỉ ở trọng số và `.env`.
+
+**1. Trọng số phải chép tay lên `weights/` của thư mục deploy** (CI không tải, vì là trọng số tự train hoặc train trên
+nuImages, chỉ dùng phi thương mại). Thiếu chúng hệ thống vẫn chạy, nhưng nhãn kém hơn số trong báo cáo, và dashboard
+cảnh báo trước mỗi lần chạy.
+
+| File trong `weights/` | Cỡ | Dùng cho |
+| --- | ---: | --- |
+| `nuimages_10cls_yolo26m_seg.onnx` | 90 MB | 2D trên CPU của sidecar (preset A, mặc định) |
+| `nuimages_10cls_yolo26x_seg.pt` | 135 MB | 2D trên Colab qua bridge ("Cloud GPU") |
+| `clean_1212/frustum_pointnet_lite.onnx` | 5,2 MB | Hộp 3D (Gói C trụ 1) |
+| `clean_1212/heading_2d_letterbox.onnx` | 107 MB | Hướng vật đứng yên từ camera (Gói C trụ 2) |
+
+CI tự tải `yolov8s-seg.pt`, `yolov8s-pose.pt`, `clip/ViT-B-32.pt` (bắt buộc) và Orient Anything (không còn dùng trong cấu
+hình hiện tại). `yolo26x-pose.pt` (120 MB) chỉ cần cho preset D (CUDA trong container). Kiểm tra sau khi chép: lưu khối
+dưới thành `weights/SHA256SUMS`, rồi chạy `cd weights && sha256sum -c SHA256SUMS`.
+
+```text
+d4ba643e2a8361e3e92c0114956b2b08d75303633d658a9b6dd7100cfb320df1  nuimages_10cls_yolo26m_seg.onnx
+e099f29ddbc56293f747eed360ba896e0c9b7beeff2929a168618272592b581e  nuimages_10cls_yolo26x_seg.pt
+f860ad6c9197409b753e4e4122d4c89d7624f6ac04176d7e309f31f223788dd1  clean_1212/frustum_pointnet_lite.onnx
+4b219405df5ff64ef3e614b84d0763192739fabb68ceb1215e16276e700ddea8  clean_1212/heading_2d_letterbox.onnx
+0bac0770b55e5eb5b76a61bc535673288dcec36c2bc0cd25ee0d584c632f3413  yolov8s-seg.pt
+234314cd8baf62616791aceb9ea6ad5c19f26cf6c0d8f3a1bfce1e23b186cfb3  yolov8s-pose.pt
+40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af  clip/ViT-B-32.pt
+08ed9e01d22a6f248b04f2f9992016aca9a32250b9ab57057d886a09d026700d  yolo26x-pose.pt
+```
+
+**2. `.env` trên VM** (chép từ `.env.example`): tài khoản CVAT cho sidecar, preset A như trong file mẫu
+(`AUTOLABEL_DET2D_UNIFIED_MODEL=weights/nuimages_10cls_yolo26m_seg.onnx`; thiếu dòng này sidecar chạy luồng 2D cũ), và
+một chuỗi ngẫu nhiên cho `AUTOLABEL_DET2D_REMOTE_TOKEN` (sidecar và bridge cùng đọc). Sửa `.env` xong phải tạo lại
+container (`build-and-deploy.sh --pull --backend-only`), `docker restart` không đọc lại `.env`.
+
+**3. Sau lần deploy đầu:**
+- Đăng nhập Colab cho bridge, một lần trên VM (mục 4.0): `docker exec -it cvat_det2d_bridge colab whoami`. CU trừ vào
+  tài khoản Google đăng nhập ở đây, nên dùng tài khoản của nhóm. Bridge tự dừng phiên Colab sau 15 phút rảnh.
+- Kiểm tra: `docker ps` có `cvat_autolabel` và `cvat_det2d_bridge` ở trạng thái `healthy`;
+  `curl -fsS http://<host>/autolabel/api/health` trả về danh sách trọng số tùy chọn, có hai file `clean_1212/`.
+- Mở một task 3D trong CVAT, bấm **Auto Label**: dashboard hiện ba nơi chạy (CPU, GPU on this computer, Cloud GPU).
+
+**4. Cần biết:**
+- Nếu VM còn chạy CVAT v2.74.1 thì CI sẽ nâng lõi CVAT lên v2.85.0 (có migrate DB): sao lưu DB trước khi merge.
+- Image bridge chỉ có trên registry sau khi CI chạy trên `main`. Khi chưa có, `build-and-deploy.sh --pull` tự build từ
+  `Dockerfile.bridge`; không build được thì deploy phần còn lại và Cloud GPU tắt.
+- Image backend CPU ghim phiên bản theo `constraints-docker.txt` (đúng bản đã tạo ra số liệu trong báo cáo). Image CUDA
+  (`--gpu`) không ghim.
+- Container chạy bằng root. `cvat-sdk` 2.82 in cảnh báo phiên bản khi nối CVAT 2.85; không ảnh hưởng.
+
 ## 1. Trọng số (`weights/`, không có trong git)
 
 | File | Dùng ở đâu | Bắt buộc? |
@@ -23,7 +74,7 @@ Cách chạy `cvat_autolabel` trên máy local / server và chọn nơi chạy b
 | `orient_anything_small_crop.pt` | `heading_camera.py`: hướng xe đứng yên từ camera (CC-BY-4.0); chỉ dùng khi đặt `camera_heading_backend` là `auto` hoặc `orient_anything` | Tùy chọn |
 
 `GET /autolabel/api/health` liệt kê trọng số tùy chọn đang có, gồm hai file `clean_1212/`; dashboard cảnh báo trước khi chạy nếu thiếu.
-Workflow deploy Azure chưa tải hai file `clean_1212/`: phải thêm bước đó trước khi deploy bản này.
+Workflow deploy Azure chưa tải hai file `clean_1212/`: chép tay lên VM như mục 0.
 Trọng số huấn luyện trên nuImages (`nuimages_*`) chỉ dùng phi thương mại và không được công bố.
 
 ## 2. Chạy Docker local
@@ -39,10 +90,11 @@ curl -fsS http://localhost:8080/autolabel/api/health
   - Sửa Python: `docker restart cvat_autolabel`.
   - **Sửa `.env`: chạy lại `build-and-deploy.sh --backend-only --dev`.** `docker restart` không nạp lại `.env`
     (`env_file` chỉ được đọc khi tạo container).
-  - Sửa `requirements.txt`: build lại image (chạy không có `--dev`).
+  - Sửa `requirements.txt`: build lại image (chạy không có `--dev`). Image CPU cài theo `constraints-docker.txt`
+    (phiên bản cố định); muốn lên bản mới thì sửa file này, build, chạy test rồi mới deploy.
 - Các cờ khác của script: `--build-only`, `--pull` (lấy image GHCR), `--stage-only <dir>`, `--ui-only`,
-  `--backend-only`, `--gpu` (image CUDA + `docker-compose.autolabel.gpu.yml`), `--no-glass`, `--no-review-tools`,
-  `--no-vf-tools`. Xem `--help`.
+  `--backend-only`, `--gpu` (image CUDA + `docker-compose.autolabel.gpu.yml`), `--no-bridge` (không chạy container
+  bridge Colab, mục 4.0), `--no-glass`, `--no-review-tools`, `--no-vf-tools`. Xem `--help`.
 - Image backend: Python 3.11, PyTorch CPU, `ultralytics>=8.4.210,<8.5` (YOLO26 cần ≥ 8.4), `onnxruntime`. Kiểm tra:
   `docker exec cvat_autolabel python -c "import onnxruntime, ultralytics; print(onnxruntime.__version__, ultralytics.__version__)"`.
 - Mỗi run tải frame của task vào `workspaces/<task>_run_<id>/frames/` rồi xoá sau khi chạy xong
@@ -55,7 +107,7 @@ curl -fsS http://localhost:8080/autolabel/api/health
 | Preset | Dùng khi | Cấu hình | Tốc độ 2D / task 240 ảnh |
 | --- | --- | --- | --- |
 | **A (mặc định)** | Docker CPU, offline | `AUTOLABEL_DET2D_BACKEND=local`, `AUTOLABEL_DET2D_UNIFIED_MODEL=weights/nuimages_10cls_yolo26m_seg.onnx`, `AUTOLABEL_DET2D_IMGSZ=1280`; pose `yolov8s-pose.pt` | ~14,9 phút |
-| **C (Pilot, chính xác nhất)** | Có GPU bridge (Colab, Mac MPS, server CUDA) | `AUTOLABEL_DET2D_BACKEND=remote_http`, `AUTOLABEL_DET2D_REMOTE_URL=http://host.docker.internal:8777`; bridge chạy YOLO26x-seg 1280 + `yolo26x-pose` | ~20 s (A100), ~3,4 phút (M2 MPS) |
+| **C (Pilot, chính xác nhất)** | Có GPU bridge (Colab, Mac MPS, server CUDA) | `AUTOLABEL_DET2D_BACKEND=remote_http`; sidecar gọi container `cvat_det2d_bridge` (mục 4.0), hoặc bridge chạy tay qua `AUTOLABEL_DET2D_BRIDGE_URL`; bridge chạy YOLO26x-seg 1280 + `yolo26x-pose` | ~20 s (A100), ~3,4 phút (M2 MPS) |
 | D | CUDA ngay trong container (`--gpu`) | `BACKEND=local`, `UNIFIED_MODEL=weights/nuimages_10cls_yolo26x_seg.pt`, `AUTOLABEL_DET2D_POSE_MODEL=weights/yolo26x-pose.pt` | phụ thuộc GPU |
 
 **Pose:** Docker CPU (A) dùng `yolov8s-pose.pt` cho nhẹ. GPU Bridge / MPS / CUDA (C, D) dùng `yolo26x-pose.pt`.
@@ -103,7 +155,8 @@ bridge bằng tay nữa:
 - `restart: always`: bridge tự bật cùng Docker (máy khởi động lại, bridge bị lỗi), giống trên server.
 - Bridge chỉ phục vụ Colab (`--mode colab`), không cần torch. Lựa chọn "GPU on this computer" vì vậy báo là bridge
   chỉ nối Cloud. Muốn dùng GPU của Mac: chạy bridge `--mode both` bằng tay như dưới, rồi đặt
-  `AUTOLABEL_DET2D_BRIDGE_URL=http://host.docker.internal:8777` khi chạy `build-and-deploy.sh`.
+  `AUTOLABEL_DET2D_BRIDGE_URL=http://host.docker.internal:8777` trong `.env`, rồi chạy lại `build-and-deploy.sh`
+  (script đọc riêng `AUTOLABEL_DET2D_BRIDGE_URL`, `AUTOLABEL_COLAB_GPU`, `AUTOLABEL_COLAB_SESSION` từ `.env` cho compose).
 - Sidecar gọi bridge qua mạng nội bộ `http://cvat_det2d_bridge:8777`; biến này đè `AUTOLABEL_DET2D_REMOTE_URL`
   trong `.env`. Cổng 8777 không mở ra ngoài. Đặt `AUTOLABEL_DET2D_REMOTE_TOKEN` trong `.env` thì cả hai cùng dùng.
 - Khi khởi động, bridge dừng phiên Colab mà lần chạy trước để lại (ví dụ khi container bị restart lúc đang có T4), để

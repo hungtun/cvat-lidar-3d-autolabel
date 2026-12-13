@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import tempfile
 import unittest
@@ -43,6 +44,9 @@ def _dummy_cam() -> NuScenesCameraCalib:
     )
     return NuScenesCameraCalib(name="CAM_FRONT", K=K, T_lidar_to_cam=T, width=1600, height=900)
 
+
+# The serving image has onnxruntime but not onnx, which only the export to ONNX needs.
+HAS_ONNX = importlib.util.find_spec("onnx") is not None
 
 class TestFrustumPointNetLite(unittest.TestCase):
     def test_frustum_coordinate_and_heading_bin_roundtrip(self) -> None:
@@ -88,6 +92,7 @@ class TestFrustumPointNetLite(unittest.TestCase):
         m = points_in_mask_poly(np.array([[800.0, 490.0], [10.0, 10.0]]), poly)
         self.assertEqual(m.tolist(), [1.0, 0.0])
 
+    @unittest.skipUnless(HAS_ONNX, "onnx is only needed to train and export: pip install -r requirements-dev.txt")
     def test_torch_loss_backward_and_onnx_runner_parity(self) -> None:
         torch.manual_seed(7)
         model = build_frustum_pointnet_torch(hidden_scale=0.5)

@@ -2,6 +2,11 @@ FROM python:3.11-slim
 
 ARG TORCH_VARIANT=cpu
 ARG TORCH_INDEX_URL=""
+# Versions of the CPU image that produced the submitted results; the rest is pinned in constraints-docker.txt.
+# CUDA builds take the newest torch of their index (cu124 stops at torch 2.6), so they are not pinned.
+ARG TORCH_VERSION=2.15.0
+ARG TORCHVISION_VERSION=0.29.2
+ARG CLIP_COMMIT=7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -23,9 +28,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt /app/requirements.txt
+COPY requirements.txt constraints-docker.txt /app/
 
+# CUDA builds skip the constraints too: their torch needs other versions of its own dependencies (sympy...).
 RUN python -m pip install --upgrade pip setuptools wheel && \
+    PINS=/dev/null && \
     if [ -n "$TORCH_INDEX_URL" ]; then \
         pip install --no-cache-dir --index-url "$TORCH_INDEX_URL" torch torchvision; \
     elif [ "$TORCH_VARIANT" != "cpu" ]; then \
@@ -33,14 +40,15 @@ RUN python -m pip install --upgrade pip setuptools wheel && \
     else \
         # CPU wheels from the PyTorch index: the default PyPI wheels for Linux pull several
         # GB of CUDA libraries (also on arm64), which a CPU image never uses.
-        pip install --no-cache-dir --index-url "https://download.pytorch.org/whl/cpu" torch torchvision; \
+        pip install --no-cache-dir --index-url "https://download.pytorch.org/whl/cpu" "torch==${TORCH_VERSION}" "torchvision==${TORCHVISION_VERSION}" && \
+        PINS=/app/constraints-docker.txt; \
     fi && \
-    pip install --no-cache-dir "opencv-python-headless>=4.8.0" && \
+    pip install --no-cache-dir -c "$PINS" "opencv-python-headless>=4.8.0" && \
     grep -vE '^(lap|opencv-python)\b' /app/requirements.txt > /tmp/requirements-docker.txt && \
-    pip install --no-cache-dir -r /tmp/requirements-docker.txt && \
+    pip install --no-cache-dir -c "$PINS" -r /tmp/requirements-docker.txt && \
     rm -f /tmp/requirements-docker.txt && \
-    (pip install --no-cache-dir --only-binary=:all: "lap>=0.5.12" || true) && \
-    (pip install --no-cache-dir --no-deps https://github.com/ultralytics/CLIP/archive/refs/heads/main.zip || true)
+    (pip install --no-cache-dir --only-binary=:all: -c "$PINS" "lap>=0.5.12" || true) && \
+    (pip install --no-cache-dir --no-deps "https://github.com/ultralytics/CLIP/archive/${CLIP_COMMIT}.zip" || true)
 
 COPY app /app/app
 COPY pose_frustum /app/pose_frustum

@@ -368,19 +368,46 @@ if [ "$USE_DEV" -eq 1 ]; then
   COMPOSE_FILES+=(-f "$SCRIPT_DIR/docker-compose.autolabel.dev.yml")
 fi
 
+# Compose reads these when it builds the configuration, not from the container's env_file: take them from .env when
+# the shell does not set them, so a server keeps every setting in .env. Only these lines are read; .env is not sourced.
+for var in AUTOLABEL_DET2D_BRIDGE_URL AUTOLABEL_COLAB_GPU AUTOLABEL_COLAB_SESSION; do
+  if [ -z "${!var:-}" ] && [ -f "$AUTOLABEL_ROOT/.env" ]; then
+    value="$(grep -E "^${var}=" "$AUTOLABEL_ROOT/.env" | tail -n 1 | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//')" || true
+    if [ -n "$value" ]; then export "$var=$value"; fi
+  fi
+done
+
 export AUTOLABEL_ROOT
 export CVAT_AUTOLABEL_UI_IMAGE="$UI_IMAGE_TAG"
 export CVAT_AUTOLABEL_BACKEND_IMAGE="$BACKEND_IMAGE_TAG"
 export CVAT_AUTOLABEL_BRIDGE_IMAGE="$BRIDGE_IMAGE_TAG"
 
+PULL_SERVICES=("${SERVICES[@]}")
+if [ "$PULL_IMAGES" -eq 1 ] && [ "$DEPLOY_BRIDGE" -eq 1 ]; then
+  # The bridge image is in the registry only once CI has built it on main. Without it, build it here (small, no
+  # torch); if that is not possible either, deploy the rest: Cloud GPU stays off, the CPU path still works.
+  PULL_SERVICES=()
+  for svc in "${SERVICES[@]}"; do
+    [ "$svc" != cvat_det2d_bridge ] && PULL_SERVICES+=("$svc")
+  done
+  if ! docker compose "${COMPOSE_FILES[@]}" pull cvat_det2d_bridge; then
+    echo "[Bridge] $BRIDGE_IMAGE_TAG is not in the registry; building it from this checkout..."
+    if ! docker build --file "$AUTOLABEL_ROOT/Dockerfile.bridge" --tag "$BRIDGE_IMAGE_TAG" "$AUTOLABEL_ROOT"; then
+      echo "WARNING: could not pull or build $BRIDGE_IMAGE_TAG; deploying without the GPU bridge" \
+           "(Cloud GPU stays off)." >&2
+      SERVICES=("${PULL_SERVICES[@]}")
+    fi
+  fi
+fi
+
 if [ "$PULL_IMAGES" -eq 1 ]; then
-  echo "[Deploy] Pulling ${SERVICES[*]} from registry..."
-  docker compose "${COMPOSE_FILES[@]}" pull "${SERVICES[@]}"
+  echo "[Deploy] Pulling ${PULL_SERVICES[*]} from registry..."
+  docker compose "${COMPOSE_FILES[@]}" pull "${PULL_SERVICES[@]}"
   echo "[Deploy] Starting ${SERVICES[*]} via Docker Compose..."
   docker compose "${COMPOSE_FILES[@]}" up -d --no-deps "${SERVICES[@]}"
 else
   echo "[Deploy] Starting ${SERVICES[*]} via Docker Compose..."
-  docker compose "${COMPOSE_FILES[@]}" up -d --no-deps --pull never "${SERVICES[@]}"
+  docker compose "${COMPOSE_FILES[@]}" up -d --no-deps "${SERVICES[@]}"
 fi
 
 echo "Done! Services deployed: ${SERVICES[*]}"

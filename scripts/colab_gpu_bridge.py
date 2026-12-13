@@ -12,7 +12,7 @@ Endpoints:
 where it goes (``/infer/sequence?target=local`` or ``target=colab``). The local GPU loads its models on the first
 run; Colab starts a session only when a run asks for it and stops it after ``--idle-minutes``.
 
-Demo mode (Mac host for Docker ``cvat_autolabel`` via ``host.docker.internal:8777``, or ``labdev.me``)::
+Demo mode (Mac host for Docker ``cvat_autolabel`` via ``host.docker.internal:8777``, or a server)::
 
     python scripts/colab_gpu_bridge.py \\
         --mode colab --gpu T4 --session vf-det2d \\

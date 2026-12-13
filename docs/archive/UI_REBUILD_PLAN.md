@@ -4,7 +4,7 @@
 
 Tài liệu này là kế hoạch dựng lại giao diện CVAT (cvat-ui v2.74.1, build qua `cvat-ui-integration/`).
 Dashboard Auto Label trong drawer không thuộc phạm vi này. Việc chia làm ba giai đoạn, mỗi giai đoạn dùng một
-nhóm skill đã cài sẵn ở `.claude/skills/` (nguồn ghi trong [.claude/skills/SOURCES.md](../../.claude/skills/SOURCES.md)).
+nhóm skill thiết kế giao diện cài trên máy dev (`.claude/skills/`, không đưa vào repo).
 
 | Giai đoạn | Skill | Kết quả |
 | --- | --- | --- |

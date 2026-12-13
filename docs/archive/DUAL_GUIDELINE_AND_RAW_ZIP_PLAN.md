@@ -205,7 +205,7 @@ Bộ resolver thống nhất dùng chung cho `adapter.py`, `pointcloud_cache.py`
 2. **Offline N1-01B regression:** Chạy `scripts/eval_n1_01b_report.py` trên `mini_val` & `mini_train` với cache `det2d_yolo26x_seg_1280` → xác nhận **`Δ = 0.000`** so với mốc Pilot mới nhất.
 
 ### B. Kiểm thử End-to-End thực tế với 3 kịch bản ZIP thủ công trên CVAT local
-Tạo 1 project test riêng tạm trên CVAT local (tuyệt đối không đụng Project `#11`, `#12`, `labdev.me`) với 3 task ZIP **không có bất kỳ dòng `# NUSCENES_*` nào trong `.pcd`**:
+Tạo 1 project test riêng tạm trên CVAT local (không dùng các project dữ liệu có sẵn) với 3 task ZIP **không có bất kỳ dòng `# NUSCENES_*` nào trong `.pcd`**:
 
 1. **Kịch bản 1 — ZIP thủ công chuẩn gồm `pointcloud/*.pcd` (plain) + `related_images/*_pcd/*.jpg` + `calib/` (hoặc `v1.0-mini/*.json` hoặc sidecar `.jpg.json` chuẩn Supervisely/CVAT):**
    - Người dùng chỉ upload **1 lần duy nhất** lúc tạo task trên CVAT → kiểm tra `cvat_autolabel` tự đọc calib từ `/cvat_data/data/<data_id>/raw/` khớp `40/40` frame!
@@ -224,5 +224,3 @@ Tạo 1 project test riêng tạm trên CVAT local (tuyệt đối không đụn
 
 - **Không làm phình hệ thống:** Dùng chung 1 lõi pipeline, 1 file `nuscenes_tuned_config.json`, 1 bộ trọng số `YOLO26x-seg` / `YOLO26m-seg` cho cả 2 guideline; không thêm UI upload thừa khi `cvat_data:ro` đã có sẵn toàn bộ file từ ZIP gốc.
 - **Bảo mật mount `cvat_data`:** Bắt buộc mount **chỉ đọc (`:ro`)** trong `docker-compose.autolabel.yml`, chỉ đọc đúng thư mục `/cvat_data/data/<int(data_id)>/raw/` (ép kiểu `int` và kiểm tra path nằm trong root `cvat_data`).
-- **Giữ nguyên các ranh giới repo:** Không `git commit`/`push` khi chưa có lệnh, không đụng Project `#12` (`#80`–`#89`), không đụng `labdev.me`, không đụng 3 file cá nhân (`T019*.md`, `T019*.html`, `docs/Tong_hop_tool_CVAT_VinFast.docx`), giữ Colab `0.00 CU/hr`.
-- **Tránh xung đột giữa các agent:** Nếu agent khác (Claude) đang sửa `adapter.py` trong đợt Q2/26m hiện tại, cần đợi đợt đó hoàn tất rồi mới chạy Đợt 1A–1C theo kế hoạch này.
