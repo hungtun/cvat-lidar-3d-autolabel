@@ -18,6 +18,7 @@ import { listTools, loadedTools } from './api';
 import { applyProposals } from './apply';
 import { fromPoints, toPoints } from './cuboid';
 import { popLastManualEdit, recordManualFrameEdit } from './edited-frames';
+import { flipTrackProposals } from './flip-track';
 import { rotateBoxLocalAxis } from './multi-frame/edit-math';
 import MultiFrameOverlay from './multi-frame/multi-frame-overlay';
 import PreviewDialog, { PreviewData, PreviewRow } from './preview-dialog';
@@ -131,6 +132,31 @@ export default function VfToolsHost(): JSX.Element {
             })().catch((error) => {
                 notification.error({ message: `${tool.title} failed`, description: errorText(error) });
             });
+            return;
+        }
+        if (tool.id === 'flip-track') {
+            if (clientID === null) return;
+            const { annotation } = getCVATStore().getState();
+            const currentJob = annotation.job.instance;
+            if (!currentJob) return;
+            // No preview: the result is the same box facing the other way, and one Ctrl+Z takes it back.
+            flipTrackProposals(currentJob, clientID, frameOverride ?? annotation.player.frame.number)
+                .then((proposals) => applyProposals(currentJob, proposals))
+                .then(({ applied, frames, skipped }) => {
+                    if (applied) {
+                        refreshSizeTimeline();
+                        message.success(`Turned #${clientID} around on ${frames} frame(s). Ctrl+Z undoes it.`);
+                    }
+                    if (skipped.length) {
+                        notification.warning({
+                            message: `${skipped.length} frame(s) not turned`,
+                            description: skipped[0].reason,
+                        });
+                    }
+                })
+                .catch((error) => {
+                    notification.error({ message: `${tool.title} failed`, description: errorText(error) });
+                });
             return;
         }
         if (tool.id === 'sync-size-heading') {

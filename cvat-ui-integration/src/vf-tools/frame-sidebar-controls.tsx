@@ -8,6 +8,7 @@
 //   - Fit ground (selected box)
 //   - Fit ground every box of this frame
 //   - Align heading to motion (selected box)
+//   - Flip the whole track 180° (selected object, every frame)
 
 import React from 'react';
 import { useSelector } from 'react-redux';
@@ -92,6 +93,15 @@ const Rotate90Svg = (): JSX.Element => (
     </svg>
 );
 
+const FlipTrackSvg = (): JSX.Element => (
+    <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round'>
+        <path d='M4 8.5h14' />
+        <path d='M14.5 5L18 8.5 14.5 12' />
+        <path d='M20 15.5H6' />
+        <path d='M9.5 12L6 15.5 9.5 19' />
+    </svg>
+);
+
 interface SidebarEntry {
     id: string;
     label: string;
@@ -105,6 +115,7 @@ const SIDEBAR_ENTRIES: SidebarEntry[] = [
     { id: 'fit-ground-all', label: 'Fit ground every box of this frame', icon: FitGroundAllSvg },
     { id: 'align-heading', label: 'Align heading to motion (selected box)', icon: AlignHeadingSvg },
     { id: 'rotate-90', label: 'Rotate axes +90° (keep box · click twice for 180°)', icon: Rotate90Svg },
+    { id: 'flip-track', label: 'Flip the whole track 180° (front ↔ back, every frame)', icon: FlipTrackSvg },
 ];
 
 export default function VfFrameSidebarControls(): JSX.Element {
@@ -129,7 +140,7 @@ export default function VfFrameSidebarControls(): JSX.Element {
                 let reason = '';
                 if (!isToolAvailable(tool, sidecarTools)) {
                     reason = sidecarTools === null ? 'Loading annotation tools…' : 'Tool unavailable';
-                } else if (tool.scope === 'box') {
+                } else if (tool.scope !== 'frame') {
                     if (!activeState) {
                         reason = 'Select a 3D cuboid first';
                     } else if (activeState.lock) {
