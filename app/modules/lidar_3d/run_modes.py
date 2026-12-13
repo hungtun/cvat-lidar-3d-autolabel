@@ -15,6 +15,7 @@ so the dashboard only offers what will work; unavailable modes carry a reason co
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 RUN_MODES: Tuple[str, ...] = ("cpu", "gpu", "cloud")
@@ -32,6 +33,56 @@ BRIDGE_DOWN = "helper_not_running"
 NO_GPU = "no_gpu"
 NOT_SERVED = "not_served"
 NO_WEIGHTS = "weights_missing"     # the bridge has no detector weights to send to Colab
+
+
+def in_container_cuda_gpu() -> Optional[Tuple[str, str]]:
+    """Return ``(device, device_name)`` when this sidecar itself runs with NVIDIA CUDA enabled.
+
+    Activated when ``AUTOLABEL_DEVICE`` starts with ``cuda`` (e.g. ``docker-compose.autolabel.gpu.yml``)
+    and PyTorch detects a live CUDA device inside the container.
+    """
+    dev_env = os.environ.get("AUTOLABEL_DEVICE", "").strip().lower()
+    if not dev_env.startswith("cuda"):
+        return None
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return None
+        dev = "cuda:0" if dev_env == "cuda" else dev_env
+        try:
+            name = str(torch.cuda.get_device_name(0))
+        except Exception:
+            name = dev
+        return dev, name
+    except Exception:
+        return None
+
+
+def resolve_in_container_gpu_weights(project_root: Path | str) -> Tuple[Optional[str], Optional[str]]:
+    """Preferred GPU 2D detector & pose weights when running ``run_on='gpu'`` directly on in-container CUDA."""
+    wdir = Path(project_root).expanduser().resolve() / "weights"
+    unified = wdir / "nuimages_10cls_yolo26x_seg.pt"
+    pose = wdir / "yolo26x-pose.pt"
+    return (
+        str(unified) if unified.is_file() else None,
+        str(pose) if pose.is_file() else None,
+    )
+
+
+def bridge_has_local_gpu(health_timeout_s: float = 1.5) -> bool:
+    """True when the configured GPU bridge is reachable and serves ``target=local``."""
+    url = os.environ.get("AUTOLABEL_DET2D_REMOTE_URL", "").strip()
+    if not url:
+        return False
+    token = os.environ.get("AUTOLABEL_DET2D_REMOTE_TOKEN", "").strip() or None
+    from app.modules.lidar_3d.det2d_remote_client import RemoteDet2DClient, RemoteDet2DError
+
+    try:
+        health = RemoteDet2DClient(url, token=token).health(timeout_s=health_timeout_s)
+    except RemoteDet2DError:
+        return False
+    return bool(_bridge_targets(health)["local"].get("available"))
 
 
 def resolve_run_on(params: Mapping[str, Any]) -> Tuple[Optional[str], Optional[str]]:
@@ -99,7 +150,8 @@ def describe_run_modes(health_timeout_s: float = 2.0) -> Dict[str, Any]:
                 gpu["device_name"] = local.get("device_name") or local.get("device")
             else:
                 # A "both" bridge on a computer without a GPU says so in words; the others carry a code.
-                gpu["reason"] = local.get("reason") if local.get("reason") in (NO_GPU, NOT_SERVED) else NO_GPU
+                reason = local.get("reason")
+                gpu["reason"] = reason if reason in (NO_GPU, NOT_SERVED, BRIDGE_DOWN) else NO_GPU
             cloud["available"] = bool(colab.get("available"))
             if cloud["available"]:
                 cloud["gpu"] = colab.get("gpu")
@@ -110,6 +162,12 @@ def describe_run_modes(health_timeout_s: float = 2.0) -> Dict[str, Any]:
                 cloud["auto_stop_s"] = colab.get("auto_stop_s")
             else:
                 cloud["reason"] = NO_WEIGHTS if colab.get("reason") == NO_WEIGHTS else NOT_SERVED
+    if not gpu["available"]:
+        local_cuda = in_container_cuda_gpu()
+        if local_cuda is not None:
+            gpu["available"] = True
+            gpu["device_name"] = local_cuda[1]
+            gpu.pop("reason", None)
     cpu = {"id": "cpu", "available": True}
 
     if _env_backend() == "local":

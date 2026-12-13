@@ -138,6 +138,17 @@ class TestHeading2DModel(unittest.TestCase):
             resolved = resolve_camera_heading_voter(root, backend="auto")
             self.assertIsInstance(resolved, LetterboxHeading2DVoter)
 
+    def test_resolve_heading_weights_clean_1212_fallback(self) -> None:
+        from app.modules.lidar_3d.heading_2d_model import resolve_heading_2d_weights
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdir = root / "weights" / "clean_1212"
+            cdir.mkdir(parents=True)
+            cfile = cdir / "heading_2d_letterbox.onnx"
+            cfile.write_bytes(b"stub")
+            self.assertEqual(resolve_heading_2d_weights(root), cfile.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

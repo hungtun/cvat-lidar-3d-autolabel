@@ -17,10 +17,15 @@ on:
         required: false
         default: false
       deploy_azure:
-        description: 'Deploy CPU images to Azure VM via SSH after build'
+        description: 'Deploy images to Azure VM via SSH after build'
         type: boolean
         required: false
         default: true
+      deploy_gpu:
+        description: 'Deploy CUDA (:gpu) backend image on Azure VM (requires NVIDIA GPU VM)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -187,7 +192,7 @@ jobs:
 
   build-backend-gpu:
     name: Build & Push cvat-lidar-3d-backend GPU (Docker Hub & GHCR)
-    if: github.event_name == 'workflow_dispatch' && inputs.build_gpu
+    if: github.event_name == 'workflow_dispatch' && (inputs.build_gpu || inputs.deploy_gpu)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -234,9 +239,16 @@ jobs:
           cache-to: type=gha,mode=max,scope=backend-gpu
 
   deploy-azure:
-    name: Deploy to Azure VM (CPU)
-    needs: [build-cvat-ui, build-backend-cpu, build-bridge]
-    if: github.event_name == 'push' || inputs.deploy_azure
+    name: Deploy to Azure VM
+    needs: [build-cvat-ui, build-backend-cpu, build-bridge, build-backend-gpu]
+    if: >-
+      always()
+      && (github.event_name == 'push' || inputs.deploy_azure)
+      && needs.build-cvat-ui.result == 'success'
+      && needs.build-backend-cpu.result == 'success'
+      && needs.build-bridge.result == 'success'
+      && (needs.build-backend-gpu.result == 'success' || needs.build-backend-gpu.result == 'skipped')
+      && (!(inputs.deploy_gpu == true) || needs.build-backend-gpu.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -295,6 +307,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             cvat-ui-integration/build-and-deploy.sh \
             cvat-ui-integration/docker-compose.autolabel.yml \
+            cvat-ui-integration/docker-compose.autolabel.gpu.yml \
             cvat-ui-integration/cvat-settings-overlay.py \
             "${AZURE_USER}@${AZURE_HOST}:${REMOTE_DEPLOY_DIR}/cvat-ui-integration/"
           scp \
@@ -371,7 +384,7 @@ jobs:
             "${AZURE_USER}@${AZURE_HOST}" \
             "bash -c $(printf '%q' "${REMOTE_SCRIPT}") _ $(printf '%q' "${AZURE_DEPLOY_DIR:-cvat-lidar-3d-autolabel}")"
 
-      - name: Pull & deploy CVAT Core + AutoLabel (CPU) on Azure VM
+      - name: Pull & deploy CVAT Core + AutoLabel on Azure VM
         env:
           AZURE_HOST: ${{ secrets.AZURE_HOST }}
           AZURE_USER: ${{ secrets.AZURE_USER }}
@@ -380,6 +393,7 @@ jobs:
           CVAT_HOST: ${{ secrets.CVAT_HOST }}
           CVAT_VERSION: ${{ env.CVAT_VERSION }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DEPLOY_GPU: ${{ inputs.deploy_gpu == true && 'true' || 'false' }}
         run: |
           ssh \
             -i ~/.ssh/azure_deploy_key \
@@ -387,13 +401,14 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "${AZURE_USER}@${AZURE_HOST}" \
-            bash -s -- "${CVAT_HOST}" "${DOCKERHUB_USERNAME}" "${CVAT_VERSION}" "${AZURE_DEPLOY_DIR}" <<'EOF'
+            bash -s -- "${CVAT_HOST}" "${DOCKERHUB_USERNAME}" "${CVAT_VERSION}" "${AZURE_DEPLOY_DIR}" "${DEPLOY_GPU}" <<'EOF'
           set -euo pipefail
 
           CVAT_HOST="$1"
           DOCKERHUB_USERNAME="$2"
           CVAT_VERSION="$3"
           DEPLOY_DIR="$(cd "${4:-$HOME/cvat-lidar-3d-autolabel}" && pwd)"
+          DEPLOY_GPU="${5:-false}"
           CVAT_DIR="$(dirname "${DEPLOY_DIR}")/cvat"
 
           cd "${DEPLOY_DIR}"
@@ -449,34 +464,35 @@ jobs:
           chmod -R a+rX weights
           sudo -n chown -R 1000:1000 weights 2>/dev/null || true
 
-          echo "=== [3/4] Pulling & deploying CVAT + AutoLabel (CPU) from Docker Hub ==="
           export CVAT_HOST
           export CVAT_VERSION
           export CVAT_DIR
           export AUTOLABEL_ROOT="${DEPLOY_DIR}"
           export DOCKERHUB_USERNAME
           export CVAT_AUTOLABEL_UI_IMAGE="${DOCKERHUB_USERNAME}/cvat-ui:${CVAT_VERSION}-autolabel"
-          export CVAT_AUTOLABEL_BACKEND_IMAGE="${DOCKERHUB_USERNAME}/cvat-lidar-3d-backend:latest"
           export CVAT_AUTOLABEL_BRIDGE_IMAGE="${DOCKERHUB_USERNAME}/cvat-det2d-bridge:latest"
+
+          COMPOSE_FILES=(-f "${CVAT_DIR}/docker-compose.yml" -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml")
+          DEPLOY_FLAGS=(--pull)
+          if [ "${DEPLOY_GPU}" = "true" ]; then
+            echo "=== [3/4] Pulling & deploying CVAT + AutoLabel (CUDA GPU) from Docker Hub ==="
+            export CVAT_AUTOLABEL_BACKEND_IMAGE="${DOCKERHUB_USERNAME}/cvat-lidar-3d-backend:gpu"
+            COMPOSE_FILES+=(-f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.gpu.yml")
+            DEPLOY_FLAGS+=(--gpu)
+          else
+            echo "=== [3/4] Pulling & deploying CVAT + AutoLabel (CPU) from Docker Hub ==="
+            export CVAT_AUTOLABEL_BACKEND_IMAGE="${DOCKERHUB_USERNAME}/cvat-lidar-3d-backend:latest"
+          fi
 
           if ! docker ps --format '{{.Names}}' | grep -qx 'cvat_server' || [ "${NEED_CORE_UPGRADE}" -eq 1 ]; then
             echo "  Bootstrapping / upgrading full CVAT (${CVAT_VERSION}) + AutoLabel stack..."
-            docker compose \
-              -f "${CVAT_DIR}/docker-compose.yml" \
-              -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml" \
-              pull
-            docker compose \
-              -f "${CVAT_DIR}/docker-compose.yml" \
-              -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml" \
-              up -d
+            docker compose "${COMPOSE_FILES[@]}" pull
+            docker compose "${COMPOSE_FILES[@]}" up -d
             printf '%s\n' "${CVAT_VERSION}" > "${CVAT_DIR}/.cvat-version"
           else
             echo "  Core CVAT (${CVAT_VERSION}) is already running; updating cvat_ui, cvat_autolabel, cvat_det2d_bridge, traefik, cvat_server..."
-            ./cvat-ui-integration/build-and-deploy.sh --pull
-            docker compose \
-              -f "${CVAT_DIR}/docker-compose.yml" \
-              -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml" \
-              up -d --no-deps traefik cvat_server
+            ./cvat-ui-integration/build-and-deploy.sh "${DEPLOY_FLAGS[@]}"
+            docker compose "${COMPOSE_FILES[@]}" up -d --no-deps traefik cvat_server
           fi
 
           echo "=== [4/4] Verifying cvat_autolabel health ==="
