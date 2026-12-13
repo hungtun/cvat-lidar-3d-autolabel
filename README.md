@@ -18,6 +18,7 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
 | Architecture diagram | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagram at the top), [docs/BAO_CAO_HE_THONG.md, section 2](docs/BAO_CAO_HE_THONG.md) |
 | Specification and design | [docs/BAO_CAO_HE_THONG.md](docs/BAO_CAO_HE_THONG.md): problem and scope (1), architecture (2), algorithm (3), models (4), tools (5); [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, data flow, configuration |
 | Testing | [docs/TESTING.md](docs/TESTING.md): unit tests, quality scoring, labelling-time pilot, deployment checks |
+| Thumbnail | [docs/assets/thumbnail.png](docs/assets/thumbnail.png) |
 | Weekly logs | [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md); every experiment: [docs/EXPERIMENT_LOG.md](docs/EXPERIMENT_LOG.md) |
 
 ## Quick Start (Build Locally on Team Machine / Server)
