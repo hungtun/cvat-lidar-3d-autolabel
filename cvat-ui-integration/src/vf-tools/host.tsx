@@ -14,7 +14,7 @@ import notification from 'antd/lib/notification';
 import { CombinedState } from 'reducers';
 import { getCVATStore } from 'cvat-store';
 
-import { listTools, loadedTools } from './api';
+import { listTools, loadedTools, ToolProposal } from './api';
 import { applyProposals } from './apply';
 import { fromPoints, toPoints } from './cuboid';
 import { popLastManualEdit, recordManualFrameEdit } from './edited-frames';
@@ -109,29 +109,50 @@ export default function VfToolsHost(): JSX.Element {
             const { annotation } = getCVATStore().getState();
             const currentJob = annotation.job.instance;
             if (!currentJob) return;
-            const targetFrame = frameOverride ?? annotation.player.frame.number;
-            (async () => {
-                const states = await currentJob.annotations.get(targetFrame, false, []);
-                const st = states.find((item: any) => item.clientID === clientID);
-                if (!isVisibleCuboid(st) || st.lock || !Array.isArray(st.points) || st.points.length < 9) {
-                    throw new Error(`Object #${clientID} cannot be rotated on frame ${targetFrame}.`);
+            const hide = message.loading(`${tool.title}…`, 0);
+            void (async () => {
+                try {
+                    const proposals: ToolProposal[] = [];
+                    for (let f = currentJob.startFrame; f <= currentJob.stopFrame; f++) {
+                        const states = await currentJob.annotations.get(f, false, []);
+                        const st = states.find((item: any) => item.clientID === clientID);
+                        if (!isVisibleCuboid(st) || st.lock || !Array.isArray(st.points) || st.points.length < 9) {
+                            continue;
+                        }
+                        const src = fromPoints(st.points as number[]);
+                        const rotated = rotateBoxLocalAxis(src, 'top', Math.PI / 2, false);
+                        const nextBox = { ...rotated, l: src.w, w: src.l };
+                        const nextPoints = toPoints(nextBox, st.points as number[]);
+                        proposals.push({ client_id: clientID, frame: f, points: nextPoints });
+                    }
+
+                    if (proposals.length === 0) {
+                        throw new Error(`No visible, unlocked frames for object #${clientID} to rotate.`);
+                    }
+
+                    const res = await applyProposals(currentJob, proposals);
+                    if (res.applied > 0) {
+                        refreshSizeTimeline();
+                        message.success(`Rotated axes +90° on ${res.applied} frame(s). Ctrl+Z undoes it.`);
+                    }
+                    if (res.skipped.length > 0) {
+                        notification.warning({
+                            message: `${res.skipped.length} box(es) not applied`,
+                            description: (
+                                <div className='vf-tools-lines'>
+                                    {res.skipped.slice(0, 5)
+                                        .map(({ proposal, reason }) => `#${proposal.client_id}, frame ${proposal.frame}: ${reason}`)
+                                        .join('\n')}
+                                </div>
+                            ),
+                        });
+                    }
+                } catch (error) {
+                    notification.error({ message: `${tool.title} failed`, description: errorText(error) });
+                } finally {
+                    hide();
                 }
-                const src = fromPoints(st.points as number[]);
-                const rotated = rotateBoxLocalAxis(src, 'top', Math.PI / 2, false);
-                const nextBox = { ...rotated, l: src.w, w: src.l };
-                const nextPoints = toPoints(nextBox, st.points as number[]);
-                const res = await applyProposals(currentJob, [{
-                    client_id: clientID,
-                    frame: targetFrame,
-                    points: nextPoints,
-                }]);
-                if (res.applied) {
-                    recordManualFrameEdit(currentJob.id, clientID, targetFrame);
-                    refreshSizeTimeline();
-                }
-            })().catch((error) => {
-                notification.error({ message: `${tool.title} failed`, description: errorText(error) });
-            });
+            })();
             return;
         }
         if (tool.id === 'flip-track') {

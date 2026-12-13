@@ -196,6 +196,20 @@ Azure. Bước tải trọng số trên VM hiện chỉ lấy bộ của **luồ
 chạy YOLO26 thì cần đưa `nuimages_10cls_yolo26m_seg.onnx` lên VM qua link riêng và đặt preset A trong
 `.env` của VM.
 
+**Bridge trên VM Azure (cập nhật 13/12):** bridge giờ chạy thành container `cvat_det2d_bridge` cùng stack (mục 4.0), không cần cài gì trên host VM. Sau lần deploy đầu: chép `weights/nuimages_10cls_yolo26x_seg.pt` vào `weights/` trên VM, đăng nhập Colab một lần bằng `docker exec -it cvat_det2d_bridge colab whoami`, và đặt `AUTOLABEL_DET2D_REMOTE_TOKEN` trong `.env` (sidecar và bridge cùng đọc biến này). Compose đặt `AUTOLABEL_DET2D_REMOTE_URL` của sidecar thành `http://cvat_det2d_bridge:8777`, đè lên giá trị trong `.env`. Muốn giữ bridge chạy trên host VM như hướng dẫn cũ dưới đây thì đặt `AUTOLABEL_DET2D_BRIDGE_URL=http://host.docker.internal:8777` trong `.env` và deploy với `--no-bridge`. Container bridge không mở cổng nào ra host, nên hai cách không tranh cổng 8777.
+
+**Cách cũ: bridge chạy trên host VM Azure (11/12):**
+- `docker-compose.autolabel.yml` đã khai báo `extra_hosts: ["host.docker.internal:host-gateway"]` để container
+  `cvat_autolabel` trên Linux gọi được bridge trên host VM, và workflow đã tự đồng bộ `scripts/colab_gpu_bridge.py` +
+  `app/modules/lidar_3d/det2d_remote_worker.py` lên VM.
+- Trên host VM Azure: cài `colab` CLI (đăng nhập OAuth 1 lần), `fastapi`, `uvicorn`; copy
+  `weights/nuimages_10cls_yolo26x_seg.pt` vào `weights/`; chạy bridge lắng nghe `--host 0.0.0.0 --port 8777` kèm
+  `--token <secret>` (nhớ **không** mở cổng 8777 ra internet trong Azure NSG).
+- Trong `.env` trên VM Azure: đặt `AUTOLABEL_DET2D_REMOTE_URL=http://host.docker.internal:8777`,
+  `AUTOLABEL_DET2D_REMOTE_TOKEN=<secret>`, `AUTOLABEL_DET2D_REMOTE_TIMEOUT=900` (giữ `AUTOLABEL_DET2D_BACKEND=local`
+  nếu muốn mặc định CPU và để người label chọn **Cloud GPU** trên dashboard). Sau khi sửa `.env`, chạy lại
+  `./cvat-ui-integration/build-and-deploy.sh --pull --backend-only` để recreate container.
+
 ## 7. Train lại model Gói C (Frustum-PointNet Lite + Letterbox 2D Heading)
 
 Tài liệu này là quy trình chạy trọn gói (1 lệnh / bước) cho **Gói C** ngay khi bạn có Wi-Fi ổn định và mở Colab GPU. Toàn bộ mã nguồn suy luận (inference), cầu nối pipeline, xuất ONNX, unit test và smoke test offline đã được xây dựng và kiểm chứng sẵn trong repo.
