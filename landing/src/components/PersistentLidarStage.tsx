@@ -371,7 +371,7 @@ export const PersistentLidarStage: React.FC<PersistentLidarStageProps> = ({
         tExplode = 0;
         tOpacity = 0.14;
       } else if (st.activeChapter === 3) {
-        // Ch 04: 360° BEV Best View & Orient Anything — Strict top-down BEV looking straight DOWN
+        // Ch 04: 360° BEV Best View & heading — Strict top-down BEV looking straight DOWN
         tYaw = -Math.PI / 2;
         tPitch = 1.48; // ~85° top-down
         tDist = isDesktop ? 52 : 62;
@@ -1481,7 +1481,7 @@ export const PersistentLidarStage: React.FC<PersistentLidarStageProps> = ({
 
       hitboxesRef.current = hitboxesPool;
 
-      // 8. Chapter 04 BEV: Floating 2D Optical Viewfinder Plate + Orient Anything p_front bar!
+      // 8. Chapter 04 BEV: Floating 2D Optical Viewfinder Plate + heading-model p_front bar
       if (cam.bevAlpha > 0.35 && isDesktop) {
         const sel = actors.find((a) => a.id === st.selectedActorId) || actors[0];
         const pose = getActorPose(sel, frameFloat);
@@ -1564,10 +1564,10 @@ export const PersistentLidarStage: React.FC<PersistentLidarStageProps> = ({
         ctx.lineTo(bx + depthDx + bw * 0.92, by + depthDy + bh * 0.92);
         ctx.stroke();
 
-        // Orient Anything (ICML 2025) azimuth vote readout
+        // 2D heading model front/back vote readout
         ctx.fillStyle = pal.inkMuted;
         ctx.font = '500 8.5px "JetBrains Mono", monospace';
-        ctx.fillText('ORIENT ANYTHING · p_front', px + 12, py + 128);
+        ctx.fillText('HEADING 2D · p_front', px + 12, py + 128);
         ctx.fillStyle = pal.ink;
         ctx.font = '600 9px "JetBrains Mono", monospace';
         ctx.fillText(`${Math.round(sel.orientPFront * 100)}%`, px + plateW - 36, py + 128);

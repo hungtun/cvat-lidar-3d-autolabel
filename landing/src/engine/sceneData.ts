@@ -29,7 +29,7 @@ export interface RoadActor {
   source: 'auto' | 'manual';
   conf: number;
   lqs: number;
-  orientPFront: number; // Orient Anything (ICML 2025) front/back probability
+  orientPFront: number; // front/back probability from the 2D heading model
   pathType: ActorPathType;
   x0: number;
   y0: number;
@@ -102,11 +102,11 @@ export const QC_METADATA: Record<
     code: 'QC·02',
     severity: 'POOR',
     metric: 'Δθ 178°',
-    fixedMetric: 'Pose OK ✓',
+    fixedMetric: 'Đúng hướng ✓',
     title: 'Lật hướng 180° trong chuỗi track',
-    sub: '17-keypoint YOLOv8-pose vai/hông 3D',
+    sub: 'So với hướng chạy và đa số frame của track',
     frame: 18,
-    fixLabel: 'Xoay theo pose',
+    fixLabel: 'Fix 180° flips',
   },
   duplicate: {
     actorId: 'van-09',

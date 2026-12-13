@@ -362,7 +362,7 @@ export const GlobalMapChapter: React.FC<GlobalMapChapterProps> = ({
         </div>
 
         <div className="mt-5 font-mono-tech text-[11px] leading-relaxed text-[var(--ink-3)]">
-          CheckID Recall 93% (10 scene) · 0 lỗ hổng nội suy track
+          CheckID · recall 93%, precision top 10 = 100% (166 chỗ cắt track GT, 10 scene)
         </div>
       </div>
     </section>
@@ -619,7 +619,7 @@ export const MultiFrameChapter: React.FC<MultiFrameChapterProps> = ({ theme }) =
 };
 
 /* ───────────────────────────────────────────────────────────────────────────
-   CHAPTER 04 — 360° BEV BEST VIEW & ORIENT ANYTHING (Strict +85° top-down!)
+   CHAPTER 04 — 360° BEV BEST VIEW & HEADING (Strict +85° top-down!)
    ─────────────────────────────────────────────────────────────────────────── */
 const SELECTABLE_ACTORS = buildRoadActors().filter((a) =>
   ['truck-04', 'car-01', 'van-09', 'ped-12', 'moto-19', 'car-07'].includes(a.id)
@@ -660,8 +660,9 @@ export const BestViewChapter: React.FC<BestViewChapterProps> = ({
         </h2>
 
         <p className="mt-3.5 text-[14px] leading-[1.6] text-[var(--ink-2)]">
-          Tự nổi camera nhìn rõ nhất, chiếu 3D→2D và xác định đầu/đuôi xe đỗ bằng{' '}
-          <strong className="font-semibold text-[var(--ink)]">Orient Anything</strong> (ICML 2025).
+          Tự nổi camera nhìn rõ nhất, chiếu 3D→2D và đọc đầu/đuôi xe, hướng người đi bộ bằng{' '}
+          <strong className="font-semibold text-[var(--ink)]">model hướng tự train</strong> (ConvNeXt-Tiny, bỏ phiếu
+          theo cả track).
         </p>
 
         <div
@@ -710,8 +711,8 @@ export const BestViewChapter: React.FC<BestViewChapterProps> = ({
         </div>
 
         <div className="mt-5 font-mono-tech text-[11px] leading-relaxed text-[var(--ink-3)]">
-          <div>YOLO-Worldv2 · nuImages · Pose · CLIP</div>
-          <div>Orient Anything · 93% đúng hướng xe tải</div>
+          <div>YOLO26x-seg (nuImages) · Pose · CLIP</div>
+          <div>Đúng đầu/đuôi · xe con 96.3% · người 87.6%</div>
         </div>
       </div>
     </section>
@@ -930,17 +931,17 @@ export const MetricsDeployChapter: React.FC = () => {
             06 / Đánh giá định lượng (Benchmark)
           </span>
           <span className="font-mono-tech text-[11px] text-[var(--ink-3)]">
-            nuScenes v1.0-mini (Guideline V1) · 10 scene · 404 frame · 11,622 box GT
+            50 scene val chính thức nuScenes · 2,014 frame · 40,162 hộp GT · chỉ chấm, không chỉnh tham số
           </span>
         </div>
 
         {/* Giant Swiss Hairline Numerals — Standard research perception metrics */}
         <div className="grid grid-cols-2 border-b border-[var(--hairline)] sm:grid-cols-4">
           {[
-            { num: '0.655', unit: '', label: '3D mAP · nuScenes', sub: 'Held-out val · 8 class', accent: true },
-            { num: '89.8', unit: '%', label: 'Precision @ 2m', sub: 'Recall 76.4% · 3,577 box', accent: false },
-            { num: '0.18', unit: 'm', label: 'Median ATE (tâm)', sub: 'Đáy Δz trung vị 8.3 cm', accent: true },
-            { num: '99.7', unit: '%', label: 'Size Consistency', sub: 'ΔL/W/H ≤ 5% theo track', accent: false },
+            { num: '0.605', unit: '', label: '3D mAP · nuScenes 10 class', sub: 'Guideline 8 class (mô phỏng): 0.527', accent: true },
+            { num: '82.2', unit: '%', label: 'Recall @ 2m', sub: 'Precision 69.4% · 82.3% sau ngưỡng ghi', accent: false },
+            { num: '12.1', unit: '°', label: 'Sai số yaw trung bình', sub: 'Hộp lật 180°: 2.0% · IoU 3D 0.565', accent: false },
+            { num: '85', unit: '%', label: 'Nhanh hơn gán tay', sub: '9.7 s so với 65.5 s / hộp đúng (đo thử)', accent: true },
           ].map((stat, i) => (
             <motion.div
               key={stat.label}
@@ -963,7 +964,7 @@ export const MetricsDeployChapter: React.FC = () => {
               >
                 {stat.num}
                 {stat.unit && (
-                  <span className={cn('not-italic text-2xl sm:text-3xl', stat.unit !== '%' && 'ml-1')}>
+                  <span className={cn('not-italic text-2xl sm:text-3xl', stat.unit === 'm' && 'ml-1')}>
                     {stat.unit}
                   </span>
                 )}
@@ -982,7 +983,7 @@ export const MetricsDeployChapter: React.FC = () => {
         <div className="py-8 border-b border-[var(--hairline)]">
           <div className="flex flex-wrap items-center gap-6 font-mono-tech text-[12px] font-medium uppercase tracking-[0.06em]">
             {[
-              { id: 'eval' as const, label: 'Phát hiện & Hướng 3D' },
+              { id: 'eval' as const, label: 'AP theo class' },
               { id: 'tracking' as const, label: 'Tracking & Công cụ 3D' },
               { id: 'qc' as const, label: 'Auto QC tổng hợp' },
             ].map((t) => (
@@ -1018,16 +1019,18 @@ export const MetricsDeployChapter: React.FC = () => {
               <div className="grid grid-cols-1 gap-x-12 gap-y-4 sm:grid-cols-2">
                 {(slice === 'eval'
                   ? [
-                      { k: 'Car · Precision @ 2m (AP 0.673)', v: 93.1, text: '93.1%', hi: true },
-                      { k: 'Heading đúng chiều (Non-flipped · Orient Anything)', v: 90.5, text: '90.5%', hi: true },
-                      { k: 'Truck · 3D AP (Recall 91.6%)', v: 85.4, text: '0.854' },
-                      { k: 'Pedestrian · 3D AP (Precision 86.7%)', v: 69.5, text: '0.695' },
+                      { k: 'Motorcycle · AP (recall 87.2%)', v: 81.9, text: '0.819', hi: true },
+                      { k: 'Pedestrian · AP (recall 81.4%)', v: 75.9, text: '0.759', hi: true },
+                      { k: 'Car · AP (recall 85.1%, lật 1.4%)', v: 73.1, text: '0.731', hi: true },
+                      { k: 'Barrier · AP (recall 82.1%)', v: 67.3, text: '0.673' },
+                      { k: 'Truck · AP (recall 68.2%)', v: 42.0, text: '0.420' },
+                      { k: 'Trailer · AP (recall 44.8%, điểm yếu)', v: 24.4, text: '0.244' },
                     ]
                   : slice === 'tracking'
                   ? [
                       { k: 'Fix 180° Flips · Precision / Recall (228 frame)', v: 100, text: '100%', hi: true },
-                      { k: 'Fit Ground · Tái lập cao độ z (≤ 10 cm so với GT-fit)', v: 97.5, text: '97.5%', hi: true },
-                      { k: 'CheckID · Recall nối track đứt (P@10 = 100%)', v: 93, text: '93.0%' },
+                      { k: 'Fit Ground · Đáy lệch < 10 cm so với GT (mục tiêu 90%)', v: 53.3, text: '53.3%' },
+                      { k: 'CheckID · Recall nối track đứt (P@10 = 100%)', v: 93, text: '93.0%', hi: true },
                       { k: 'Snap Sequence · Tâm < 0.3 m (AOE 2.0° · ADE 0.27 m)', v: 71.3, text: '71.3%' },
                     ]
                   : [
@@ -1067,9 +1070,9 @@ export const MetricsDeployChapter: React.FC = () => {
 
               <p className="mt-5 font-mono-tech text-[11px] leading-relaxed text-[var(--ink-3)]">
                 {slice === 'eval'
-                  ? 'Held-out mini_val (81 frame · 3,577 box GT, không tune tham số) · ghép tâm < 2 m theo bộ chấm AP nuScenes · 0 box ngoài tầm.'
+                  ? 'AP theo khoảng cách tâm 0.5 / 1 / 2 / 4 m như nuScenes · bản chốt hơn bản chỉ thuật toán ở 45/50 scene · đủ 10 class trong báo cáo hệ thống.'
                   : slice === 'tracking'
-                  ? 'Gây nhiễu có kiểm soát trên 10 scene · Fit Ground 10,748 box · Snap 214 track / 3,486 box · CheckID 166 điểm đứt · 0 lỗ hổng.'
+                  ? 'Làm nhiễu hộp GT rồi chạy công cụ · Fit Ground 10,748 box · Snap 214 track / 3,486 box · CheckID 166 chỗ cắt · Fit Ground và Snap chưa đạt mục tiêu 90%.'
                   : 'Trung bình có trọng số trên 5,670 box GT (3 scene, tiêm lỗi ~8%/loại) · báo nhầm thêm TB 0.43% · quét 11–17 s / chuỗi.'}
               </p>
             </motion.div>
@@ -1078,15 +1081,17 @@ export const MetricsDeployChapter: React.FC = () => {
 
         {/* Ecosystem capability strip */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[var(--hairline)] py-4 font-mono-tech text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--ink-2)]">
+          <span>Cloud GPU · Colab T4</span>
+          <span className="text-[var(--ink-3)]">·</span>
           <span>Batch Queue đa task</span>
           <span className="text-[var(--ink-3)]">·</span>
-          <span>Static Fill + Occlusion ≤ 6f</span>
+          <span>Hoàn tác 1 bước</span>
           <span className="text-[var(--ink-3)]">·</span>
-          <span>Keyframe Slider + 5f Popup</span>
+          <span>Log thời gian duyệt</span>
           <span className="text-[var(--ink-3)]">·</span>
-          <span>QC Overview 5 tiêu chí</span>
+          <span>QC 5 tiêu chí</span>
           <span className="text-[var(--ink-3)]">·</span>
-          <span>8-Class Guideline</span>
+          <span>nuScenes 10 class / Guideline 8 class</span>
         </div>
 
         {/* Single-line deploy strip */}
@@ -1118,6 +1123,9 @@ export const MetricsDeployChapter: React.FC = () => {
                 [ Local Build ]
               </button>
             </div>
+            <p className="mt-2.5 max-w-md text-[12.5px] leading-[1.55] text-[var(--ink-2)]">
+              Số liệu trên đo với detector 2D trên GPU: khi chạy Auto Label, chọn <strong className="font-semibold text-[var(--ink)]">Cloud GPU</strong> hoặc GPU của máy.
+            </p>
           </div>
 
           <button
@@ -1153,9 +1161,17 @@ export const MetricsDeployChapter: React.FC = () => {
           <span className="text-[var(--ink-3)]">Scale 1:200 BEV</span>
         </div>
         <div className="flex flex-wrap items-center gap-5">
-          <span>Overlay ~260 KB</span>
-          <span>Sidecar ~1.9 MB</span>
+          <span>Bản nộp 13/12/2026</span>
           <span>CVAT v2.85.0</span>
+          <a
+            href="https://github.com/hungtun/cvat-lidar-3d-autolabel/blob/submission/n1-01b-final/docs/BAO_CAO_HE_THONG.md"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-[var(--ink)] hover:text-[var(--signal)] transition-colors"
+          >
+            <span>Báo cáo hệ thống</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </a>
           <a
             href="https://github.com/hungtun/cvat-lidar-3d-autolabel"
             target="_blank"
