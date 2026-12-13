@@ -21,6 +21,9 @@ services:
       AUTOLABEL_ENV_FILE: "/app/workspaces/.env.docker"
       AUTOLABEL_POSE_FRUSTUM_DIR: "${AUTOLABEL_POSE_FRUSTUM_DIR:-/app}"
       AUTOLABEL_DEVICE: "${AUTOLABEL_DEVICE:-auto}"
+      # The GPU bridge below; set AUTOLABEL_DET2D_BRIDGE_URL to use a bridge started by hand instead (for example
+      # http://host.docker.internal:8777 for the GPU of a Mac). This wins over AUTOLABEL_DET2D_REMOTE_URL in .env.
+      AUTOLABEL_DET2D_REMOTE_URL: "${AUTOLABEL_DET2D_BRIDGE_URL:-http://cvat_det2d_bridge:8777}"
       YOLO_AUTOINSTALL: "false"
       YOLO_CONFIG_DIR: "/tmp/.ultralytics"
     volumes:
@@ -40,3 +43,37 @@ services:
       traefik.http.middlewares.autolabel-stripprefix.stripprefix.prefixes: "/autolabel"
     networks:
       - cvat
+
+  # Runs the camera 2D detection on a Google Colab GPU ("Cloud GPU" on the dashboard). It starts with the stack and
+  # is restarted when it stops, so nobody has to start it by hand. Colab is only used, and paid, after someone presses
+  # "Find a T4"; the bridge stops the session after 15 idle minutes. Sign in to Google once per machine:
+  #   docker exec -it cvat_det2d_bridge colab whoami
+  cvat_det2d_bridge:
+    container_name: cvat_det2d_bridge
+    image: "${CVAT_AUTOLABEL_BRIDGE_IMAGE:-sual/cvat-det2d-bridge:latest}"
+    restart: always
+    stop_grace_period: 90s        # time to stop a running Colab session
+    env_file:
+      - path: "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/.env"
+        required: false
+    command:
+      - "--gpu"
+      - "${AUTOLABEL_COLAB_GPU:-T4}"
+      - "--session"
+      - "${AUTOLABEL_COLAB_SESSION:-vf-det2d}"
+      - "--model"
+      - "/app/weights/nuimages_10cls_yolo26x_seg.pt"
+      - "--pose-model"
+      - "yolo26x-pose.pt"
+      - "--imgsz"
+      - "1280"
+      - "--idle-minutes"
+      - "15"
+    volumes:
+      - "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/weights:/app/weights:ro"
+      - cvat_det2d_bridge_auth:/colab-auth
+    networks:
+      - cvat
+
+volumes:
+  cvat_det2d_bridge_auth:

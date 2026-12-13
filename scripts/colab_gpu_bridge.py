@@ -63,6 +63,8 @@ logger = logging.getLogger("colab_gpu_bridge")
 WARM_NO_GPU_FREE = "no_gpu_free"
 WARM_SIGN_IN_EXPIRED = "sign_in_expired"
 WARM_FAILED = "start_failed"
+# Why Colab is off on this bridge (``targets.colab.reason`` of ``/health``).
+WEIGHTS_MISSING = "weights_missing"
 
 
 def warm_error_code(exc: BaseException) -> str:
@@ -149,9 +151,11 @@ class ColabSessionRunner:
         check: bool = True,
     ) -> subprocess.CompletedProcess[str]:
         cmd = [self.colab_bin, *args]
+        # Without input, stdin is closed: a colab command that asks for a sign-in fails at once instead of waiting.
         res = subprocess.run(
             cmd,
             input=stdin_text,
+            stdin=subprocess.DEVNULL if stdin_text is None else None,
             text=True,
             capture_output=True,
             timeout=timeout,
@@ -394,6 +398,22 @@ class ColabSessionRunner:
                 logger.warning("Could not get a Colab %s (%s): %s", self.gpu, self._warm_error, exc)
                 # Never leave a half-started session running up compute units.
                 self._run_cli(["stop", "-s", self.session], timeout=60.0, check=False)
+
+    def release_leftover_session(self) -> None:
+        """Stop a session an earlier bridge process left running, so it does not use compute units unseen.
+
+        A bridge that restarts (crash, reboot, new image) has forgotten the session it had open. The same call tells
+        early when the colab tool is not signed in: the dashboard shows it before anyone asks for a GPU.
+        """
+        with self._lock:
+            try:
+                self._run_cli(["stop", "-s", self.session], timeout=60.0)
+            except PermissionError:
+                self._warm_error = WARM_SIGN_IN_EXPIRED
+                logger.warning("The colab tool is not signed in, so Cloud GPU cannot start. Sign in with `colab whoami` "
+                               "(in Docker: docker exec -it cvat_det2d_bridge colab whoami).")
+            except Exception as exc:  # noqa: BLE001 - usually "no such session"
+                logger.info("No earlier Colab session to stop (%s).", str(exc).strip().splitlines()[-1][:200])
 
     def stop(self) -> None:
         with self._lock:
@@ -770,7 +790,14 @@ def main() -> int:
         )
 
     if args.mode == "colab":
-        runner: Any = make_colab()
+        try:
+            runner: Any = make_colab()
+        except (FileNotFoundError, ValueError) as exc:
+            # A service restarts a bridge that exits, so say what is missing instead of failing again and again.
+            logger.error("Colab is off: %s", exc)
+            runner = MultiTargetRunner(local_factory=None, local_device=None, colab=None, colab_reason=WEIGHTS_MISSING)
+        else:
+            threading.Thread(target=runner.release_leftover_session, name="colab-leftover", daemon=True).start()
     elif args.mode == "local-gpu":
         runner = make_local(args.device)
     else:
@@ -780,7 +807,13 @@ def main() -> int:
         if not Path(args.colab_bin).exists():
             colab_reason = "The colab command line tool is not installed on this computer."
         else:
-            colab = make_colab()
+            try:
+                colab = make_colab()
+            except (FileNotFoundError, ValueError) as exc:
+                logger.error("Colab is off: %s", exc)
+                colab_reason = WEIGHTS_MISSING
+            else:
+                threading.Thread(target=colab.release_leftover_session, name="colab-leftover", daemon=True).start()
         runner = MultiTargetRunner(
             local_factory=(lambda: make_local(device)) if device else None,
             local_device=device,

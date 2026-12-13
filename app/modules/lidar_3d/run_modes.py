@@ -31,6 +31,7 @@ NO_BRIDGE_URL = "not_configured"
 BRIDGE_DOWN = "helper_not_running"
 NO_GPU = "no_gpu"
 NOT_SERVED = "not_served"
+NO_WEIGHTS = "weights_missing"     # the bridge has no detector weights to send to Colab
 
 
 def resolve_run_on(params: Mapping[str, Any]) -> Tuple[Optional[str], Optional[str]]:
@@ -108,7 +109,7 @@ def describe_run_modes(health_timeout_s: float = 2.0) -> Dict[str, Any]:
                 cloud["error"] = colab.get("error")
                 cloud["auto_stop_s"] = colab.get("auto_stop_s")
             else:
-                cloud["reason"] = NOT_SERVED
+                cloud["reason"] = NO_WEIGHTS if colab.get("reason") == NO_WEIGHTS else NOT_SERVED
     cpu = {"id": "cpu", "available": True}
 
     if _env_backend() == "local":

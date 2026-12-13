@@ -140,6 +140,51 @@ jobs:
           cache-from: type=gha,scope=backend-cpu
           cache-to: type=gha,mode=max,scope=backend-cpu
 
+  build-bridge:
+    name: Build & Push cvat-det2d-bridge (Docker Hub & GHCR)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare image metadata
+        id: meta
+        run: |
+          echo "owner=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')" >> "${GITHUB_OUTPUT}"
+          echo "short_sha=$(git rev-parse --short HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push GPU bridge image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.bridge
+          push: true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-det2d-bridge:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/cvat-det2d-bridge:sha-${{ steps.meta.outputs.short_sha }}
+            ghcr.io/${{ steps.meta.outputs.owner }}/cvat-det2d-bridge:latest
+            ghcr.io/${{ steps.meta.outputs.owner }}/cvat-det2d-bridge:sha-${{ steps.meta.outputs.short_sha }}
+          cache-from: type=gha,scope=bridge
+          cache-to: type=gha,mode=max,scope=bridge
+
   build-backend-gpu:
     name: Build & Push cvat-lidar-3d-backend GPU (Docker Hub & GHCR)
     if: github.event_name == 'workflow_dispatch' && inputs.build_gpu
@@ -190,7 +235,7 @@ jobs:
 
   deploy-azure:
     name: Deploy to Azure VM (CPU)
-    needs: [build-cvat-ui, build-backend-cpu]
+    needs: [build-cvat-ui, build-backend-cpu, build-bridge]
     if: github.event_name == 'push' || inputs.deploy_azure
     runs-on: ubuntu-latest
     steps:
@@ -390,19 +435,20 @@ jobs:
           export DOCKERHUB_USERNAME
           export CVAT_AUTOLABEL_UI_IMAGE="${DOCKERHUB_USERNAME}/cvat-ui:${CVAT_VERSION}-autolabel"
           export CVAT_AUTOLABEL_BACKEND_IMAGE="${DOCKERHUB_USERNAME}/cvat-lidar-3d-backend:latest"
+          export CVAT_AUTOLABEL_BRIDGE_IMAGE="${DOCKERHUB_USERNAME}/cvat-det2d-bridge:latest"
 
           if ! docker ps --format '{{.Names}}' | grep -qx 'cvat_server'; then
             echo "  Core CVAT is not running; bootstrapping full CVAT (${CVAT_VERSION}) + AutoLabel stack..."
             docker compose \
               -f "${CVAT_DIR}/docker-compose.yml" \
               -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml" \
-              pull cvat_ui cvat_autolabel
+              pull cvat_ui cvat_autolabel cvat_det2d_bridge
             docker compose \
               -f "${CVAT_DIR}/docker-compose.yml" \
               -f "${DEPLOY_DIR}/cvat-ui-integration/docker-compose.autolabel.yml" \
               up -d
           else
-            echo "  Core CVAT is already running; updating cvat_ui + cvat_autolabel..."
+            echo "  Core CVAT is already running; updating cvat_ui + cvat_autolabel + cvat_det2d_bridge..."
             ./cvat-ui-integration/build-and-deploy.sh --pull
           fi
 

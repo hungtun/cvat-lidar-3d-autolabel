@@ -23,6 +23,8 @@ USER_SET_UI_IMAGE="${CVAT_AUTOLABEL_UI_IMAGE:-}"
 USER_SET_BACKEND_IMAGE="${CVAT_AUTOLABEL_BACKEND_IMAGE:-}"
 UI_IMAGE_TAG="${USER_SET_UI_IMAGE:-sual/cvat-ui:${CVAT_VERSION}-autolabel}"
 BACKEND_IMAGE_TAG="${USER_SET_BACKEND_IMAGE:-sual/cvat-lidar-3d-backend:latest}"
+USER_SET_BRIDGE_IMAGE="${CVAT_AUTOLABEL_BRIDGE_IMAGE:-}"
+BRIDGE_IMAGE_TAG="${USER_SET_BRIDGE_IMAGE:-sual/cvat-det2d-bridge:latest}"
 DASHBOARD_URL="${AUTOLABEL_DASHBOARD_URL:-/autolabel}"
 TORCH_VARIANT="${TORCH_VARIANT:-cpu}"
 TORCH_INDEX_URL="${TORCH_INDEX_URL:-}"
@@ -38,6 +40,7 @@ APPLY_REVIEW_TOOLS=1
 APPLY_VF_TOOLS=1
 USE_GPU=0
 USE_DEV=0
+USE_BRIDGE=1
 STAGE_ONLY_DIR=""
 
 while [ "$#" -gt 0 ]; do
@@ -84,6 +87,9 @@ while [ "$#" -gt 0 ]; do
     --no-vf-tools)
       APPLY_VF_TOOLS=0
       ;;
+    --no-bridge)
+      USE_BRIDGE=0
+      ;;
     --dev)
       # The sidecar runs this checkout's app/ and pose_frustum/ (mounted), so its image is not rebuilt.
       USE_DEV=1
@@ -103,6 +109,8 @@ Options:
   --no-glass          Build without the Liquid Glass theme (users can also open ?glass=off)
   --no-review-tools   Build without the review tools (best-view camera pop-up, review timing log)
   --no-vf-tools       Build without the VinFast-style annotation tools (src/vf-tools + vf-tools.patch)
+  --no-bridge         Leave out the GPU bridge (cvat_det2d_bridge, Cloud GPU on Colab), deployed with the backend
+                      by default
   --dev               Run the cvat_autolabel sidecar from this checkout: mounts app/ and pose_frustum/
                       (docker-compose.autolabel.dev.yml) and skips the backend image build.
                       After editing Python only: docker restart cvat_autolabel
@@ -120,6 +128,9 @@ Environment overrides:
   GHCR_OWNER                     GitHub owner/org for --pull GHCR images (default: hungtun)
   CVAT_AUTOLABEL_UI_IMAGE        UI image tag override
   CVAT_AUTOLABEL_BACKEND_IMAGE   Backend image tag override
+  CVAT_AUTOLABEL_BRIDGE_IMAGE    GPU bridge image tag override
+  AUTOLABEL_DET2D_BRIDGE_URL     Bridge the sidecar uses (default: the cvat_det2d_bridge container)
+  AUTOLABEL_COLAB_GPU            Colab GPU of the bridge: T4 (default), L4, A100...
   AUTOLABEL_DASHBOARD_URL        Dashboard URL baked into cvat-ui (default: /autolabel)
   TORCH_VARIANT                  cpu (default) or cu121/cu124/cu126
   TORCH_INDEX_URL                Optional custom PyTorch wheel index URL
@@ -150,6 +161,14 @@ if [ "$PULL_IMAGES" -eq 1 ]; then
       BACKEND_IMAGE_TAG="${PULL_PREFIX}/cvat-lidar-3d-backend:latest"
     fi
   fi
+  if [ -z "$USER_SET_BRIDGE_IMAGE" ]; then
+    BRIDGE_IMAGE_TAG="${PULL_PREFIX}/cvat-det2d-bridge:latest"
+  fi
+fi
+# The bridge goes with the backend.
+DEPLOY_BRIDGE=0
+if [ "$USE_BRIDGE" -eq 1 ] && [ "$DEPLOY_BACKEND" -eq 1 ]; then
+  DEPLOY_BRIDGE=1
 fi
 
 NEED_CVAT_DIR=0
@@ -264,7 +283,7 @@ PYEOF
     echo "[UI 3c/5] Skipping review tools (--no-review-tools)."
   fi
 
-  # UI rebuild (docs/UI_REBUILD_PLAN.md): states and tooltips that CSS cannot do.
+  # UI rebuild (docs/archive/UI_REBUILD_PLAN.md): states and tooltips that CSS cannot do.
   # Its styles live in liquid-glass.scss and its diff sits on top of review-tools.
   if [ "$APPLY_GLASS" -eq 1 ] && [ "$APPLY_REVIEW_TOOLS" -eq 1 ] && [ -f "$SCRIPT_DIR/ui-rebuild.patch" ]; then
     echo "[UI 3d/5] Applying UI rebuild (save state, empty object list, tooltips, error messages)..."
@@ -318,6 +337,12 @@ if [ "$BUILD_BACKEND" -eq 1 ]; then
     "$AUTOLABEL_ROOT"
 fi
 
+if [ "$DEPLOY_BRIDGE" -eq 1 ] && [ "$PULL_IMAGES" -eq 0 ]; then
+  # Small (no torch), so it is built even with --dev.
+  echo "[Bridge] Building image $BRIDGE_IMAGE_TAG..."
+  docker build --file "$AUTOLABEL_ROOT/Dockerfile.bridge" --tag "$BRIDGE_IMAGE_TAG" "$AUTOLABEL_ROOT"
+fi
+
 if [ "$BUILD_ONLY" -eq 1 ]; then
   echo "--build-only set; skipping docker compose deploy."
   exit 0
@@ -331,6 +356,9 @@ fi
 if [ "$DEPLOY_BACKEND" -eq 1 ]; then
   SERVICES+=(cvat_autolabel)
 fi
+if [ "$DEPLOY_BRIDGE" -eq 1 ]; then
+  SERVICES+=(cvat_det2d_bridge)
+fi
 
 if [ "$USE_GPU" -eq 1 ]; then
   COMPOSE_FILES+=(-f "$SCRIPT_DIR/docker-compose.autolabel.gpu.yml")
@@ -343,6 +371,7 @@ fi
 export AUTOLABEL_ROOT
 export CVAT_AUTOLABEL_UI_IMAGE="$UI_IMAGE_TAG"
 export CVAT_AUTOLABEL_BACKEND_IMAGE="$BACKEND_IMAGE_TAG"
+export CVAT_AUTOLABEL_BRIDGE_IMAGE="$BRIDGE_IMAGE_TAG"
 
 if [ "$PULL_IMAGES" -eq 1 ]; then
   echo "[Deploy] Pulling ${SERVICES[*]} from registry..."
