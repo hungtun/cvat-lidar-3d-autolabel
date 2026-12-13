@@ -166,7 +166,7 @@ Lệnh (0 CU, chạy trên cache 2D có sẵn):
   (bản 11/12: 0,761), recall **0,858** (0,880), yaw **15,7°** (20,1°), hộp lật **48** (138). Trên mini_train, xe con không bớt lật so với
   thuật toán. Bảng đầy đủ: [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), K.11.
 - **50 scene val chính thức (13/12, 2.014 frame, chỉ chấm, không chỉnh theo tập này):** mAP tắt kẹp 0,413 → thuật toán 0,520 → **đang dùng
-  0,605**; recall **0,822**, IoU 3D **0,565**, yaw **12,1°**, hộp lật **1,9%**, hộp đạt size **15,7%**; vật "duyệt luôn" **4,2%**, "chỉnh nhẹ"
+  0,605**; recall **0,822**, IoU 3D **0,565**, yaw **12,1°**, hộp lật **2,0%** (Bảng 2: 1,9%), hộp đạt size **15,7%**; vật "duyệt luôn" **4,2%**, "chỉnh nhẹ"
   **24,2%** (Bảng 2, mô phỏng). Đây là số nên trích dẫn; mini_val (0,754) chỉ có 2 scene ban ngày nên lạc quan. Báo cáo
   `n1_01b_bigval50_*` ([results/](results/)), chi tiết ở [EXPERIMENT_LOG.md](EXPERIMENT_LOG.md), K.12.
 - **Thời gian gán nhãn (13/12, đo thử, mỗi cách một người):** scene-0103 frame 000–009. Gán tay 95 phút được 87 hộp đúng

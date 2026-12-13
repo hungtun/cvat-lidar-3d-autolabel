@@ -104,7 +104,7 @@ GitHub Actions ([build-and-push-images.yml](.github/workflows/build-and-push-ima
 
 Numbers to quote come from **50 scenes of the official nuScenes val split** (2,014 frames, 40,162 GT boxes), scored once
 and never used to tune anything. No scene or drive of this set was used to train the self-trained models or the 2D
-detector. Full reports: [docs/results/](docs/results/); how they were made: [docs/EVALUATION.md](docs/EVALUATION.md).
+detector. Full reports: [docs/results/](docs/results/); per-class tables and the whole system: [docs/BAO_CAO_HE_THONG.md](docs/BAO_CAO_HE_THONG.md); how they were made: [docs/EVALUATION.md](docs/EVALUATION.md).
 
 | Table 1: nuScenes, 10 classes | Geometry only, no size priors | Algorithm only | **Submitted (algorithm + self-trained models)** |
 | --- | ---: | ---: | ---: |
@@ -129,17 +129,18 @@ labelled VinFast data to measure on yet.
 
 ## Documentation
 
-Read first: the mentor report, then EVALUATION. The rest is reference.
+Read first: the system report of the submitted version (Vietnamese). The rest is reference.
 
 | Document | Content |
 | --- | --- |
-| [docs/MENTOR_REPORT_2026-12-12.md](docs/MENTOR_REPORT_2026-12-12.md) | Answers to the mentor's reviews, clean retrain, 50-scene scoring, timing pilot |
+| [docs/BAO_CAO_HE_THONG.md](docs/BAO_CAO_HE_THONG.md) | **System report of the submitted version:** architecture, algorithm, models, tools, results per class, labelling time, limits, deployment |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | How everything is scored, current scores (two tables, tools, Auto QC), demo script and how to measure again |
 | [docs/results/](docs/results/) | Reports of the submitted version: 50 val scenes (submitted, algorithm only, no size priors) and the labelling-time pilot |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Weights, Docker, `.env` 2D presets, GPU bridge (Colab service), 2D caches, Azure, retraining the self-trained models |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, configuration switches, project layout |
 | [docs/TRACKING.md](docs/TRACKING.md) | Pipeline after per-frame fitting, and every fix with its effect (sections are referenced from code) |
 | [docs/VINFAST_TOOLS_PLAN.md](docs/VINFAST_TOOLS_PLAN.md) | Plan and status of the VinFast-style tools |
+| [docs/MENTOR_REPORT_2026-12-12.md](docs/MENTOR_REPORT_2026-12-12.md) | Answers to the two mentor reviews (12–13/12), kept for history |
 | [docs/EXPERIMENT_LOG.md](docs/EXPERIMENT_LOG.md) | Every milestone from the first tune to the Pilot, 2D training, speed, rejected experiments |
 | [docs/archive/](docs/archive/) | Finished plans kept for reference: CVAT UI rebuild and its review, dual guideline plan, 2D upgrade hand-off |
 

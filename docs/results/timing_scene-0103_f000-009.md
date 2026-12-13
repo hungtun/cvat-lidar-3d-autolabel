@@ -20,6 +20,15 @@ guideline trên dữ liệu nuScenes, không phải dữ liệu VinFast thật).
 | Hộp lật | 0% | 0,7% | 0% |
 | **Giây / hộp đúng (đồng hồ)** | **65,5** | — | **9,7** |
 
+**Theo class** (recall / precision ghép theo tâm trong 2 m, như dòng "Recall / precision" ở bảng trên):
+
+| | Gán tay | Nhãn máy (chưa sửa) | Hệ thống (sau khi sửa) |
+| --- | ---: | ---: | ---: |
+| Xe con (70 hộp GT) | 0,34 / 1,00 | 0,91 / 0,97 | 0,90 / 0,97 |
+| IoU 3D trung bình, xe con | 0,68 | 0,64 | 0,67 |
+| Người đi bộ (245 hộp GT) | 0,41 / 0,99 | 0,86 / 0,81 | 0,68 / 0,98 |
+| IoU 3D trung bình, người đi bộ | 0,55 | 0,51 | 0,56 |
+
 Theo giây trên mỗi hộp đúng, dùng hệ thống nhanh hơn khoảng **85%**. Với hệ thống, 85% số hộp máy đã được duyệt mà
 không cần sửa.
 
