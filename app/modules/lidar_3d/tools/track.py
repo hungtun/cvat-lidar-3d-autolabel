@@ -1,4 +1,4 @@
-"""Tools for a whole track (docs/VINFAST_TOOLS_PLAN.md, phase 6): Snap the sequence, Fix 180° flips, Align
+"""Tools for a whole track (docs/BAO_CAO_HE_THONG.md, section 5.2): Snap the sequence, Fix 180° flips, Align
 heading to motion (track) and Analyze track.
 
 **Snap the sequence** works in global coordinates (the ego moves, the object may not):

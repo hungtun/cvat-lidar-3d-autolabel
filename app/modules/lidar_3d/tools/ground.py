@@ -1,4 +1,4 @@
-"""Fit ground: put a box's bottom on the road under it (docs/VINFAST_TOOLS_PLAN.md, phase 3).
+"""Fit ground: put a box's bottom on the road under it (docs/BAO_CAO_HE_THONG.md, section 5.2).
 
 Ground sources, tried in order until one passes its checks:
 

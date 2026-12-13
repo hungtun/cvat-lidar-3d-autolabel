@@ -301,7 +301,7 @@ PYEOF
     git -C "$STAGE_DIR" apply "$SCRIPT_DIR/global-map.patch"
   fi
 
-  # VinFast-style annotation tools (docs/VINFAST_TOOLS_PLAN.md): new code lives in src/vf-tools,
+  # VinFast-style annotation tools (docs/BAO_CAO_HE_THONG.md, section 5.2): new code lives in src/vf-tools,
   # vf-tools.patch only wires it into CVAT (menus, top bar, shortcuts, cvat-core). Applied last.
   if [ "$APPLY_VF_TOOLS" -eq 1 ] && [ -d "$SCRIPT_DIR/src/vf-tools" ]; then
     echo "[UI 3f/5] Applying VinFast-style annotation tools..."

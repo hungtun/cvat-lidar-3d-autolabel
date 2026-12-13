@@ -1,4 +1,4 @@
-"""``/api/tools``: annotation tools called by the CVAT UI (docs/VINFAST_TOOLS_PLAN.md).
+"""``/api/tools``: annotation tools called by the CVAT UI (docs/BAO_CAO_HE_THONG.md, section 5.2).
 
 The UI sends the boxes it shows (unsaved edits included); a tool reads the job's point clouds and returns
 proposed boxes with a report. Nothing is written to CVAT here: the UI previews, applies and saves.

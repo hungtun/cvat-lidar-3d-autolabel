@@ -101,7 +101,7 @@ The user selects `guideline_profile` directly in the Auto Label dashboard (on th
 - **Auto QC** (`qc_rules.py`, `app/pipeline/qc_*`): read-only rules tagged with the guideline's reviewer criteria;
   run hints (`prelabel_hints.py`) are kept with the run and never uploaded.
 - **VinFast-style tools** (`app/modules/lidar_3d/tools/`, UI in `cvat-ui-integration/src/vf-tools`): Fit ground,
-  Snap, track tools, CheckID, global map. Plan and status: [VINFAST_TOOLS_PLAN.md](VINFAST_TOOLS_PLAN.md).
+  Snap, track tools, CheckID, global map. List and scores: [BAO_CAO_HE_THONG.md, section 5.2](BAO_CAO_HE_THONG.md#52-công-cụ-kiểu-vinfast-menu-auto-và-thanh-bên-của-canvas).
 - **Review tools** (`review-tools.patch`, `app/pipeline/review_log.py`): best-view camera and review timing log
   (seconds per cuboid, N1-01B "Thời gian / cuboid").
 

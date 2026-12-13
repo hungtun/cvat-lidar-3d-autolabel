@@ -1,4 +1,4 @@
-"""CheckID: tracks that are probably one object cut in two (docs/VINFAST_TOOLS_PLAN.md, phase 7).
+"""CheckID: tracks that are probably one object cut in two (docs/BAO_CAO_HE_THONG.md, section 5.2).
 
 A candidate pair is track A ending and track B starting at most ``max_gap_frames`` later, in the same class
 family, never on the same frame. In global coordinates (the ego moves):
