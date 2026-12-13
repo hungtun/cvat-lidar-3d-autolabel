@@ -4,6 +4,22 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
 
 > **Note:** Upstream CVAT (`v2.85.0`) source is **not** committed to this repository. Everything custom lives as lightweight UI overlays/patches (~260 KB) plus the backend sidecar (~1.9 MB).
 
+## Submission (AI20K build phase)
+
+- **Live MVP:** [https://labdev.me](https://labdev.me) (CVAT with Auto Label, deployed on an Azure VM by
+  `.github/workflows/`).
+- **Problem:** labelling 3D cuboids in LiDAR point clouds by hand is slow. Mi - CVAT drafts the cuboids of a whole
+  sequence (2D detection on the cameras → 3D boxes in the LiDAR → tracking across frames) inside CVAT, flags suspect boxes
+  for review, and gives the labeller tools to fix them quickly.
+
+| Required item | Where |
+| --- | --- |
+| Source code | this repository, branch `main` |
+| Architecture diagram | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagram at the top), [docs/BAO_CAO_HE_THONG.md, section 2](docs/BAO_CAO_HE_THONG.md) |
+| Specification and design | [docs/BAO_CAO_HE_THONG.md](docs/BAO_CAO_HE_THONG.md): problem and scope (1), architecture (2), algorithm (3), models (4), tools (5); [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, data flow, configuration |
+| Testing | [docs/TESTING.md](docs/TESTING.md): unit tests, quality scoring, labelling-time pilot, deployment checks |
+| Weekly logs | [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md); every experiment: [docs/EXPERIMENT_LOG.md](docs/EXPERIMENT_LOG.md) |
+
 ## Quick Start (Build Locally on Team Machine / Server)
 
 Deploying this version on a server: start with the hand-over checklist, section 0 of [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
@@ -136,6 +152,8 @@ Read first: the system report of the submitted version (Vietnamese). The rest is
 | [docs/BAO_CAO_HE_THONG.md](docs/BAO_CAO_HE_THONG.md) | **System report of the submitted version:** architecture, algorithm, models, tools, results per class, labelling time, limits, deployment |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | How everything is scored, current scores (two tables, tools, Auto QC), demo script and how to measure again |
 | [docs/results/](docs/results/) | Reports of the submitted version: 50 val scenes (submitted, algorithm only, no size priors) and the labelling-time pilot |
+| [docs/TESTING.md](docs/TESTING.md) | Testing: unit tests, quality scoring, labelling-time pilot, deployment checks |
+| [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md) | Weekly log of the build phase (26/11–13/12) |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Weights, Docker, `.env` 2D presets, GPU bridge (Colab service), 2D caches, Azure, retraining the self-trained models |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, configuration switches, project layout |
 | [docs/TRACKING.md](docs/TRACKING.md) | Pipeline after per-frame fitting, and every fix with its effect (sections are referenced from code) |
@@ -152,4 +170,5 @@ python3.11 -m venv .venv
 ```
 
 The tests need no weights and no nuScenes data: tests that check model gating use 1-byte placeholder weights
-(`tests/placeholder_weights.py`). The backend image pins its packages in `constraints-docker.txt`.
+(`tests/placeholder_weights.py`). The backend image pins its packages in `constraints-docker.txt`. What each test group
+covers, and the other checks (scoring, labelling-time pilot, deployment): [docs/TESTING.md](docs/TESTING.md).
