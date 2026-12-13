@@ -63,7 +63,7 @@ services:
   # Runs the camera 2D detection on a Google Colab GPU ("Cloud GPU" on the dashboard). It starts with the stack and
   # is restarted when it stops, so nobody has to start it by hand. Colab is only used, and paid, after someone presses
   # "Find a T4"; the bridge stops the session after 15 idle minutes. Sign in to Google once per machine:
-  #   docker exec -it cvat_det2d_bridge colab whoami
+  #   docker exec -it cvat_det2d_bridge colab usage
   cvat_det2d_bridge:
     container_name: cvat_det2d_bridge
     image: "${CVAT_AUTOLABEL_BRIDGE_IMAGE:-sual/cvat-det2d-bridge:latest}"
@@ -72,6 +72,8 @@ services:
     env_file:
       - path: "${AUTOLABEL_ROOT:?Set AUTOLABEL_ROOT}/.env"
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command:
       - "--gpu"
       - "${AUTOLABEL_COLAB_GPU:-T4}"

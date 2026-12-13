@@ -272,6 +272,65 @@ class BridgeFindGpuTest(unittest.TestCase):
         no_colab = bridge.MultiTargetRunner(local_factory=None, local_device=None, colab=None)
         self.assertEqual(TestClient(bridge.build_app(no_colab, token=None)).post("/warm").status_code, 409)
 
+    def test_in_container_cuda_makes_gpu_mode_available(self) -> None:
+        env = {"AUTOLABEL_DET2D_REMOTE_URL": "", "AUTOLABEL_DET2D_BACKEND": "local", "AUTOLABEL_DEVICE": "cuda"}
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch.object(
+            rm, "in_container_cuda_gpu", return_value=("cuda:0", "NVIDIA Tesla T4")
+        ):
+            out = rm.describe_run_modes()
+        modes = {m["id"]: m for m in out["modes"]}
+        self.assertTrue(modes["gpu"]["available"])
+        self.assertEqual(modes["gpu"]["device_name"], "NVIDIA Tesla T4")
+        self.assertNotIn("reason", modes["gpu"])
+        self.assertEqual(modes["cloud"]["reason"], rm.NO_BRIDGE_URL)
+
+    def test_remote_local_gpu_proxy_in_multi_target_runner(self) -> None:
+        bridge = _load_bridge()
+        proxy = mock.MagicMock()
+        proxy.probe_status.return_value = {
+            "available": True,
+            "device": "cuda:0",
+            "device_name": "NVIDIA GeForce RTX 4090",
+            "loaded": True,
+        }
+        proxy.infer_tar_bytes.return_value = b"proxied-gpu"
+        colab = mock.MagicMock()
+        colab.status.return_value = {"ok": True, "mode": "colab", "gpu": "T4", "state": "off", "warm": False}
+        runner = bridge.MultiTargetRunner(local_factory=None, local_device=None, colab=colab, local_proxy=proxy)
+        st = runner.status()
+        self.assertTrue(st["targets"]["local"]["available"])
+        self.assertEqual(st["targets"]["local"]["device_name"], "NVIDIA GeForce RTX 4090")
+        self.assertTrue(st["targets"]["colab"]["available"])
+        self.assertEqual(runner.infer_tar_bytes(b"tar", target="local"), b"proxied-gpu")
+        proxy.infer_tar_bytes.assert_called_once()
+
+        proxy.probe_status.return_value = {
+            "available": False,
+            "device": None,
+            "device_name": None,
+            "loaded": False,
+            "reason": "helper_not_running",
+        }
+        st_off = runner.status()
+        self.assertFalse(st_off["targets"]["local"]["available"])
+        self.assertEqual(st_off["targets"]["local"]["reason"], "helper_not_running")
+        self.assertTrue(st_off["targets"]["colab"]["available"])
+
+    def test_colab_cli_auth_prompt_maps_to_sign_in_expired(self) -> None:
+        bridge = _load_bridge()
+        runner = bridge.ColabSessionRunner(
+            colab_bin="colab", session="t", gpu="T4", local_model=None, remote_model="m.pt", idle_minutes=0
+        )
+        fake_res = mock.MagicMock(
+            returncode=1,
+            stdout="",
+            stderr="To authorize colab-cli, visit this URL in any browser:\nEOFError: EOF when reading a line",
+        )
+        with mock.patch("subprocess.run", return_value=fake_res):
+            with self.assertRaises(PermissionError) as ctx:
+                runner._run_cli(["new", "-s", "t", "--gpu", "T4"])
+        self.assertEqual(bridge.warm_error_code(ctx.exception), bridge.WARM_SIGN_IN_EXPIRED)
+
 
 
 if __name__ == "__main__":
