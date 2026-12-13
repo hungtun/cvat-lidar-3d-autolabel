@@ -54,7 +54,16 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WORKER_SCRIPT = PROJECT_ROOT / "app" / "modules" / "lidar_3d" / "det2d_remote_worker.py"
-DEFAULT_COLAB_BIN = shutil.which("colab") or "/Library/Frameworks/Python.framework/Versions/3.13/bin/colab"
+
+
+def _default_colab_bin() -> str:
+    sibling = Path(sys.executable).resolve().parent / "colab"
+    if sibling.is_file():
+        return str(sibling)
+    return shutil.which("colab") or "/Library/Frameworks/Python.framework/Versions/3.13/bin/colab"
+
+
+DEFAULT_COLAB_BIN = _default_colab_bin()
 
 logger = logging.getLogger("colab_gpu_bridge")
 
@@ -101,7 +110,7 @@ class ColabSessionRunner:
         exec_timeout: float = 600.0,
         idle_minutes: float = 15.0,
         high_mem: bool = False,
-        ultralytics_spec: str = "ultralytics>=8.4.0",
+        ultralytics_spec: str = "ultralytics>=8.4.210,<8.5",
     ) -> None:
         self.colab_bin = colab_bin
         self.session = session
@@ -163,7 +172,18 @@ class ColabSessionRunner:
         )
         if check and res.returncode != 0:
             combined = (res.stdout + "\n" + res.stderr).strip()
-            if any(k in combined.lower() for k in ("oauth", "unauthorized", "invalid_grant", "re-authenticate", "login")):
+            low = combined.lower()
+            auth_markers = (
+                "oauth",
+                "unauthorized",
+                "invalid_grant",
+                "re-authenticate",
+                "login",
+                "authorize colab-cli",
+                "enter the authorization code",
+                "not authenticated",
+            )
+            if any(k in low for k in auth_markers):
                 raise PermissionError(f"Colab CLI auth expired — re-authenticate on host:\n{combined[-600:]}")
             raise RuntimeError(f"Command failed ({res.returncode}): {' '.join(cmd)}\n{combined[-800:]}")
         return res
@@ -410,8 +430,8 @@ class ColabSessionRunner:
                 self._run_cli(["stop", "-s", self.session], timeout=60.0)
             except PermissionError:
                 self._warm_error = WARM_SIGN_IN_EXPIRED
-                logger.warning("The colab tool is not signed in, so Cloud GPU cannot start. Sign in with `colab whoami` "
-                               "(in Docker: docker exec -it cvat_det2d_bridge colab whoami).")
+                logger.warning("The colab tool is not signed in, so Cloud GPU cannot start. Sign in with `colab usage` "
+                               "(in Docker: docker exec -it cvat_det2d_bridge colab usage).")
             except Exception as exc:  # noqa: BLE001 - usually "no such session"
                 logger.info("No earlier Colab session to stop (%s).", str(exc).strip().splitlines()[-1][:200])
 
@@ -532,10 +552,115 @@ class LocalGpuRunner:
             "ok": True,
             "mode": "local-gpu",
             "device": self._bundle.device,
+            "device_name": local_gpu_name(self._bundle.device),
             "model": Path(self._bundle.model_path).name,
             "pose_model": Path(self._bundle.pose_model_path).name if self._bundle.pose_model_path else None,
             "sam_model": Path(self._bundle.sam_model_path).name if self._bundle.sam_model_path else None,
         }
+
+
+class RemoteLocalGpuProxyRunner:
+    """Proxies ``target='local'`` to an external GPU bridge (e.g. a CUDA/MPS PC over SSH reverse tunnel)."""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        token: Optional[str] = None,
+        timeout_s: float = 900.0,
+        health_timeout_s: float = 1.5,
+    ) -> None:
+        self.base_url = str(base_url).strip().rstrip("/")
+        self.token = str(token).strip() if token else None
+        self.timeout_s = float(timeout_s)
+        self.health_timeout_s = float(health_timeout_s)
+
+    def _auth_headers(self) -> Dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
+
+    def probe_status(self) -> Dict[str, Any]:
+        import httpx
+
+        try:
+            resp = httpx.get(
+                f"{self.base_url}/health",
+                headers=self._auth_headers(),
+                timeout=self.health_timeout_s,
+            )
+            resp.raise_for_status()
+            data = dict(resp.json())
+        except Exception:
+            return {
+                "available": False,
+                "device": None,
+                "device_name": None,
+                "loaded": False,
+                "reason": "helper_not_running",
+            }
+        mode = str(data.get("mode") or "")
+        if mode == "both":
+            loc = dict((data.get("targets") or {}).get("local") or {})
+            if loc.get("available"):
+                return {
+                    "available": True,
+                    "device": loc.get("device"),
+                    "device_name": loc.get("device_name") or loc.get("device"),
+                    "loaded": bool(loc.get("loaded")),
+                }
+            return {
+                "available": False,
+                "device": loc.get("device"),
+                "device_name": loc.get("device_name"),
+                "loaded": False,
+                "reason": loc.get("reason") or "no_gpu",
+            }
+        device = str(data.get("device") or "")
+        if mode == "local-gpu" and device not in ("", "cpu"):
+            return {
+                "available": True,
+                "device": device,
+                "device_name": data.get("device_name") or device,
+                "loaded": True,
+            }
+        return {
+            "available": False,
+            "device": device or None,
+            "device_name": data.get("device_name"),
+            "loaded": False,
+            "reason": "no_gpu",
+        }
+
+    def infer_tar_bytes(
+        self,
+        tar_bytes: bytes,
+        *,
+        imgsz: Optional[int] = None,
+        conf: Optional[float] = None,
+        max_det: Optional[int] = None,
+        enable_pose: bool = True,
+    ) -> bytes:
+        import httpx
+
+        headers = {"Content-Type": "application/x-tar", **self._auth_headers()}
+        params: Dict[str, Any] = {"enable_pose": "1" if enable_pose else "0", "target": "local"}
+        if imgsz is not None:
+            params["imgsz"] = int(imgsz)
+        if conf is not None:
+            params["conf"] = float(conf)
+        if max_det is not None:
+            params["max_det"] = int(max_det)
+        with httpx.Client(timeout=httpx.Timeout(self.timeout_s, connect=15.0)) as client:
+            resp = client.post(
+                f"{self.base_url}/infer/sequence",
+                content=tar_bytes,
+                headers=headers,
+                params=params,
+            )
+        if resp.status_code in (401, 403):
+            raise PermissionError(f"Remote GPU worker auth failed (HTTP {resp.status_code}) at {self.base_url}.")
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Remote GPU worker HTTP {resp.status_code} at {self.base_url}: {resp.text[:400]}")
+        return bytes(resp.content)
 
 
 def local_gpu_device() -> Optional[str]:
@@ -582,17 +707,25 @@ def local_weight(name: Optional[str]) -> Optional[str]:
 
 
 class MultiTargetRunner:
-    """The GPU of this computer and a Colab session behind one bridge; each run names its target."""
+    """The GPU of this computer (or a linked remote GPU worker) and a Colab session behind one bridge."""
 
     TARGETS = ("local", "colab")
 
-    def __init__(self, *, local_factory: Optional[Any], local_device: Optional[str], colab: Optional[Any],
-                 colab_reason: str = "") -> None:
+    def __init__(
+        self,
+        *,
+        local_factory: Optional[Any],
+        local_device: Optional[str],
+        colab: Optional[Any],
+        colab_reason: str = "",
+        local_proxy: Optional[Any] = None,
+    ) -> None:
         self._local_factory = local_factory
         self._local_device = local_device
         self._local_name = local_gpu_name(local_device)
         self._local: Optional[Any] = None
         self._local_lock = threading.Lock()
+        self._local_proxy = local_proxy
         self._colab = colab
         self._colab_reason = colab_reason
 
@@ -606,9 +739,19 @@ class MultiTargetRunner:
             return self._local
 
     def infer_tar_bytes(self, tar_bytes: bytes, *, target: Optional[str] = None, **kw: Any) -> bytes:
-        target = target or ("local" if self._local_factory is not None else "colab")
+        if target is None:
+            if self._local_factory is not None:
+                target = "local"
+            elif self._local_proxy is not None and self._local_proxy.probe_status().get("available"):
+                target = "local"
+            else:
+                target = "colab"
         if target == "local":
-            return self._local_runner().infer_tar_bytes(tar_bytes, **kw)
+            if self._local_factory is not None:
+                return self._local_runner().infer_tar_bytes(tar_bytes, **kw)
+            if self._local_proxy is not None:
+                return self._local_proxy.infer_tar_bytes(tar_bytes, **kw)
+            raise RuntimeError("This computer has no GPU the bridge can use.")
         if target == "colab":
             if self._colab is None:
                 raise RuntimeError(f"Colab is not set up on this bridge. {self._colab_reason}".strip())
@@ -628,14 +771,23 @@ class MultiTargetRunner:
         return self.status()
 
     def status(self) -> Dict[str, Any]:
-        local: Dict[str, Any] = {
-            "available": self._local_factory is not None,
-            "device": self._local_device,
-            "device_name": self._local_name,
-            "loaded": self._local is not None,
-        }
-        if self._local_factory is None:
-            local["reason"] = "no_gpu"
+        if self._local_factory is not None:
+            local: Dict[str, Any] = {
+                "available": True,
+                "device": self._local_device,
+                "device_name": self._local_name,
+                "loaded": self._local is not None,
+            }
+        elif self._local_proxy is not None:
+            local = self._local_proxy.probe_status()
+        else:
+            local = {
+                "available": False,
+                "device": self._local_device,
+                "device_name": self._local_name,
+                "loaded": False,
+                "reason": "no_gpu",
+            }
         if self._colab is not None:
             colab = {"available": True, **{k: v for k, v in self._colab.status().items() if k not in ("ok", "mode")}}
         else:
@@ -748,6 +900,16 @@ def main() -> int:
     ap.add_argument("--exec-timeout", type=float, default=600.0)
     ap.add_argument("--idle-minutes", type=float, default=15.0)
     ap.add_argument("--device", default=None, help="local-gpu mode only (e.g. cuda:0)")
+    ap.add_argument(
+        "--local-gpu-url",
+        default=os.environ.get("AUTOLABEL_LOCAL_GPU_URL", "").strip() or None,
+        help="optional HTTP URL of a remote GPU worker for target=local when this host has no GPU (e.g. http://host.docker.internal:8778 via SSH reverse tunnel)",
+    )
+    ap.add_argument(
+        "--local-gpu-token",
+        default=os.environ.get("AUTOLABEL_LOCAL_GPU_TOKEN", "").strip() or None,
+        help="optional bearer token for --local-gpu-url (defaults to --token when omitted)",
+    )
     args = ap.parse_args()
 
     pose_arg = args.pose_model.strip() if args.pose_model else None
@@ -789,15 +951,41 @@ def main() -> int:
             device=device,
         )
 
+    def make_local_proxy() -> Optional[Any]:
+        if not args.local_gpu_url:
+            return None
+        logger.info("Configured remote local-GPU proxy for target=local -> %s", args.local_gpu_url)
+        return RemoteLocalGpuProxyRunner(
+            args.local_gpu_url,
+            token=args.local_gpu_token or args.token,
+            timeout_s=max(args.exec_timeout, 900.0),
+        )
+
     if args.mode == "colab":
+        local_proxy = make_local_proxy()
         try:
-            runner: Any = make_colab()
+            colab_runner: Any = make_colab()
         except (FileNotFoundError, ValueError) as exc:
             # A service restarts a bridge that exits, so say what is missing instead of failing again and again.
             logger.error("Colab is off: %s", exc)
-            runner = MultiTargetRunner(local_factory=None, local_device=None, colab=None, colab_reason=WEIGHTS_MISSING)
+            runner: Any = MultiTargetRunner(
+                local_factory=None,
+                local_device=None,
+                colab=None,
+                colab_reason=WEIGHTS_MISSING,
+                local_proxy=local_proxy,
+            )
         else:
-            threading.Thread(target=runner.release_leftover_session, name="colab-leftover", daemon=True).start()
+            threading.Thread(target=colab_runner.release_leftover_session, name="colab-leftover", daemon=True).start()
+            if local_proxy is not None:
+                runner = MultiTargetRunner(
+                    local_factory=None,
+                    local_device=None,
+                    colab=colab_runner,
+                    local_proxy=local_proxy,
+                )
+            else:
+                runner = colab_runner
     elif args.mode == "local-gpu":
         runner = make_local(args.device)
     else:
@@ -819,6 +1007,7 @@ def main() -> int:
             local_device=device,
             colab=colab,
             colab_reason=colab_reason,
+            local_proxy=None if device else make_local_proxy(),
         )
 
     import uvicorn

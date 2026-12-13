@@ -25,7 +25,12 @@ from app.modules.lidar_3d.calibration_resolver import CalibrationResolver
 from app.modules.lidar_3d.nuscenes_detector2d import NuScenesDetector2D, resolve_nuscenes_2d_weights
 from app.modules.lidar_3d.optional_weights import missing_optional_weights
 from app.modules.lidar_3d.nuscenes_pipeline import NuScenesFrustumPipeline, load_tuned_config
-from app.modules.lidar_3d.run_modes import resolve_run_on
+from app.modules.lidar_3d.run_modes import (
+    bridge_has_local_gpu,
+    in_container_cuda_gpu,
+    resolve_in_container_gpu_weights,
+    resolve_run_on,
+)
 from app.modules.lidar_3d.nuscenes_tracker import FrameCandidate3D, NuScenesGlobalTracker
 from app.modules.lidar_3d.nuscenes_profile import (
     NUSC_CAMERAS,
@@ -589,12 +594,28 @@ class Lidar3DDetectionAdapter(ModuleAdapter):
             cfg.min_vehicle_pts = max(0, int(params.get("min_vehicle_points") or 0))
 
         backend_override, remote_target = resolve_run_on(params)
+        run_on_choice = str(params.get("run_on") or "auto").strip().lower()
+        device_override: Optional[str] = None
+        unified_override: Optional[str] = None
+        pose_override: Optional[str] = None
+        if run_on_choice == "cpu":
+            device_override = "cpu"
+        elif run_on_choice == "gpu" and not bridge_has_local_gpu():
+            local_cuda = in_container_cuda_gpu()
+            if local_cuda is not None:
+                backend_override = "local"
+                remote_target = None
+                device_override = local_cuda[0]
+                unified_override, pose_override = resolve_in_container_gpu_weights(project_root)
         det2d = NuScenesDetector2D.from_env(
             project_root,
             local_models=local_models,
             enable_pose=cfg.enable_pose_branch,
             backend_override=backend_override,
             remote_target=remote_target,
+            device_override=device_override,
+            unified_model_override=unified_override,
+            pose_model_override=pose_override,
         )
         pipeline = NuScenesFrustumPipeline(project_root, config=cfg)
         return det2d, pipeline

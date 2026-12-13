@@ -64,10 +64,11 @@ def resolve_heading_2d_weights(project_root: Path | str, explicit: Optional[str]
             p = Path(project_root).expanduser().resolve() / p
         return p if p.is_file() else None
     wdir = Path(project_root).expanduser().resolve() / "weights"
-    for name in (WEIGHTS_ONNX_NAME, WEIGHTS_PT_NAME):
-        cand = wdir / name
-        if cand.is_file():
-            return cand
+    for subdir in (wdir, wdir / "clean_1212"):
+        for name in (WEIGHTS_ONNX_NAME, WEIGHTS_PT_NAME):
+            cand = subdir / name
+            if cand.is_file():
+                return cand
     return None
 
 

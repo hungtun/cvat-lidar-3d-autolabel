@@ -173,6 +173,17 @@ class TestFrustumPointNetLite(unittest.TestCase):
         self.assertEqual(rt.frustum_pointnet_ego_heading_classes, cfg_ns.frustum_pointnet_ego_heading_classes)
         self.assertEqual(rt.frustum_pointnet_use_mask, cfg_ns.frustum_pointnet_use_mask)
 
+    def test_resolve_weights_clean_1212_fallback(self) -> None:
+        from app.modules.lidar_3d.frustum_pointnet import resolve_frustum_pointnet_weights
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdir = root / "weights" / "clean_1212"
+            cdir.mkdir(parents=True)
+            cfile = cdir / "frustum_pointnet_lite.onnx"
+            cfile.write_bytes(b"stub")
+            self.assertEqual(resolve_frustum_pointnet_weights(root), cfile.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

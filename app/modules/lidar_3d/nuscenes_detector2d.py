@@ -271,6 +271,9 @@ class NuScenesDetector2D:
         enable_pose: bool = True,
         backend_override: Optional[str] = None,
         remote_target: Optional[str] = None,
+        device_override: Optional[str] = None,
+        unified_model_override: Optional[Path | str] = None,
+        pose_model_override: Optional[Path | str] = None,
     ) -> "NuScenesDetector2D":
         """Build ``NuScenesDetector2D`` configured by ``AUTOLABEL_DET2D_*`` env vars.
 
@@ -311,12 +314,21 @@ class NuScenesDetector2D:
         except ValueError:
             max_det = 300
 
-        unified_raw = os.environ.get("AUTOLABEL_DET2D_UNIFIED_MODEL", "").strip() or None
-        pose_raw = os.environ.get("AUTOLABEL_DET2D_POSE_MODEL", "").strip() or None
+        unified_raw = (
+            str(unified_model_override).strip()
+            if unified_model_override is not None and str(unified_model_override).strip()
+            else (os.environ.get("AUTOLABEL_DET2D_UNIFIED_MODEL", "").strip() or None)
+        )
+        pose_raw = (
+            str(pose_model_override).strip()
+            if pose_model_override is not None and str(pose_model_override).strip()
+            else (os.environ.get("AUTOLABEL_DET2D_POSE_MODEL", "").strip() or None)
+        )
         return cls(
             project_root,
             local_models=local_models,
             imgsz=imgsz,
+            device=device_override,
             enable_pose=enable_pose,
             backend=backend,
             remote_url=remote_url,
