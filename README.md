@@ -21,6 +21,16 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
 | Thumbnail | [docs/assets/thumbnail.png](docs/assets/thumbnail.png) |
 | Weekly logs | [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md); every experiment: [docs/EXPERIMENT_LOG.md](docs/EXPERIMENT_LOG.md) |
 
+**Team T019**
+
+| Member | Work |
+| --- | --- |
+| PHẠM HỮU HƯNG-2A202603087 | Lead, splits the work, main developer: solution, auto label, UI design |
+| LÊ ĐỨC THANH-2A202603328 | Auto QC; hand labelling for the timing pilot |
+| NGUYỄN THÀNH TÀI-2A202603038 | Tools that help the reviewer; deployment |
+| NGUYỄN VIẾT MINH-2A202604043 | Directions to develop next, tried ideas with Hưng |
+| PHẠM QUANG HUY-2A202604055 | Tried a VLM approach (did not work out); auto label then fix for the timing pilot |
+
 ## Quick Start (Build Locally on Team Machine / Server)
 
 Deploying this version on a server: start with the hand-over checklist, section 0 of [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
