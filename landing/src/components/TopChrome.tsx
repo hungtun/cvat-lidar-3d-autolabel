@@ -4,8 +4,8 @@ import { ArrowUpRight, LogIn, Moon, Sun } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { ThemeMode, cn } from '../lib/utils';
 
-const MICVAT_LOGIN_URL =
-  import.meta.env.VITE_MICVAT_LOGIN_URL || 'http://localhost:8080/auth/login';
+// The login button is shown only when a CVAT server is configured for this build.
+const MICVAT_LOGIN_URL: string | undefined = import.meta.env.VITE_MICVAT_LOGIN_URL;
 
 const CHAPTERS = [
   { idx: 0, id: 'ch-hero', num: '01', label: 'Scene' },
@@ -55,7 +55,7 @@ export const TopChrome: React.FC<TopChromeProps> = ({
         }}
       />
 
-      {/* Clean frameless top bar: Mi - CVAT wordmark + Paper/Lab + Repo + Đăng nhập */}
+      {/* Clean frameless top bar: Mi - CVAT wordmark + Paper/Lab + Repo + Đăng nhập (if configured) */}
       <header className="pointer-events-none fixed top-0 left-0 right-0 z-40 flex items-center justify-between px-6 py-5 sm:px-9 sm:py-6">
         <button
           type="button"
@@ -97,15 +97,17 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             <ArrowUpRight className="h-3.5 w-3.5" />
           </a>
 
-          <a
-            href={MICVAT_LOGIN_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ink)] px-4 py-2 text-[12px] font-medium text-[var(--bg)] shadow-sm transition-all hover:opacity-90 active:scale-95 whitespace-nowrap"
-          >
-            <LogIn className="h-3.5 w-3.5" />
-            <span>Đăng nhập</span>
-          </a>
+          {MICVAT_LOGIN_URL && (
+            <a
+              href={MICVAT_LOGIN_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ink)] px-4 py-2 text-[12px] font-medium text-[var(--bg)] shadow-sm transition-all hover:opacity-90 active:scale-95 whitespace-nowrap"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              <span>Đăng nhập</span>
+            </a>
+          )}
         </div>
       </header>
 

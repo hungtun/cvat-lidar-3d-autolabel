@@ -6,8 +6,8 @@ Focused, non-destructive 3D point cloud cuboid auto-labeling platform natively e
 
 ## Submission (AI20K build phase)
 
-- **Live MVP:** [https://labdev.me](https://labdev.me) (CVAT with Auto Label, deployed on an Azure VM by
-  `.github/workflows/`).
+- **Landing page:** [https://mi-cvat-landing.vercel.app](https://mi-cvat-landing.vercel.app) (an interactive 3D
+  visualisation of the features, not the running tool). The live CVAT server on the Azure VM is switched off.
 - **Problem:** labelling 3D cuboids in LiDAR point clouds by hand is slow. Mi - CVAT drafts the cuboids of a whole
   sequence (2D detection on the cameras → 3D boxes in the LiDAR → tracking across frames) inside CVAT, flags suspect boxes
   for review, and gives the labeller tools to fix them quickly.
